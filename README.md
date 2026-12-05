@@ -104,6 +104,6 @@ The played walk's section `look3d` (`walk/look3d.mjs`, also run alone: `node wal
 
 The recorded answers stay out of the repository: they are the worlds' own rows and pictures, and are read again whenever wanted.
 
-## License
+## License and contributions
 
-MIT
+MIT. Issues and pull requests are read and answered here. What we ask at the door, and what you can expect: the [code of conduct](https://github.com/OnlyWorlds/OnlyWorlds/blob/main/CODE_OF_CONDUCT.md).
