@@ -175,7 +175,7 @@ export async function signinWalk({ browser, which, vp, opts, check, dist = 'dist
         const state = u.searchParams.get('state');
         const back = `${CALLBACK}?code=${keel.code}&state=${state}`;
         const cancel = `${CALLBACK}?error=access_denied&state=${state}`;
-        const ok = u.searchParams.get('client_id') === 'maps' && u.searchParams.get('redirect_uri') === CALLBACK && u.searchParams.get('code_challenge_method') === 'S256';
+        const ok = u.searchParams.get('client_id') === 'worlds-only-maps' && u.searchParams.get('redirect_uri') === CALLBACK && u.searchParams.get('code_challenge_method') === 'S256';
         if (!ok) return r.fulfill({ status: 400, contentType: 'text/html', body: '<p>unknown client</p>' });
         // keel answers at once when consent exists (a 302 in keel; a replace here), else its consent page.
         if (keel.consent) return r.fulfill({ status: 200, contentType: 'text/html', headers: { 'cache-control': 'no-store' }, body: `<script>location.replace(${JSON.stringify(back)})</script>` });
@@ -189,7 +189,7 @@ export async function signinWalk({ browser, which, vp, opts, check, dist = 'dist
           await new Promise((res) => (keel.releaseToken = res));
         }
         const b = JSON.parse(req.postData());
-        const ok = b.grant_type === 'authorization_code' && b.code === keel.code && b.client_id === 'maps' && b.redirect_uri === CALLBACK && b64url(createHash('sha256').update(b.code_verifier).digest()) === keel.challenge;
+        const ok = b.grant_type === 'authorization_code' && b.code === keel.code && b.client_id === 'worlds-only-maps' && b.redirect_uri === CALLBACK && b64url(createHash('sha256').update(b.code_verifier).digest()) === keel.challenge;
         if (!ok) return json(400, { error: { code: 'invalid_grant', message: 'KEEL TEXT' } });
         keel.code = '';
         keel.consent = true;
@@ -678,17 +678,17 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     check(`${L}: the sign-in returns to that world's map, read on the token`, (await page.evaluate(() => location.pathname + location.search)) === `/?world=${SALT}&map=${S1}` && (await page.textContent('.map-name')) === 'Harbour plan');
 
     await page.goto(`${PROD}/`);
-    await page.evaluate(() => localStorage.setItem('ow_signin:maps', '{"state":"s","verifier":"v","redirectUri":"x"}'));
+    await page.evaluate(() => localStorage.setItem('ow_signin:worlds-only-maps', '{"state":"s","verifier":"v","redirectUri":"x"}'));
     await page.reload({ waitUntil: 'commit' });
     await page.waitForSelector('.demos .world-row');
-    check(`${L}: a record with no stamp is swept at load`, (await page.evaluate(() => localStorage.getItem('ow_signin:maps'))) === null);
+    check(`${L}: a record with no stamp is swept at load`, (await page.evaluate(() => localStorage.getItem('ow_signin:worlds-only-maps'))) === null);
     await page.evaluate(() => {
-      localStorage.setItem('ow_signin:maps', '{"state":"s","verifier":"v","redirectUri":"x"}');
+      localStorage.setItem('ow_signin:worlds-only-maps', '{"state":"s","verifier":"v","redirectUri":"x"}');
       localStorage.setItem('mapper.signin.at', String(Date.now() - 2 * 3600e3));
     });
     await page.reload({ waitUntil: 'commit' });
     await page.waitForSelector('.demos .world-row');
-    check(`${L}: a record older than an hour is swept at load`, (await page.evaluate(() => localStorage.getItem('ow_signin:maps') ?? localStorage.getItem('mapper.signin.at'))) === null);
+    check(`${L}: a record older than an hour is swept at load`, (await page.evaluate(() => localStorage.getItem('ow_signin:worlds-only-maps') ?? localStorage.getItem('mapper.signin.at'))) === null);
     check(`${L}: no page error`, errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close().catch(() => {});
 

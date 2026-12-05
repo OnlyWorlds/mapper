@@ -6,8 +6,11 @@
 import { OwSignInError, OwV2Client } from '@onlyworlds/sdk';
 import { BASE_URL } from '../net/api';
 
-/** keel's registry lists the mapper's client under this id with exactly this return address. */
-export const SIGN_IN_CLIENT_ID = 'maps';
+/**
+ * keel's registry lists the mapper's client under this id with exactly this return address. A `worlds-only-` id: its
+ * token reaches the list of worlds, a world, its elements and its own revoke, and no other account route.
+ */
+export const SIGN_IN_CLIENT_ID = 'worlds-only-maps';
 export const SIGN_IN_REDIRECT_URI = 'https://maps.onlyworlds.com/signin/callback';
 export const SIGN_IN_CALLBACK_PATH = '/signin/callback';
 const SIGN_IN_ORIGIN = new URL(SIGN_IN_REDIRECT_URI).origin;
