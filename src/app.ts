@@ -654,6 +654,9 @@ export class App {
    * One card's count: the world's Maps list, read on the token, kept for the tab and handed to the
    * world's page. `stop` is set when the failure is the network's, for the section to stop on.
    */
+  /** Time limits in a row among the home's reads: the second stops the section (round 3's S1). */
+  private homeTimeouts = 0;
+
   private async countOne(gen: number, j: CountJob, signal: AbortSignal, again: () => void): Promise<{ stop?: string }> {
     const { w, card } = j;
     const held = this.homeMaps.get(w.id);
@@ -668,6 +671,7 @@ export class App {
     try {
       const maps = await api.all('map', undefined, undefined, undefined, signal);
       this.homeMaps.set(w.id, maps);
+      this.homeTimeouts = 0;
       if (gen === this.gen) card.setCount(worldCount(maps));
       return {};
     } catch (err) {
@@ -675,6 +679,9 @@ export class App {
       const f = asFailure(err);
       if (f.kind === 'ended' || f.kind === 'stopped') return {};
       if (f.kind === 'network') return { stop: failureWords(f, 'maps') };
+      // One slow world fails alone; a second time limit in a row is a connection that stalls, and stops the section.
+      this.homeTimeouts = f.kind === 'timeout' ? this.homeTimeouts + 1 : 0;
+      if (this.homeTimeouts >= 2) { this.homeTimeouts = 0; return { stop: failureWords(f, 'maps') }; }
       if (f.kind === 'refused' && f.status === 429) return { stop: 'OnlyWorlds kept asking for a pause.' };
       // Access taken away: nothing to try again. A server's failure or one world's time limit may pass: Try
       // again on that card only, which puts it last in line.
