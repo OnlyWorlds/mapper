@@ -208,6 +208,7 @@ button.signin:hover { background: color-mix(in srgb, var(--accent) 16%, transpar
 .part-count { color: var(--muted); font-weight: 400; }
 .part-words { margin: 0 0 0.3rem; }
 .rows .empty { margin: 0.4rem 0; }
+.rows li.part-more > button { width: auto; margin-top: 0.2rem; }
 
 /* The world laid out by its links in 3D: the press on the world's page, its running page, its line on the map. */
 .links3d-offer { margin: 0.4rem 0 0.6rem; }

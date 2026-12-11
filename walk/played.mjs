@@ -977,6 +977,12 @@ for (const [vp, opts] of [
   await section('9', async () => {
     await page.goto(`${site.url}/?world=${S}`);
     await page.waitForSelector('.map-row');
+    // A long part folds after twelve, so Layouts is in reach (213 maps above it otherwise); All 213 maps opens the rest in place.
+    const folded = await page.evaluate(() => ({ maps: document.querySelectorAll('.maps-part .map-row').length, layouts: document.querySelectorAll('.layouts-part .map-row').length, more: document.querySelector('.maps-part .part-more button')?.textContent ?? null, layoutsTop: Math.round(document.querySelector('.layouts-part')?.getBoundingClientRect().top ?? -1) }));
+    check(`${vp} Sikelia's Maps fold after twelve, with All 213 maps, and Layouts is in reach`, folded.maps === 12 && folded.layouts === 1 && folded.more === 'All 213 maps' && folded.layoutsTop > 0 && folded.layoutsTop < 1600, JSON.stringify(folded));
+    await page.click('.maps-part .part-more button');
+    const opened = await page.evaluate(() => ({ rows: document.querySelectorAll('.map-row').length, more: document.querySelectorAll('.part-more').length, focus: document.activeElement?.closest('li') === document.querySelectorAll('.maps-part .rows > li')[12] }));
+    check(`${vp} All 213 maps opens the rest in place, the focus on the thirteenth`, opened.rows === 214 && opened.more === 0 && opened.focus, JSON.stringify(opened));
     check(`${vp} Sikelia's list leaves the counts out and says why`, (await page.locator('.map-row').count()) === 214 && (await page.textContent('main')).includes('more than one read of 1,000 holds'));
     await page.click('.map-row:has(.row-name:text-is("Sikelia"))');
     await complete();
@@ -1226,7 +1232,8 @@ for (const [vp, opts] of [
       const after = sent.slice(left);
       check(`${vp} leaving a map starts none of its reads`, after.length <= 1, `${after.length} reads after leaving: ${after.slice(0, 3).join(' | ')}`);
       slowMs = 0;
-      // The next map in the same world opens whole.
+      // The next map in the same world opens whole (past the Maps part's fold: opened first).
+      await page.click('.maps-part .part-more button');
       await page.click('.map-row:has(.row-name:text-is("Sikelia"))');
       await complete();
     }

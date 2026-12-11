@@ -35,6 +35,8 @@ import { MapView, type MapStatus } from './ui/mapview';
 
 /** Pin counts per Map are read only when every Pin of the world fits one read. */
 export const ONE_READ = 1000;
+/** A world page's part shows this many rows before its "All N" press (a part only two longer shows whole). */
+export const PART_FOLD = 12;
 
 /** Who a world is read as: the public (no key), a pasted key, or the sign-in's account token. */
 export type Reader = 'public' | 'key' | 'account';
@@ -837,7 +839,10 @@ export class App {
       clear(status);
       if (l) status.append(h('p', { class: 'wait' }, l));
     };
-    const draw = () => {
+    // A long part folds after its first rows, so the part below it is in reach (Sikelia: 213 maps above its
+    // Layouts); its "All N" press opens the rest in place and stays open through the redraws that follow.
+    const open = new Set<HTMLElement>();
+    const draw = (focusAfter?: HTMLElement) => {
       clear(list);
       clear(layoutList);
       const maps = ws.store.ofType('map');
@@ -849,7 +854,13 @@ export class App {
         [layoutList, layoutsCount, readings.filter(isLayout), 'No layouts yet.'],
       ];
       for (const [ul, count, rs, none] of parts) {
-        for (const r of rs) ul.append(this.mapRow(ws, r, { world: ws.id, map: r.id, element: null, type: null, at: null, measure: false }));
+        const shown = rs.length > PART_FOLD + 2 && !open.has(ul) ? rs.slice(0, PART_FOLD) : rs;
+        for (const r of shown) ul.append(this.mapRow(ws, r, { world: ws.id, map: r.id, element: null, type: null, at: null, measure: false }));
+        if (shown.length < rs.length) {
+          const what = ul === list ? 'maps' : 'layouts';
+          ul.append(h('li', { class: 'part-more' }, button(`All ${rs.length.toLocaleString('en-US')} ${what}`, () => { open.add(ul); draw(ul); }, { class: 'more' })));
+        }
+        if (focusAfter === ul) (ul.children[PART_FOLD]?.querySelector('a, button') as HTMLElement | null)?.focus();
         if (!rs.length && ws.done.has('maps')) ul.append(h('li', { class: 'note empty' }, none));
         count.textContent = ws.done.has('maps') && rs.length ? ` ${rs.length.toLocaleString('en-US')}` : '';
       }
