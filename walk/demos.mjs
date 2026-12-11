@@ -1,6 +1,6 @@
-// Write the home's built-in list of public demo worlds (src/core/demos.ts): each world's name, how
-// many maps it has, and the cards its row shows, in the home's own order (src/core/home.ts, loaded
-// through Vite so the order has one home). A stranger's home then reads nothing from OnlyWorlds; a
+// Write the home's built-in list of public demo worlds (src/core/demos.ts): each world's name, its
+// maps and its layouts, and the picture its card leads with, counted the home's own way
+// (src/core/home.ts, loaded through Vite so the count has one home). A stranger's home then reads nothing from OnlyWorlds; a
 // press on a card reads the world live. Run by hand when a demo world's maps change:
 //   node walk/demos.mjs
 // One keyless read of each world and one of its Maps list (a page of 1,000; none has more), one at
@@ -23,30 +23,32 @@ const read = async (url) => {
 
 const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
 try {
-  const { homeRow } = await vite.ssrLoadModule('/src/core/home.ts');
+  const { worldCount } = await vite.ssrLoadModule('/src/core/home.ts');
   const out = [];
   for (const w of WORLDS) {
     const meta = await read(`${BASE}/world/?world=${w.id}`);
     const page = await read(`${BASE}/map/?world=${w.id}&limit=1000`);
     if (page.has_more) throw new Error(`${meta.name} has more than 1,000 maps: read every page`);
-    const row = homeRow(page.data);
-    out.push({ id: w.id, name: meta.name, words: w.words, total: row.total, cards: row.cards });
-    console.log(`${meta.name}: ${row.total} maps, cards ${row.cards.map((c) => c.name).join(' | ')}`);
+    const c = worldCount(page.data);
+    out.push({ id: w.id, name: meta.name, words: w.words, maps: c.maps, layouts: c.layouts, cover: c.cover });
+    console.log(`${meta.name}: ${c.maps} maps, ${c.layouts} layouts, cover ${c.cover ?? 'none'}`);
   }
   const body = `// Written by walk/demos.mjs from keyless reads of OnlyWorlds on ${new Date().toISOString().slice(0, 10)}: the public demo worlds
-// the home shows a stranger, with the cards their rows show (the home's order, src/core/home.ts). A
-// stranger's home reads nothing; a press on a card reads the world live. Run it again when a demo
-// world's maps change.
-import type { MapCard } from './home';
+// the home shows a stranger, each with what its card says (its maps and its layouts, counted the
+// home's way, and the picture it leads with: src/core/home.ts). A stranger's home reads nothing; a
+// press on a card reads the world live. Run it again when a demo world's maps change.
 
 export interface DemoWorld {
   id: string;
   name: string;
   /** A few words after the name. */
   words: string;
-  /** How many maps the world has. */
-  total: number;
-  cards: MapCard[];
+  /** Maps someone drew or pictured. */
+  maps: number;
+  /** Maps worked out from the world's links. */
+  layouts: number;
+  /** The first pictured map's picture, in the home's order, or null. */
+  cover: string | null;
 }
 
 export const DEMOS: readonly DemoWorld[] = ${JSON.stringify(out, null, 2).replace(/"([a-z]+)":/g, '$1:')};

@@ -2,13 +2,13 @@
 // keel, one crew account, one engine and one viewport a run. The browser starts signed out of
 // onlyworlds.com, so the first press meets keel's own sign-in page (the account's login, typed by the
 // walk, never printed), then its consent page when asked, then /signin/callback and the home.
-//   1. A stranger's home: the demo rows, Sign in offered, nobody signed in.
+//   1. A stranger's home: the demo cards, Sign in offered, nobody signed in.
 //   2. Sign in: keel's sign-in page, the consent page if asked, back on the callback, then the home at
 //      `/`, the callback's address replaced (this document was loaded at the callback; no entry keeps it).
 //   3. The signed-in home: the account's worlds first (each by id, with its role in words, owned before
-//      joined), read against the account's list by API on the walk's own token, then the demo rows
+//      joined), read against the account's list by API on the walk's own token, then the demo cards
 //      below the line (`.mine + .demos`). The token is in no storage and not in the address.
-//   4. One of the account's own worlds' maps opened from its card and read on the token, then Back to
+//   4. One of the account's own worlds opened from its card, a map from its page, read on the token, then Back to
 //      the home. An account with no world holding a Map says so and skips: the walk never makes one.
 //   5. Reload: signed out (Sign in offered again), and the token from before the reload reads back 401
 //      (the page's pagehide revoke). Then Back from that home: never the callback, and nothing traded.
@@ -219,7 +219,7 @@ page.on('framenavigated', (f) => {
 const shot = (name) => page.screenshot({ path: shotName(name) }).catch(() => {});
 const signedIn = () => page.evaluate(() => window.__mapper?.signedIn ?? null);
 const signInButtons = () => page.getByRole('button', { name: 'Sign in with OnlyWorlds' }).count();
-const home = () => page.waitForSelector('.demos .world-row, .ways', { timeout: 30_000 });
+const home = () => page.waitForSelector('.demos .world-card, .ways', { timeout: 30_000 });
 /** Marks the document in hand, so a wait can tell the next one from it. */
 const mark = () => page.evaluate(() => { window.__old = true; }).catch(() => {});
 
@@ -277,8 +277,8 @@ async function signIn(n) {
 // 1. A stranger's home.
 await page.goto(`${BASE}/`, { timeout: 45_000 });
 await home();
-const strangerDemos = await page.locator('.demos .world-row').evaluateAll((els) => els.map((e) => e.getAttribute('data-world')));
-check('a stranger\'s home shows the demo worlds in rows', strangerDemos.length > 0 && (await page.locator('#demos-h').textContent()) === 'Public worlds to try', `${strangerDemos.length} rows`);
+const strangerDemos = await page.locator('.demos .world-card').evaluateAll((els) => els.map((e) => e.getAttribute('data-world')));
+check('a stranger\'s home shows the demo worlds as cards', strangerDemos.length > 0 && (await page.locator('#demos-h').textContent()) === 'Public worlds to try', `${strangerDemos.length} cards`);
 check('nobody is signed in, and no worlds of anyone\'s are listed', (await signedIn()) === false && (await page.locator('.mine').count()) === 0);
 const offered = await signInButtons();
 check('Sign in with OnlyWorlds is offered', offered === 1, `${offered} button(s) on ${BASE}`);
@@ -338,35 +338,35 @@ if (t1?.expiresAt) {
   check('the token ends by itself in six hours', hours > 5.9 && hours <= 6.01, `${hours.toFixed(3)} h`);
 }
 
-// 3. The signed-in home: the account's worlds first, the demo rows below the line.
+// 3. The signed-in home: the account's worlds first, the demo cards below the line.
 await page.waitForSelector('.mine', { timeout: 30_000 });
-await page.waitForFunction(() => document.querySelector('.mine .world-row, .mine .failure') || document.querySelector('.mine')?.textContent.includes('This account has no worlds yet.'), null, { timeout: 30_000 });
-const who = ((await page.locator('.mine .who strong').textContent()) ?? '').trim();
+await page.waitForFunction(() => document.querySelector('.mine .world-card, .mine > .failure') || document.querySelector('.mine')?.textContent.includes('This account has no worlds yet.'), null, { timeout: 30_000 });
+const who = ((await page.locator('.home-head .who strong').textContent()) ?? '').trim();
 check('the home says who is signed in, offers Sign out and no second Sign in', who.length > 0 && (await page.getByRole('button', { name: 'Sign out' }).count()) === 1 && (await signInButtons()) === 0);
-const shown = await page.locator('.mine .world-row').evaluateAll((els) => els.map((e) => ({ id: e.getAttribute('data-world'), name: e.querySelector('.world-title-name')?.textContent ?? '', role: e.querySelector('.world-role')?.textContent ?? '' })));
+const shown = await page.locator('.mine .world-card').evaluateAll((els) => els.map((e) => ({ id: e.getAttribute('data-world'), name: e.querySelector('.wc-name')?.textContent ?? '', role: e.querySelector('.wc-role')?.textContent ?? '' })));
 if (worlds.length === 0) {
   check('an account with no worlds is told so', ((await page.locator('.mine').textContent()) ?? '').includes('This account has no worlds yet.'));
 } else {
   const byId = new Map(worlds.map((w) => [w.id, w]));
-  check('every world on the account\'s list is listed, once, and nothing else', shown.length === worlds.length && new Set(shown.map((s) => s.id)).size === shown.length && shown.every((s) => byId.has(s.id)), `${shown.length} rows, ${worlds.length} on the list`);
+  check('every world on the account\'s list is listed, once, and nothing else', shown.length === worlds.length && new Set(shown.map((s) => s.id)).size === shown.length && shown.every((s) => byId.has(s.id)), `${shown.length} cards, ${worlds.length} on the list`);
   const wrong = shown.filter((s) => byId.get(s.id) && (s.name !== (byId.get(s.id).name || 'A world with no name') || s.role !== roleWords(byId.get(s.id))));
-  check('each row has its world\'s name and the role in words', wrong.length === 0, wrong.map((s) => `${s.name}: "${s.role}"`).join(', '));
+  check('each card has its world\'s name and the role in words', wrong.length === 0, wrong.map((s) => `${s.name}: "${s.role}"`).join(', '));
   const ranks = shown.map((s) => (byId.get(s.id)?.role === 'owner' ? 0 : 1));
   check('the worlds owned come before the worlds joined', ranks.every((r, i) => i === 0 || ranks[i - 1] <= r), shown.map((s) => s.role).join(' | '));
 }
 const below = await page.evaluate(() => {
   const d = document.querySelector('.mine + .demos');
-  return d ? { hidden: d.hidden, line: getComputedStyle(d).borderTopWidth, heading: d.querySelector('h2')?.textContent ?? '', ids: [...d.querySelectorAll('.world-row')].map((e) => e.getAttribute('data-world')) } : null;
+  return d ? { hidden: d.hidden, line: getComputedStyle(d).borderTopWidth, heading: d.querySelector('h2')?.textContent ?? '', ids: [...d.querySelectorAll('.world-card')].map((e) => e.getAttribute('data-world')) } : null;
 });
 const expectDemos = strangerDemos.filter((id) => !worlds.some((w) => w.id === id));
-check('the demo rows come after the account\'s worlds, below a line', !!below && parseFloat(below.line) > 0 && (expectDemos.length === 0 ? below.hidden : !below.hidden && below.heading === 'Public demo worlds'), JSON.stringify(below && { line: below.line, heading: below.heading, rows: below.ids.length }));
-check('a demo world the account holds is shown once, in its own rows', !!below && below.ids.join('|') === expectDemos.join('|'), `${below?.ids.length} demo rows, ${expectDemos.length} expected`);
+check('the demo cards come after the account\'s worlds, below a line', !!below && parseFloat(below.line) > 0 && (expectDemos.length === 0 ? below.hidden : !below.hidden && below.heading === 'Public demo worlds'), JSON.stringify(below && { line: below.line, heading: below.heading, cards: below.ids.length }));
+check('a demo world the account holds is shown once, in its own section', !!below && [...below.ids].sort().join('|') === [...expectDemos].sort().join('|'), `${below?.ids.length} demo cards, ${expectDemos.length} expected`);
 const kept = await page.evaluate(() => ({ local: { ...localStorage }, session: { ...sessionStorage }, href: location.href }));
 check('the token is in no storage and not in the address', !!t1 && !JSON.stringify(kept).includes(t1.token));
 check('the round trip\'s record and its stamp are gone', Object.keys(kept.local).every((k) => !k.startsWith('ow_signin') && !k.startsWith('mapper.signin')), Object.keys(kept.local).join(','));
 await shot('3-signed-in-home');
 
-// 4. One of the account's own worlds' maps, from its card, then Back to the home.
+// 4. One of the account's own worlds, from its card, then a map from its page, then Back to the home.
 const ordered = [...worlds].sort((a, b) => (a.role === 'owner' ? 0 : 1) - (b.role === 'owner' ? 0 : 1));
 let withMap = null;
 for (const w of ordered) {
@@ -383,21 +383,24 @@ if (!withMap) {
   note(`step 4 skipped: none of ${label}'s worlds holds a Map (the walk makes none)`);
 } else {
   if (withMap.role !== 'owner') note(`no world ${label} owns holds a Map: opening ${withMap.name}, which it joined`);
-  const rowEl = page.locator(`.mine .world-row[data-world="${withMap.id}"]`);
-  await rowEl.scrollIntoViewIfNeeded();
-  const card = rowEl.locator('.map-card:not(.all)').first();
-  await card.waitFor({ timeout: 45_000 });
-  const cardName = ((await card.locator('.card-name').textContent()) ?? '').trim();
+  const card = page.locator(`.mine .world-card[data-world="${withMap.id}"] a.wc-link`);
+  await card.scrollIntoViewIfNeeded();
   const h0 = reads.length;
   await card.click();
+  const row = page.locator('.map-row').first();
+  await row.waitFor({ timeout: 45_000 });
+  const opened = await page.evaluate(() => location.search);
+  const rowName = ((await row.locator('.row-name').textContent()) ?? '').trim();
+  await row.click();
   await page.waitForFunction(() => window.__mapper?.scene?.complete, null, { timeout: 60_000 });
   const search = await page.evaluate(() => location.search);
-  check(`${withMap.name}'s card "${cardName}" opens its map`, search.startsWith(`?world=${withMap.id}&map=`) && ((await page.textContent('.map-name')) ?? '').trim() === cardName, `${search.replace(/=[0-9a-f-]{36}/g, '=<id>')}`);
+  check(`${withMap.name}'s card opens its page, and "${rowName}" its map`, opened === `?world=${withMap.id}` && search.startsWith(`?world=${withMap.id}&map=`) && ((await page.textContent('.map-name')) ?? '').trim() === rowName, `${search.replace(/=[0-9a-f-]{36}/g, '=<id>')}`);
   const mine = reads.slice(h0).filter((r) => r.world === withMap.id);
   check('the map is read on the token', mine.length > 0 && mine.every((r) => r.onToken), `${mine.length} reads, ${mine.filter((r) => !r.onToken).length} without the token`);
   await shot('4-map');
   await page.goBack();
-  await page.waitForSelector('.mine .world-row', { timeout: 30_000 });
+  await page.goBack();
+  await page.waitForSelector('.mine .world-card', { timeout: 30_000 });
   check('Back returns to the signed-in home', (await page.evaluate(() => location.pathname + location.search)) === '/' && (await signedIn()) === true);
 }
 

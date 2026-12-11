@@ -20,6 +20,9 @@ const LEFT = 'You left the page, so the mapper signed you out.';
 const SIGNED_OUT = 'Signed out, and the sign-in is removed from your OnlyWorlds account.';
 const ALREADY = 'That sign-in is no longer waiting here';
 const NO_STORAGE = 'This browser keeps no storage for the mapper';
+// The home's cards, and the rows a build before them drew, so a control build fails each check, not the wait.
+const HOME_CARDS = '.demos .world-card, .demos .world-row';
+const MINE_CARDS = '.mine .world-card, .mine .world-row';
 
 const wid = (w, n) => `${w}-${w.slice(0, 4)}-7${w.slice(0, 3)}-8${w.slice(0, 3)}-${String(n).padStart(12, '0')}`;
 const SALT = '11111111-1111-7111-8111-111111111111'; // owned, private: two maps, an element on none
@@ -278,8 +281,8 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     await settled(page);
   }
 
-  const mineNames = (page) => page.locator('.mine .world-title-name').allTextContents();
-  const demoNames = (page) => page.locator('.demos .world-title-name').allTextContents();
+  const mineNames = (page) => page.locator('.mine .wc-name').allTextContents();
+  const demoNames = (page) => page.locator('.demos .wc-name').allTextContents();
   const signedIn = (page) => page.evaluate(() => window.__mapper.signedIn);
   const tokenOf = (keel, n = 0) => [...keel.tokens.keys()][n];
   /** Everything a walk can read of the page, for the token: storage, the address, the walk window. */
@@ -315,40 +318,40 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     }
   };
 
-  // A. A stranger's home: the demo worlds from the page itself (no read at all), the ways in, and
-  // a card that opens its map by a push, Back to the home.
+  // A. A stranger's home: the demo worlds from the page itself (no read at all) as a grid of cards,
+  // the ways in, the sign-in's long words folded, and a card that opens its world's page by a push,
+  // Back to the home.
   await section('A', async () => {
     const { ctx, page, keel, errors, shot } = await session();
     await page.goto(`${PROD}/`);
-    await page.waitForSelector('.demos .world-row');
+    await page.waitForSelector(HOME_CARDS);
     const L = `${vp} stranger's home`;
-    check(`${L}: the three demo worlds in rows`, (await demoNames(page)).join('|') === 'Moppetopia|Sikelia|Blood Meridian: the scalp country, 1849-50', (await demoNames(page)).join('|'));
-    const cards = await page.$$eval('.demos .world-row', (rows) => rows.map((r) => [...r.querySelectorAll('.cards .map-card')].map((c) => c.querySelector('.card-name').textContent + '/' + (c.querySelector('.card-kind')?.textContent ?? ''))));
-    check(`${L}: Moppetopia's row is its three maps, top maps first, then All 3 maps`, cards[0].join('|') === 'Moppetopia Space Map/a picture|Moppetopia: layout/a layout · 3D|MoppetopiaMap/a picture|All 3 maps/every map, by name', cards[0].join('|'));
-    check(`${L}: Sikelia's row is its top maps first, six cards, then All 214 maps`, cards[1].length === 7 && cards[1][0] === 'Sikelia/a picture' && cards[1][1].startsWith('Sikelia: layout/') && cards[1][6] === 'All 214 maps/every map, by name', cards[1].join('|'));
-    check(`${L}: every card has its kind's mark`, (await page.locator('.demos .map-card:not(.all) svg.mark:not(.mark-big)').count()) === (await page.locator('.demos .map-card:not(.all)').count()));
+    check(`${L}: the three demo worlds as cards, A to Z`, (await demoNames(page)).join('|') === 'Blood Meridian: the scalp country, 1849-50|Moppetopia|Sikelia', (await demoNames(page)).join('|'));
+    // The played media host makes no small copy here (its recording holds the pictures whole), so every
+    // cover gives way to the world's initial in its ring.
+    await page.waitForFunction(() => document.querySelectorAll('.home img').length === 0, null, { timeout: 10_000 }).catch(() => {});
+    const covers = await page.$$eval('.demos .world-card', (cs) => cs.map((c) => `${c.querySelector('.wc-cover .wring')?.textContent ?? '-'}/${c.querySelector('.wc-maps')?.textContent ?? ''}`));
+    check(`${L}: each card leads with its cover (here the ring, the small copy refused) and says its maps and its layouts`, covers.join('|') === 'B/2 maps · 1 layout|M/2 maps · 1 layout|S/213 maps · 1 layout', covers.join('|'));
+    check(`${L}: no map cards on the home`, (await page.locator('.map-card, .cards').count()) === 0);
     check(`${L}: nothing is read from OnlyWorlds`, keel.calls.length === 0, keel.calls.map((c) => c.path).join(', '));
     check(`${L}: no pictures on the home`, (await page.locator('.home img').count()) === 0);
     check(`${L}: Sign in with OnlyWorlds is offered on the registered origin, with the id and the key`, (await page.getByRole('button', { name: 'Sign in with OnlyWorlds' }).count()) === 1 && (await page.locator('#world-id').count()) === 1 && (await page.locator('#world-key').count()) === 1);
-    const widths = await page.evaluate(() => {
-      const ul = document.querySelectorAll('.demos .cards')[1];
-      const li = ul.querySelector('li');
-      return { page: document.scrollingElement.scrollWidth, vw: innerWidth, ul: ul.clientWidth, scroll: ul.scrollWidth, li: li.getBoundingClientRect().width, overflowX: getComputedStyle(ul).overflowX };
-    });
+    const how = page.locator('.ways details.how');
+    const folded = (await how.count()) === 1 && (await how.locator('summary').textContent()) === 'How sign-in works' && !(await how.locator('p').isVisible());
+    if (await how.count()) await how.locator('summary').click();
+    check(`${L}: the sign-in's long words fold behind "How sign-in works", which opens them in place`, folded && (await how.locator('p').isVisible().catch(() => false)) && (await how.locator('p').textContent()).includes('only reads and never makes keys') && (await page.locator('.ways > p.hint').count()) === 0);
+    const widths = await page.evaluate(() => ({ page: document.scrollingElement.scrollWidth, vw: innerWidth, lefts: new Set([...document.querySelectorAll('.demos .world-card')].map((c) => Math.round(c.getBoundingClientRect().left))).size }));
     check(`${L}: the page never scrolls sideways`, widths.page <= widths.vw, JSON.stringify(widths));
-    check(`${L}: Sikelia's row scrolls sideways inside itself`, widths.scroll > widths.ul && widths.overflowX === 'auto', JSON.stringify(widths));
-    if (phone) {
-      const shown = widths.ul / widths.li;
-      check(`${L}: two and a half cards show on a phone`, shown > 2.3 && shown < 2.75, `${shown.toFixed(2)} cards in view (${JSON.stringify(widths)})`);
-    }
+    check(`${L}: the cards stand ${phone ? 'in one column on a phone' : 'side by side at a desk'}`, phone ? widths.lefts === 1 : widths.lefts === 3, JSON.stringify(widths));
     await shot('stranger-home');
     const h0 = await page.evaluate(() => history.length);
-    await page.click('.demos .world-row >> nth=0 >> .map-card:has(.card-name:text-is("MoppetopiaMap"))');
-    await page.waitForFunction(() => window.__mapper.scene?.complete, null, { timeout: 30_000 });
-    check(`${L}: a card opens its map by a push`, (await page.evaluate(() => location.search)) === `?world=${M}&map=${M_MAP}` && (await page.evaluate(() => history.length)) === h0 + 1, await page.evaluate(() => location.search));
+    const card = page.locator(`.demos .world-card[data-world="${M}"] a.wc-link`);
+    if (await card.count()) await card.click();
+    await page.waitForSelector('.map-row', { timeout: 30_000 }).catch(() => {});
+    check(`${L}: a card opens its world's page by a push`, (await page.evaluate(() => location.search)) === `?world=${M}` && (await page.evaluate(() => history.length)) === h0 + 1, await page.evaluate(() => location.search));
     check(`${L}: the demo world is read without a sign-in`, keel.calls.length > 0 && keel.calls.every((c) => c.bearer === null));
     await page.goBack();
-    await page.waitForSelector('.demos .world-row');
+    await page.waitForSelector(HOME_CARDS);
     check(`${L}: Back returns to the home`, (await page.evaluate(() => location.pathname + location.search)) === '/' && (await demoNames(page)).length === 3);
     check(`${L}: no page error`, errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close().catch(() => {});
@@ -360,7 +363,7 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     const { ctx, page, keel, errors, consoleText, shot } = await session();
     const L = `${vp} signed in`;
     await page.goto(`${PROD}/`);
-    await page.waitForSelector('.demos .world-row');
+    await page.waitForSelector(HOME_CARDS);
     keel.holdToken = true;
     await mark(page);
     await page.getByRole('button', { name: 'Sign in with OnlyWorlds' }).click();
@@ -379,30 +382,28 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     check(`${L}: the callback's address is replaced at once, its code gone`, during.href === `${PROD}/`, during.href);
     keel.releaseToken();
     await settled(page);
-    await page.waitForSelector('.mine .world-row');
+    await page.waitForSelector(MINE_CARDS);
     const token = tokenOf(keel);
-    check(`${L}: the home says who is signed in, offers Sign out, and no second Sign in`, (await page.textContent('.who')).includes('Signed in as wren.') && (await page.getByRole('button', { name: 'Sign out' }).count()) === 1 && (await page.getByRole('button', { name: 'Sign in with OnlyWorlds' }).count()) === 0);
-    check(`${L}: the page says it only reads and how long the sign-in lives`, (await page.textContent('.mine .hint')).includes('only reads and never makes keys'));
+    check(`${L}: the home says who is signed in, offers Sign out, and no second Sign in`, (await page.textContent('.home-head .who', { timeout: 5000 }).catch(() => '')) === 'Signed in as wren' && (await page.getByRole('button', { name: 'Sign out' }).count()) === 1 && (await page.getByRole('button', { name: 'Sign in with OnlyWorlds' }).count()) === 0);
+    const how = page.locator('.home > details.how');
+    check(`${L}: the sign-in's long words fold behind "How sign-in works" under the head`, (await how.count()) === 1 && !(await how.locator('p').isVisible()) && ((await how.locator('p').textContent({ timeout: 5000 }).catch(() => '')) ?? '').includes('only reads and never makes keys'));
     check(`${L}: the person's worlds, owned then joined, each A to Z`, (await mineNames(page)).join('|') === 'beta|Moppetopia|Saltmere Coast|Alpha Shared|Old Guild', (await mineNames(page)).join('|'));
-    const roles = await page.locator('.mine .world-role').allTextContents();
-    check(`${L}: each row says what the world is to them`, roles.join('|') === 'yours|yours|yours|a member (contributor)|a member (guest)', roles.join('|'));
-    // A row is read when it comes into view (section D holds that rule); since the cards' picture
-    // boxes, five rows no longer fit one window, so each is brought into view in turn.
-    for (const r of await page.locator('.mine .world-row').all()) {
-      await r.scrollIntoViewIfNeeded();
-      await page.waitForTimeout(150);
-    }
-    await page.waitForFunction(() => document.querySelectorAll('.mine .world-row .cards:not([hidden]), .mine .world-row.folded, .mine .world-status.failure').length >= 5, null, { timeout: 15_000 });
-    const rows = await page.$$eval('.mine .world-row', (els) => els.map((e) => ({ name: e.querySelector('.world-title-name').textContent, folded: e.classList.contains('folded'), status: e.querySelector('.world-status:not([hidden])')?.textContent ?? '', cards: [...e.querySelectorAll('.card-name')].map((c) => c.textContent) })));
-    const row = (n) => rows.find((r) => r.name === n);
-    check(`${L}: a world with no maps says so and still has one card into its page (its layout by links)`, !row('beta').folded && row('beta').status === 'No maps this reader can see.' && row('beta').cards.join('|') === 'The world’s page', JSON.stringify(row('beta')));
-    check(`${L}: each world's name is a link into its page`, (await page.locator('.mine .world-title a.world-title-link').count()) === rows.length && (await page.locator('.mine .world-row[data-world="' + OLD + '"] .world-title a').getAttribute('href')) === '/?world=' + OLD, String(await page.locator('.mine .world-title a.world-title-link').count()));
-    check(`${L}: a world on the list it can no longer read says so in its row, with Try again`, row('Old Guild').status.startsWith('OnlyWorlds no longer lets this account read this world.') && (await page.locator('.mine .world-row[data-world="' + OLD + '"] .retry').count()) === 1, JSON.stringify(row('Old Guild')));
-    check(`${L}: a top map first, then All 2 maps`, row('Saltmere Coast').cards.join('|') === 'Harbour plan|Old town|All 2 maps', row('Saltmere Coast').cards.join('|'));
-    check(`${L}: a demo world the person owns is shown once, in their own rows`, (await demoNames(page)).join('|') === 'Sikelia|Blood Meridian: the scalp country, 1849-50' && row('Moppetopia').cards.length === 4, (await demoNames(page)).join('|'));
+    const split = await page.evaluate(() => ['own', 'shared'].map((k) => `${document.querySelector(`.mine .home-section.${k} > h2`)?.textContent}:${document.querySelectorAll(`.mine .home-section.${k} .wgrid > .world-card`).length}`).join('|'));
+    check(`${L}: two sections, as the dashboard splits them: Your worlds, then Shared with you`, split === 'Your worlds:3|Shared with you:2', split);
+    const roles = await page.locator('.mine .wc-role').allTextContents();
+    check(`${L}: each card says what the world is to them`, roles.join('|') === 'yours|yours|yours|a member (contributor)|a member (guest)', roles.join('|'));
+    // Every card is on screen, so every card's maps are read now, in turn, with no scroll.
+    await page.waitForFunction(() => document.querySelectorAll('.mine .wc-maps:not(.progress):not([hidden]), .mine .wc-fail.failure:not([hidden])').length >= 5, null, { timeout: 15_000 }).catch(() => {});
+    const rows = await page.$$eval('.mine .world-card', (els) => els.map((e) => ({ name: e.querySelector('.wc-name')?.textContent, maps: e.querySelector('.wc-maps:not([hidden])')?.textContent ?? null, fail: e.querySelector('.wc-fail:not([hidden])')?.textContent ?? null, ring: e.querySelector('.wc-cover .wring')?.textContent ?? null })));
+    const row = (n) => rows.find((r) => r.name === n) ?? {};
+    check(`${L}: a world with no maps says so, and what its page still offers`, row('beta').maps === 'No maps yet, one layout by links' && row('beta').ring === 'B', JSON.stringify(row('beta')));
+    check(`${L}: each world's card is one link into its page`, (await page.locator('.mine .world-card a.wc-link').count()) === rows.length && rows.length === 5 && (await page.locator(`.mine .world-card[data-world="${OLD}"] a.wc-link`).getAttribute('href').catch(() => null)) === '/?world=' + OLD, String(await page.locator('.mine .world-card a.wc-link').count()));
+    check(`${L}: a world on the list it can no longer read says so on its card, with Try again, never "no maps"`, (row('Old Guild').fail ?? '').startsWith('OnlyWorlds no longer lets this account read this world.') && row('Old Guild').maps === null && (await page.locator(`.mine .world-card[data-world="${OLD}"] .wc-fail .retry`).count()) === 1, JSON.stringify(row('Old Guild')));
+    check(`${L}: a world of two plans says 2 maps, its cover the ring`, row('Saltmere Coast').maps === '2 maps' && row('Saltmere Coast').ring === 'S', JSON.stringify(row('Saltmere Coast')));
+    check(`${L}: a demo world the person owns is shown once, in their own section, with its own count`, (await demoNames(page)).join('|') === 'Blood Meridian: the scalp country, 1849-50|Sikelia' && row('Moppetopia').maps === '2 maps · 1 layout', `${(await demoNames(page)).join('|')} ${JSON.stringify(row('Moppetopia'))}`);
     const reads = keel.calls.filter((c) => c.m === 'GET' && c.path.startsWith('/api/v2/'));
     check(`${L}: every read carries the token as the bearer`, reads.length > 0 && reads.every((c) => c.bearer === token), reads.filter((c) => c.bearer !== token).map((c) => c.path + c.q).join(', '));
-    check(`${L}: the account's worlds are read once, each row's maps once, never a /me`, reads.filter((c) => c.path === '/api/v2/account/worlds').length === 1 && reads.filter((c) => c.path === '/api/v2/map/').length === 5 && !reads.some((c) => c.path.includes('/me')), reads.map((c) => c.path).join(', '));
+    check(`${L}: the account's worlds are read once, each card's maps once, never a /me`, reads.filter((c) => c.path === '/api/v2/account/worlds').length === 1 && reads.filter((c) => c.path === '/api/v2/map/').length === 5 && !reads.some((c) => c.path.includes('/me')), reads.map((c) => c.path).join(', '));
     check(`${L}: the home's reads run one at a time`, keel.most <= 1, `${keel.most} at once`);
     const ex = await exposed(page);
     check(`${L}: the token is in no storage, not the address, not the walk window, not the page`, !JSON.stringify(ex).includes(token) && Object.keys(ex.session).length === 0, Object.keys(ex.local).join(','));
@@ -410,15 +411,23 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     check(`${L}: the token is in no console line`, !consoleText.some((t) => t.includes(token)));
     await shot('signed-in-home');
 
-    // M5: the demo world on the account's list is read with the token from its own row and from a
+    // M5: the demo world on the account's list is read with the token from its own card and from a
     // link, and the Maps list the home read is handed to the world's page.
     const n0 = keel.calls.length;
-    await page.click(`.mine .world-row[data-world="${SALT}"] .map-card:has(.card-name:text-is("Harbour plan"))`);
-    await page.waitForFunction(() => window.__mapper.scene?.complete, null, { timeout: 15_000 });
+    const saltCard = page.locator(`.mine .world-card[data-world="${SALT}"] a.wc-link`);
+    if (await saltCard.count()) await saltCard.click();
+    await page.waitForSelector('.map-row', { timeout: 15_000 }).catch(() => {});
+    const saltPage = await page.evaluate(() => location.search);
+    if (await page.locator('.map-row:has(.row-name:text-is("Harbour plan"))').count()) await page.click('.map-row:has(.row-name:text-is("Harbour plan"))');
+    await page.waitForFunction(() => window.__mapper.scene?.complete, null, { timeout: 15_000 }).catch(() => {});
     const salt = keel.calls.slice(n0).filter((c) => c.world === SALT);
-    check(`${L}: an own world's card opens its map on the token, its Maps list not read again`, salt.every((c) => c.bearer === token) && !salt.some((c) => c.path === '/api/v2/map/') && (await page.textContent('.map-name')) === 'Harbour plan', salt.map((c) => c.path).join(', '));
-    await page.goBack();
-    await page.waitForSelector('.mine .world-row');
+    check(`${L}: an own world's card opens its page on the token, its Maps list not read again, its map one press on`, saltPage === `?world=${SALT}` && salt.length > 0 && salt.every((c) => c.bearer === token) && !salt.some((c) => c.path === '/api/v2/map/') && (await page.textContent('.map-name').catch(() => '')) === 'Harbour plan', `${saltPage} ${salt.map((c) => c.path).join(', ')}`);
+    // Back past the map and the world's page (a control build stayed home: no Back to take).
+    if (saltPage.startsWith('?world=')) {
+      await page.goBack();
+      await page.goBack();
+    }
+    await page.waitForSelector(MINE_CARDS);
     const n1 = keel.calls.length;
     await page.fill('#world-id', M);
     await page.click('.open-form button[type=submit]');
@@ -426,10 +435,21 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     const mop = keel.calls.slice(n1).filter((c) => c.world === M);
     check(`${L}: the demo world on the list, opened by its id, is read on the token as its owner`, mop.length > 0 && mop.every((c) => c.bearer === token) && (await page.textContent('main')).includes('Read with your sign-in, as the world’s owner.'), mop.map((c) => `${c.path} ${c.bearer ? 'token' : 'keyless'}`).join(', '));
     await page.goBack();
-    await page.waitForSelector('.mine .world-row');
-    await page.click(`.mine .world-row[data-world="${JOIN}"] .map-card.all`);
+    await page.waitForSelector(MINE_CARDS);
+    const joinCard = page.locator(`.mine .world-card[data-world="${JOIN}"] a.wc-link`);
+    if (await joinCard.count()) await joinCard.click();
+    else await page.click(`.mine .world-row[data-world="${JOIN}"] .map-card.all`); // a control build's row
     await page.waitForSelector('.map-row');
     check(`${L}: a joined world reads as a member, from the list's role`, (await page.textContent('main')).includes('Read with your sign-in, as a member (contributor).') && !keel.calls.some((c) => c.path.includes('/me')));
+    // A world with neither maps nor layouts: each part says so, and the 3D press is still offered.
+    await page.evaluate((u) => {
+      history.pushState(null, '', u);
+      dispatchEvent(new PopStateEvent('popstate'));
+    }, `/?world=${BETA}`);
+    await page.waitForSelector('.status-page, .maps-part', { timeout: 15_000 });
+    await page.waitForFunction(() => document.querySelector('.maps-part .empty, main .note'), null, { timeout: 15_000 }).catch(() => {});
+    const bare = await page.evaluate(() => ({ maps: document.querySelector('.maps-part .empty')?.textContent ?? null, layouts: document.querySelector('.layouts-part .empty')?.textContent ?? null, press: !!document.querySelector('.layouts-part button.links3d-press') }));
+    check(`${L}: a world with no maps says so in both parts, and still offers its layout by links`, bare.maps === 'No maps in this world yet.' && bare.layouts === 'No layouts yet.' && bare.press, JSON.stringify(bare));
     // An element no Pin places keeps its line, with the world's maps under it, one press into any.
     await page.evaluate((u) => {
       history.pushState(null, '', u);
@@ -456,7 +476,7 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
       history.pushState(null, '', '/');
       dispatchEvent(new PopStateEvent('popstate'));
     });
-    await page.waitForSelector('.mine .world-row');
+    await page.waitForSelector(MINE_CARDS);
     if (phone) {
       const w = await page.evaluate(() => ({ page: document.scrollingElement.scrollWidth, vw: innerWidth }));
       check(`${L}: the page never scrolls sideways on a phone`, w.page <= w.vw, JSON.stringify(w));
@@ -487,7 +507,7 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     const again = await page.evaluate(() => window.__mapper.links3d?.from);
     check(`${L}: a second press in the same page keeps the account's picture still`, first === 'nothing' && again === 'kept', `${first} then ${again}`);
     await to('/');
-    await page.waitForSelector('.mine .world-row');
+    await page.waitForSelector(MINE_CARDS);
 
     // Sign out: the token removed by its id with itself as the bearer, the answer the read-back.
     await page.getByRole('button', { name: 'Sign out' }).click();
@@ -501,7 +521,7 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     check(`${L}: the home is a stranger's again`, (await page.locator('.mine').count()) === 0 && (await demoNames(page)).length === 3 && (await page.getByRole('button', { name: 'Sign in with OnlyWorlds' }).count()) === 1);
     // A reload keeps the public's picture and never wrote the account's.
     await page.reload();
-    await page.waitForSelector('.demos .world-row');
+    await page.waitForSelector(HOME_CARDS);
     await page.waitForTimeout(300);
     const afterLoad = await holdKeys(page);
     check(`${L}: after a reload the device holds the public's picture and nothing of the account's`, JSON.stringify(afterLoad) === JSON.stringify([pubKey]) && !afterLoad.includes(ownKey), JSON.stringify(afterLoad));
@@ -516,7 +536,7 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     const L = `${vp} leaving`;
     await page.goto(`${PROD}/`);
     await signIn(page);
-    await page.waitForSelector('.mine .world-row');
+    await page.waitForSelector(MINE_CARDS);
     const t1 = tokenOf(keel, 0);
     await mark(page);
     await page.goBack();
@@ -532,34 +552,34 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
 
     // A sign-in with consent kept: keel answers at once, and the round trip adds no history entry.
     await page.goto(`${PROD}/`);
-    await step('the home after a fresh load', page.waitForSelector('.demos .world-row'));
+    await step('the home after a fresh load', page.waitForSelector(HOME_CARDS));
     const h0 = await page.evaluate(() => history.length);
     await signIn(page);
-    await page.waitForSelector('.mine .world-row');
+    await page.waitForSelector(MINE_CARDS);
     const h1 = await page.evaluate(() => history.length);
     check(`${L}: a consented sign-in leaves for keel by replace: no new history entry`, keel.consentShown === 1 && h1 === h0 && (await signedIn(page)), `${h0} -> ${h1}, consent shown ${keel.consentShown}`);
 
     // A reload asks again, and the token is revoked as the page goes.
     const t2 = tokenOf(keel, keel.minted - 1);
     await page.reload({ waitUntil: 'commit' });
-    await step('the home after a reload', page.waitForSelector('.demos .world-row'));
+    await step('the home after a reload', page.waitForSelector(HOME_CARDS));
     check(`${L}: a reload is signed out`, !(await signedIn(page)) && (await page.locator('.mine').count()) === 0 && (await page.getByRole('button', { name: 'Sign in with OnlyWorlds' }).count()) === 1);
     await leftRevoke(L, page, keel, t2, 'a reload');
 
     // Leaving for another site and coming Back.
     await signIn(page);
-    await page.waitForSelector('.mine .world-row');
+    await page.waitForSelector(MINE_CARDS);
     const t3 = tokenOf(keel, keel.minted - 1);
     await page.goto(`${OTHER}/`);
     await page.goBack();
-    await step('the home after Back from another site', page.waitForSelector('.demos .world-row', { timeout: 15_000 }));
+    await step('the home after Back from another site', page.waitForSelector(HOME_CARDS, { timeout: 15_000 }));
     check(`${L}: Back from another site is signed out`, !(await signedIn(page)));
     await leftRevoke(L, page, keel, t3, 'leaving for another site');
 
     // The back/forward cache's own branch (Playwright's pages never take it): played by a synthetic
     // pagehide and pageshow with persisted, a claim about the handler, not about an engine's cache.
     await signIn(page);
-    await page.waitForSelector('.mine .world-row');
+    await page.waitForSelector(MINE_CARDS);
     const t4 = tokenOf(keel, keel.minted - 1);
     await page.evaluate(() => {
       dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
@@ -598,21 +618,16 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     const L = `${vp} a member of many worlds`;
     await page.goto(`${PROD}/`);
     await signIn(page);
-    await page.waitForSelector('.mine .world-row');
-    await page.waitForFunction(() => document.querySelectorAll('.mine .cards:not([hidden])').length > 0, null, { timeout: 15_000 });
-    await page.waitForTimeout(600);
-    const seen = await page.evaluate(() => [...document.querySelectorAll('.mine .world-row')].filter((r) => { const b = r.getBoundingClientRect(); return b.bottom > 0 && b.top < innerHeight; }).length);
+    await page.waitForSelector(MINE_CARDS);
     const mapReads = () => keel.calls.filter((c) => c.path === '/api/v2/map/').length;
-    check(`${L}: only the rows in view and one more are read before a scroll`, mapReads() >= 1 && mapReads() <= seen + 1 && mapReads() < 40, `${mapReads()} Maps reads, ${seen} rows in view`);
-    check(`${L}: the home says how many worlds are listed`, (await page.textContent('.mine')).includes('40 worlds, yours first, then the ones you joined.'));
+    const split = await page.evaluate(() => ['own', 'shared'].map((k) => `${document.querySelector(`.mine .home-section.${k} > h2`)?.textContent}:${document.querySelectorAll(`.mine .home-section.${k} .world-card`).length}`).join('|'));
+    check(`${L}: the 40 worlds stand in two sections, yours then shared with you`, split === 'Your worlds:26|Shared with you:14', split);
+    // Every card is on the page at once, so every card is read now: one read at a time, no scroll.
+    await waitFor(() => mapReads() === 40, 15_000);
+    check(`${L}: every card's maps are read in turn with no scroll, one read at a time`, mapReads() === 40 && keel.most <= 1 && (await page.evaluate(() => scrollY)) === 0, `${mapReads()} reads, ${keel.most} at once`);
+    await page.waitForFunction(() => document.querySelectorAll('.mine .wc-maps:not(.progress)').length === 40, null, { timeout: 10_000 }).catch(() => {});
+    check(`${L}: and each card says its count`, (await page.locator('.mine .wc-maps:text-is("1 map")').count()) === 40);
     await shot('many-worlds');
-    // Scroll down a little at a time: each row comes into view and is read, one call at a time.
-    for (let i = 0; i < 40 && mapReads() < 40; i++) {
-      await page.mouse.wheel(0, 400);
-      await page.waitForTimeout(120);
-    }
-    await waitFor(() => mapReads() === 40, 8000);
-    check(`${L}: every row is read once it comes into view, one read at a time`, mapReads() === 40 && keel.most <= 1, `${mapReads()} reads, ${keel.most} at once`);
     // The token ends: the next read on it answers 401.
     await page.evaluate(() => window.scrollTo(0, 0));
     keel.tokens.get(tokenOf(keel)).revoked = true;
@@ -635,7 +650,7 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     await page.goto(`${PROD}/`);
     keel.delayMs = 300;
     await signIn(page);
-    await page.waitForSelector('.mine .world-row');
+    await page.waitForSelector(MINE_CARDS);
     await waitFor(() => keel.calls.some((c) => c.path === '/api/v2/map/'), 5000);
     keel.tokens.get(tokenOf(keel)).revoked = true;
     await page.waitForSelector(`.said:has-text("${ENDED}")`, { timeout: 15_000 });
@@ -646,7 +661,7 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
 
     // Sign out while rows are being read: the reads stop first, the revoke is sent, nothing paints after.
     await signIn(page);
-    await page.waitForSelector('.mine .world-row');
+    await page.waitForSelector(MINE_CARDS);
     await waitFor(() => keel.open > 0, 5000);
     const t = tokenOf(keel, keel.minted - 1);
     await page.getByRole('button', { name: 'Sign out' }).click();
@@ -656,6 +671,60 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     await page.waitForTimeout(800);
     check(`${L}: Sign out with reads in flight stops them, revokes, and nothing paints after`, del >= 0 && later.length === 0 && (await page.locator('.mine').count()) === 0 && (await page.textContent('.said')).startsWith(SIGNED_OUT), `${later.length} reads after the revoke`);
     keel.delayMs = 0;
+    check(`${L}: no page error`, errors.length === 0, errors.slice(0, 2).join(' | '));
+    await ctx.close().catch(() => {});
+  });
+
+  // G. Most maps on the signed-in home while its cards still count: the choice says how many have
+  // landed, the order waits and changes once when the last count lands (a failed read last), the
+  // address keeps sort=maps, and Back from a world keeps the order.
+  await section('G', async () => {
+    const { ctx, page, keel, errors } = await session();
+    const L = `${vp} most maps`;
+    await page.goto(`${PROD}/`);
+    // Each read answers late, so the press lands while the first section's cards still count.
+    keel.delayMs = 1200;
+    await signIn(page);
+    await page.waitForSelector(MINE_CARDS, { timeout: 15_000 });
+    const own = () => page.evaluate(() => [...document.querySelectorAll('.mine .own .wc-name')].map((e) => e.textContent).join('|'));
+    const shared = () => page.evaluate(() => [...document.querySelectorAll('.mine .shared .wc-name')].map((e) => e.textContent).join('|'));
+    // Every order each grid shows, as the page draws it.
+    await page.evaluate(() => {
+      window.__orders = { own: [], shared: [] };
+      for (const k of ['own', 'shared']) {
+        const g = document.querySelector(`.mine .${k} .wgrid`);
+        if (!g) continue;
+        const note = () => window.__orders[k].push([...g.querySelectorAll('.wc-name')].map((e) => e.textContent).join('|'));
+        note();
+        new MutationObserver(note).observe(g, { childList: true });
+      }
+    });
+    const mapReads = () => keel.calls.filter((c) => c.path === '/api/v2/map/').length;
+    const most = page.locator('.sort button.sort-maps');
+    const before = mapReads();
+    if (await most.count()) await most.click();
+    // The label and the order read in one look, so no count lands between them.
+    const { label, orderWhile } = await page.evaluate(() => ({ label: document.querySelector('.sort button.sort-maps')?.textContent ?? '', orderWhile: [...document.querySelectorAll('.mine .own .wc-name')].map((e) => e.textContent).join('|') }));
+    check(`${L}: pressed while cards still count, the choice says how many have landed`, before < 5 && /^Most maps · counting [0-4] of 5$/.test(label), `${label} (${before} read)`);
+    check(`${L}: and the order waits, A to Z, until the last count lands`, orderWhile === 'beta|Moppetopia|Saltmere Coast', orderWhile);
+    await waitFor(() => mapReads() === 5, 15_000);
+    await page.waitForFunction(() => document.querySelectorAll('.mine .wc-maps.progress:not([hidden])').length === 0, null, { timeout: 10_000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const orders = await page.evaluate(() => window.__orders);
+    const changes = (list) => list.filter((o, i) => i > 0 && o !== list[i - 1]).length;
+    check(`${L}: then the world with the most maps comes first (maps, then layouts), a failed read last`, (await own()) === 'Moppetopia|Saltmere Coast|beta' && (await shared()) === 'Alpha Shared|Old Guild' && (await most.textContent().catch(() => '')) === 'Most maps', `${await own()} / ${await shared()}`);
+    check(`${L}: the order changed once, never card by card`, changes(orders.own) === 1 && changes(orders.shared) === 0, JSON.stringify(orders));
+    check(`${L}: the address keeps sort=maps`, (await page.evaluate(() => location.search)) === '?sort=maps', await page.evaluate(() => location.search));
+    keel.delayMs = 0;
+    const salt = page.locator(`.mine .world-card[data-world="${SALT}"] a.wc-link`);
+    if (await salt.count()) {
+      await salt.click();
+      await page.waitForSelector('.map-row', { timeout: 15_000 });
+      await page.goBack();
+      await page.waitForSelector(MINE_CARDS);
+      await page.waitForTimeout(300);
+      check(`${L}: Back from a world keeps the order, at once (the counts kept for the tab)`, (await page.evaluate(() => location.search)) === '?sort=maps' && (await own()) === 'Moppetopia|Saltmere Coast|beta' && (await shared()) === 'Alpha Shared|Old Guild', `${await page.evaluate(() => location.search)}: ${await own()} / ${await shared()}`);
+    } else check(`${L}: Back from a world keeps the order, at once (the counts kept for the tab)`, false, 'no card');
     check(`${L}: no page error`, errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close().catch(() => {});
   });
@@ -680,21 +749,21 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     await page.goto(`${PROD}/`);
     await page.evaluate(() => localStorage.setItem('ow_signin:worlds-only-maps', '{"state":"s","verifier":"v","redirectUri":"x"}'));
     await page.reload({ waitUntil: 'commit' });
-    await page.waitForSelector('.demos .world-row');
+    await page.waitForSelector(HOME_CARDS);
     check(`${L}: a record with no stamp is swept at load`, (await page.evaluate(() => localStorage.getItem('ow_signin:worlds-only-maps'))) === null);
     await page.evaluate(() => {
       localStorage.setItem('ow_signin:worlds-only-maps', '{"state":"s","verifier":"v","redirectUri":"x"}');
       localStorage.setItem('mapper.signin.at', String(Date.now() - 2 * 3600e3));
     });
     await page.reload({ waitUntil: 'commit' });
-    await page.waitForSelector('.demos .world-row');
+    await page.waitForSelector(HOME_CARDS);
     check(`${L}: a record older than an hour is swept at load`, (await page.evaluate(() => localStorage.getItem('ow_signin:worlds-only-maps') ?? localStorage.getItem('mapper.signin.at'))) === null);
     check(`${L}: no page error`, errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close().catch(() => {});
 
     const ns = await session(WORLDS, { noStorage: true });
     await ns.page.goto(`${PROD}/`);
-    await ns.page.waitForSelector('.demos .world-row');
+    await ns.page.waitForSelector(HOME_CARDS);
     await ns.page.getByRole('button', { name: 'Sign in with OnlyWorlds' }).click();
     await ns.page.waitForSelector(`.ways .said:has-text("${NO_STORAGE}")`, { timeout: 10_000 });
     check(`${L}: a browser with no storage is told so, and nothing leaves for keel`, ns.keel.authorized === 0 && ns.page.url() === `${PROD}/`);

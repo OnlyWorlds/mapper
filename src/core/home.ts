@@ -1,24 +1,12 @@
-// The home's pure part: which of a world's maps its row shows, in what order, and what a world on
-// the account's list is to the person. A card is the map's name, its kind in words and a small mark
-// for the kind; a picture card also carries its picture's address, drawn only as media's small copy.
+// The home's pure part: what a world on the home holds (its maps and its layouts, counted apart,
+// and the picture its card leads with, drawn only as media's small copy), the cards' two orders,
+// and what a world on the account's list is to the person.
 import { simpleCaseFold, type OwAccountWorld } from '@onlyworlds/sdk';
-import { readMap, type MapKind } from './kinds';
+import { readMap } from './kinds';
 import { byName, isId, linkId, whole } from './rows';
 import type { Row } from './types';
 import type { ReaderRung } from './scene';
-
-/** At most this many map cards on a world's row; then one "All N maps" card. */
-export const HOME_CARDS = 6;
-
-export interface MapCard {
-  id: string;
-  name: string;
-  kind: MapKind;
-  /** The kind in words, as the maps page says it. */
-  words: string;
-  /** A picture card's picture address (`https:`), else null; the home draws only `smallPicture` of it. */
-  picture: string | null;
-}
+import { plural } from './words';
 
 /** The media host, the one host whose pictures have a small copy. */
 export const MEDIA_ORIGIN = 'https://media.onlyworlds.com';
@@ -51,12 +39,6 @@ export function smallPicture(url: string | null | undefined): string | null {
   return `${MEDIA_ORIGIN}/cdn-cgi/image/${SMALL_OPTIONS}${path}`;
 }
 
-export interface HomeRow {
-  cards: MapCard[];
-  /** Every map the reader can see in the world. */
-  total: number;
-}
-
 /**
  * The home's order of a world's maps: the top maps first (no `parent_map`, or one that names a Map
  * this reader is not served), then by `hierarchy` (a whole number, smaller first; none last), then
@@ -73,19 +55,78 @@ export function homeOrder(maps: readonly Row[]): Row[] {
   return [...maps].sort((a, b) => top(a) - top(b) || tier(a) - tier(b) || byName(name(a), name(b)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
-/** A world's row: its first HOME_CARDS maps in the home's order, each named and worded by its kind. */
-export function homeRow(maps: readonly Row[], limit = HOME_CARDS): HomeRow {
-  const served = maps.filter((m) => m && isId(m.id));
-  const cards = homeOrder(served)
-    .slice(0, limit)
-    .map((m) => {
-      const r = readMap(m, served);
-      return { id: r.id, name: r.name, kind: r.kind, words: r.words, picture: r.kind === 'picture' ? r.picture : null };
-    });
-  return { cards, total: served.length };
+/** What a world holds, as its card on the home says it. */
+export interface WorldCount {
+  /** Maps someone drew or pictured: the kinds `picture` and `plan`. */
+  maps: number;
+  /** Maps worked out from the world's links: the kinds `layout` and `layout3d`. */
+  layouts: number;
+  /** The first pictured map's picture (`https:`) in the home's order, or null: drawn only as `smallPicture`. */
+  cover: string | null;
+  /** The read stopped before the end of the list: the words say "at least". */
+  cut?: boolean;
 }
 
-/** The role in words, as a world's row says it. */
+/** A world's maps, counted by kind, and the picture its card leads with. A row with no id is not counted. */
+export function worldCount(maps: readonly Row[], cut = false): WorldCount {
+  const served = maps.filter((m) => m && isId(m.id));
+  let n = 0;
+  let layouts = 0;
+  let cover: string | null = null;
+  for (const m of homeOrder(served)) {
+    const r = readMap(m, served);
+    if (r.kind === 'layout' || r.kind === 'layout3d') layouts++;
+    else n++;
+    if (cover === null && r.kind === 'picture') cover = r.picture;
+  }
+  return cut ? { maps: n, layouts, cover, cut } : { maps: n, layouts, cover };
+}
+
+export const NONE_WORDS = 'No maps yet, one layout by links';
+export const COUNTING_WORDS = 'Counting maps…';
+
+/** The maps line: "3 maps · 2 layouts", "1 map", and for a world with neither, what its page still offers. */
+export function countWords(c: Pick<WorldCount, 'maps' | 'layouts' | 'cut'>): string {
+  const parts = [c.maps ? plural(c.maps, 'map') : null, c.layouts ? plural(c.layouts, 'layout') : null].filter(Boolean).join(' · ');
+  if (!parts) return NONE_WORDS;
+  return c.cut ? `At least ${parts}` : parts;
+}
+
+/** The home's two orders: A to Z (the default), and most maps first. */
+export type HomeSort = 'az' | 'maps';
+
+export interface Sortable {
+  id: string;
+  name: string;
+  /** The world's count, `failed` when its read failed, null while it is read. */
+  count: Pick<WorldCount, 'maps' | 'layouts'> | 'failed' | null;
+}
+
+/** A to Z by the folded name, then the id. */
+export function nameOrder<T extends Pick<Sortable, 'id' | 'name'>>(items: readonly T[]): T[] {
+  const key = (w: T) => simpleCaseFold(w.name ?? '');
+  return [...items].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/**
+ * Most maps first: maps, then layouts, then A to Z. A world whose read failed goes last, after a
+ * world with none. Null while any card is still read: the order waits, so it changes once.
+ */
+export function mostMapsOrder<T extends Sortable>(items: readonly T[]): T[] | null {
+  if (items.some((w) => w.count === null)) return null;
+  const az = nameOrder(items);
+  const at = new Map(az.map((w, i) => [w, i] as const));
+  const failed = (w: T) => (w.count === 'failed' ? 1 : 0);
+  const c = (w: T) => (w.count && w.count !== 'failed' ? w.count : { maps: 0, layouts: 0 });
+  return az.slice().sort((a, b) => failed(a) - failed(b) || c(b).maps - c(a).maps || c(b).layouts - c(a).layouts || at.get(a)! - at.get(b)!);
+}
+
+/** The Most maps choice's words: while cards are still counted, how many have landed. */
+export function mostMapsWords(landed: number, of: number): string {
+  return landed < of ? `Most maps · counting ${landed.toLocaleString('en-US')} of ${of.toLocaleString('en-US')}` : 'Most maps';
+}
+
+/** The role in words, as a world's card says it. */
 export function roleWords(w: Pick<OwAccountWorld, 'role' | 'member_role'>): string {
   if (w.role === 'owner') return 'yours';
   const r = typeof w.member_role === 'string' ? w.member_role.replace(/_/g, '-') : '';

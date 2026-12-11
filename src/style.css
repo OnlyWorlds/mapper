@@ -152,52 +152,66 @@ label { font-weight: 600; font-size: 0.95rem; }
 .readout { position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 80px); background: var(--overlay); border: 1px solid var(--border); border-radius: 6px; padding: 0.25rem 0.5rem; font: 12px/1.35 var(--mono); }
 .world-name { overflow-wrap: anywhere; }
 
-/* The home: rows of worlds, each with its map cards in a row that scrolls sideways inside itself;
-   the page itself never scrolls sideways. */
-.home { max-width: 64rem; margin: 0 auto; padding: 1.5rem 16px 2.5rem; min-width: 0; }
-.home-head p { color: var(--muted); max-width: 42rem; }
+/* The home: one line of head, the sort, then a grid of world cards per section (the dashboard's
+   worlds page: as many columns as fit at 240px, one on a phone); the page never scrolls sideways. */
+.home { max-width: 72rem; margin: 0 auto; padding: 1rem 16px 2.5rem; min-width: 0; }
+.home-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.2rem 0.9rem; padding-bottom: 0.6rem; border-bottom: 1px solid var(--border); }
+.home-head h1 { margin: 0; font-size: 1.25rem; }
+.home-head .purpose { margin: 0; color: var(--muted); flex: 1 1 18rem; min-width: 0; }
+.account { display: flex; align-items: baseline; gap: 0.75rem; margin-left: auto; }
+.account .who { color: var(--muted); font-size: 0.9rem; }
+.account .who strong { color: var(--text); font-weight: 600; }
+/* Sign out is a way out: bare grey text, underlined on hover and focus. */
+button.quiet { background: none; border-color: transparent; color: var(--muted); padding: 0.2rem 0.3rem; min-height: 2rem; }
+button.quiet:hover, button.quiet:focus-visible { border-color: transparent; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.how { margin: 0.4rem 0 0; max-width: 42rem; }
+.how summary { display: inline-block; cursor: pointer; color: var(--hover); font-size: 0.9rem; list-style: none; padding: 0.15rem 0; }
+.how summary::-webkit-details-marker { display: none; }
+.how summary:hover, .how summary:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+.how p { margin: 0.2rem 0 0.4rem; }
 .said:not([hidden]) { display: block; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.8rem 0; max-width: 42rem; }
-.home-section { margin-top: 1.4rem; min-width: 0; }
-.home-section > h2 { margin-top: 1rem; }
-.mine + .demos { border-top: 1px solid var(--border); margin-top: 1.8rem; padding-top: 0.6rem; }
-.who { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
-.who p { margin: 0; }
-.mine .hint, .ways .hint { max-width: 42rem; }
-.world-row { margin: 0.9rem 0 1.1rem; min-width: 0; }
-/* A drawn row with its picture boxes measures 16 to 17.5rem at a desk, 15.3 to 16.7rem on a phone (S605). */
-.world-row.pending { min-height: 16rem; }
-.world-head { display: flex; align-items: baseline; gap: 0.15rem 0.6rem; flex-wrap: wrap; }
-.world-title { margin: 0; font-size: 1rem; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
-/* The world name is the link into its page: it reads as the heading, underlined on hover and focus. */
-.world-title-link { color: inherit; text-decoration: none; }
-.world-title-link:hover, .world-title-link:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
-.world-role { color: var(--muted); font-size: 0.85rem; }
-.world-status { font-size: 0.85rem; margin: 0.25rem 0; }
-.world-status.note { color: var(--muted); }
-.world-row.folded { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.15rem 0.6rem; }
-.world-row.folded .world-status { margin: 0; }
-.cards { list-style: none; display: flex; gap: 0.6rem; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; padding: 0.35rem 2px 0.6rem; margin: 0.25rem 0 0; min-width: 0; }
-.cards > li { flex: 0 0 11.5rem; min-width: 0; scroll-snap-align: start; display: flex; }
-.map-card { display: flex; flex-direction: column; gap: 0.35rem; width: 100%; min-width: 0; min-height: 6.4rem; padding: 0.7rem 0.8rem; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; color: var(--text); text-decoration: none; }
-.map-card:hover { border-color: var(--muted); }
-.map-card .mark { color: var(--accent); flex: none; }
-/* A card's picture box across its top edge, a fixed 3:2 for every card, so a row stays level and nothing
-   moves when a picture lands or fails: the small copy, or the kind's mark drawn large. */
-.card-pic { position: relative; display: grid; place-items: center; flex: none; aspect-ratio: 3 / 2; margin: -0.7rem -0.8rem 0.15rem; overflow: hidden; border-radius: 7px 7px 0 0; background: var(--surface-2); border-bottom: 1px solid var(--border); }
-.card-pic img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
-.card-pic .mark-big { color: var(--muted); opacity: 0.55; }
-.card-name { font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-.card-kind { color: var(--muted); font-size: 0.85rem; margin-top: auto; }
-.map-card.all { background: var(--surface-2); border-style: dashed; justify-content: center; }
-.map-card.all .card-name { color: var(--hover); }
-.home .ways { margin: 1.8rem 0 0; padding: 0; max-width: 42rem; }
-.ways h2 { margin-top: 1.4rem; }
-button.signin { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; margin: 0.3rem 0; }
-button.signin:hover { border-color: var(--text); }
+.sort { display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem; margin: 0.7rem 0 0; }
+.sort-label { color: var(--muted); font-size: 0.85rem; margin-right: 0.2rem; }
+.sort button { min-height: 2rem; padding: 0.15rem 0.6rem; font-size: 0.85rem; background: none; border-color: transparent; color: var(--muted); }
+.sort button:hover { color: var(--text); border-color: var(--border); }
+.sort button[aria-pressed="true"] { color: var(--text); border-color: var(--border); background: var(--surface); font-weight: 600; }
+.home-section { margin-top: 1.1rem; min-width: 0; }
+.home-section > h2 { margin: 0 0 0.6rem; font-size: 1.05rem; }
+.mine > .progress, .mine > .note, .mine > .failure { margin: 1rem 0 0; }
+.mine + .demos { border-top: 1px solid var(--border); margin-top: 1.6rem; padding-top: 1rem; }
+.wgrid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.world-card { display: flex; flex-direction: column; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.world-card:hover, .world-card:focus-within { border-color: var(--muted); }
+.wc-link { display: flex; flex-direction: column; flex: 1; min-width: 0; color: var(--text); text-decoration: none; }
+.wc-link:focus-visible { outline-offset: -3px; border-radius: 10px; }
+/* The cover across the card's top, a fixed 16:9, so nothing moves when a picture lands or fails. */
+.wc-cover { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; background: var(--surface-2); border-bottom: 1px solid var(--border); overflow: hidden; }
+.wc-cover img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+.wring { width: 44px; height: 44px; border-radius: 50%; border: 2px solid var(--accent); color: var(--accent); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 18px; }
+.wc-name { margin: 0.55rem 0.8rem 0; font-weight: 600; font-size: 1rem; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.wc-role { margin: 0.05rem 0.8rem 0; color: var(--muted); font-size: 0.85rem; }
+.wc-maps { margin: 0.3rem 0.8rem 0.7rem; font-size: 0.85rem; }
+.wc-maps.progress, .wc-maps.note { color: var(--muted); }
+.wc-maps[hidden] { display: none; }
+.wc-fail { margin: 0.3rem 0.8rem 0.7rem; font-size: 0.85rem; }
+.wc-fail .retry { margin: 0.3rem 0 0; }
+.home .ways { margin: 2rem 0 0; padding: 1rem 0 0; max-width: 42rem; border-top: 1px solid var(--border); }
+.ways h2 { margin-top: 1.2rem; font-size: 1.05rem; }
+.ways h2:first-child { margin-top: 0; }
+/* Sign in on the home: the Standard rung, the accent's edge and wash (nothing is begun here). */
+button.signin { background: color-mix(in srgb, var(--accent) 9%, transparent); color: var(--accent); border-color: var(--accent); font-weight: 600; margin: 0.3rem 0; }
+button.signin:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: var(--accent); }
+
+/* A world's page: its maps and its layouts, said apart. */
+.maps-part, .layouts-part { margin-top: 1.2rem; }
+.maps-part h2, .layouts-part h2 { margin-bottom: 0.1rem; }
+.part-count { color: var(--muted); font-weight: 400; }
+.part-words { margin: 0 0 0.3rem; }
+.rows .empty { margin: 0.4rem 0; }
 
 /* The world laid out by its links in 3D: the press on the world's page, its running page, its line on the map. */
-.links3d-offer { margin-top: 1.6rem; }
-.links3d-offer h2 { font-size: 1.05rem; margin-bottom: 0.3rem; }
+.links3d-offer { margin: 0.4rem 0 0.6rem; }
+.links3d-offer p { margin-top: 0.3rem; }
 .links3d .status-page p, .links3d-offer p { overflow-wrap: anywhere; }
 .cancel-row { margin: 0.4rem 0; }
 .held3d { margin: 0.1rem 0; }
@@ -221,9 +235,13 @@ button.signin:hover { border-color: var(--text); }
   .mapview.peeking .panel { bottom: 0; }
   .zoom { bottom: calc(12px + env(safe-area-inset-bottom)); }
   .readout { bottom: auto; top: auto; left: 6px; bottom: 6px; max-width: calc(100% - 70px); font-size: 11px; }
-  /* Two and a half cards in a row: the half is the hint that the row goes on. */
-  .cards > li { flex-basis: calc((100% - 2 * 0.6rem) / 2.5); }
-  .map-card { padding: 0.6rem 0.65rem; min-height: 6rem; }
-  .card-pic { margin: -0.6rem -0.65rem 0.15rem; }
-  .world-row.pending { min-height: 15.3rem; }
+  /* One column on a phone, each card one row: its cover (the same 16:9 box, smaller) at the left, its words beside it. */
+  .wgrid { grid-template-columns: 1fr; gap: 8px; }
+  .wc-link { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); grid-template-rows: auto auto 1fr; column-gap: 0.7rem; }
+  .wc-cover { grid-row: 1 / 4; align-self: start; margin: 0.5rem 0 0.5rem 0.5rem; border: 1px solid var(--border); border-radius: 6px; }
+  .wc-name { margin: 0.45rem 0.6rem 0 0; }
+  .wc-role { margin: 0.05rem 0.6rem 0 0; }
+  .wc-maps { margin: 0.2rem 0.6rem 0.5rem 0; }
+  .wc-fail { margin: 0 0.6rem 0.5rem 9.7rem; }
+  .wring { width: 34px; height: 34px; font-size: 15px; }
 }

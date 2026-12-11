@@ -129,7 +129,6 @@ export function madeUp(ids: readonly string[], rounded: ArrayLike<number>, typeO
 export const HEAD = 'By links, in 3D (not saved)';
 /** The bar's kind word on this view. */
 export const KIND_WORDS = 'a layout · 3D · not saved';
-export const OFFER_HEAD = 'The world in 3D';
 export const OFFER_BUTTON = 'Lay out by links, in 3D';
 export const OFFER_WORDS = 'Draws the elements you can see, joined by their links, in 3D. It is drawn here and not saved: the mapper writes nothing to the world.';
 export const UNSAVED_LINE = 'Not saved: the mapper writes nothing. Atlas saves a layout.';

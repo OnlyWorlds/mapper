@@ -74,7 +74,7 @@ function setup(url = `?world=${W}`) {
 describe('the address', () => {
   it('reads and writes its words', () => {
     const a = parseAddress(`?world=${W}&type=Location&element=${M1}&map=${M2}&at=10,20,300&measure=1`);
-    expect(a).toEqual({ world: W, type: 'location', element: M1, map: M2, at: { x: 10, y: 20, span: 300 }, measure: true, view: null, layout: null });
+    expect(a).toEqual({ world: W, type: 'location', element: M1, map: M2, at: { x: 10, y: 20, span: 300 }, measure: true, view: null, layout: null, sort: null });
     expect(formatAddress(a)).toBe(`?world=${W}&type=location&element=${M1}&map=${M2}&at=10,20,300&measure=1`);
   });
   it('reads view=flat and nothing else as a view', () => {
@@ -100,6 +100,33 @@ describe('the address', () => {
     expect(parseAddress('?at=1,2').at).toBeNull();
     expect(parseAddress('?at=1,2,0').at).toBeNull();
     expect(parseAddress('?at=a,b,c').at).toBeNull();
+  });
+});
+
+describe('the home’s sort in the address', () => {
+  it('reads and writes sort=maps only on the home, and nothing else as a sort', () => {
+    expect(parseAddress('?sort=maps').sort).toBe('maps');
+    expect(formatAddress(parseAddress('?sort=maps'))).toBe('?sort=maps');
+    for (const q of ['?sort=az', '?sort=MAPS', `?world=${W}&sort=maps`, '']) expect(parseAddress(q).sort).toBeNull();
+    expect(formatAddress({ ...parseAddress('?sort=maps'), world: W })).toBe(`?world=${W}`);
+  });
+
+  it('a press on the sort replaces the home’s entry, so Back from a world returns to the same order', () => {
+    const h = new FakeHistory('?');
+    const w = new AddressWriter(h, () => h.url);
+    w.setSort('maps');
+    expect(h.entries).toHaveLength(1);
+    expect(h.url).toBe('?sort=maps');
+    w.push({ ...w.current(), world: W, sort: null });
+    expect(h.url).toBe(`?world=${W}`);
+    h.back();
+    expect(parseAddress(h.url).sort).toBe('maps');
+    w.setSort(null);
+    expect(h.url).toBe('?');
+    // On a world's page the sort writes nothing.
+    const g = new FakeHistory(`?world=${W}`);
+    new AddressWriter(g, () => g.url).setSort('maps');
+    expect(g.url).toBe(`?world=${W}`);
   });
 });
 

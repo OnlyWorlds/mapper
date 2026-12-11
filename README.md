@@ -6,10 +6,10 @@ The mapper only reads. It never changes a world.
 
 ## Open a world
 
-The first page is a home of worlds and their maps: each world is a row with its name, what it is to you, and its first maps as cards (the top maps first, at most six, each with its kind), then one card for all of the world's maps. A pictured map's card shows a small copy of its picture (one width, 480 pixels, made by the media host at media.onlyworlds.com; a picture on any other host is not shown on the home); a plan or a layout shows its kind's mark in the same place, as does a picture whose small copy cannot be had. A row with more cards than fit scrolls sideways inside itself. One press on a card opens that map.
+The first page is a home of worlds, a grid of cards (as many columns as fit, one on a phone). A world's card leads with a small copy of its first pictured map (one width, 480 pixels, made by the media host at media.onlyworlds.com; a picture on any other host is not shown on the home), or the world's initial in a ring where it has none or the small copy cannot be had; then its name, what it is to you, and what it holds: its maps (pictures and plans someone made) and its layouts (worked out from the world's links) counted apart, as "3 maps · 2 layouts". One press on a card opens the world's page. Sort puts the cards A to Z (the default) or Most maps first (maps, then layouts, then A to Z; a world whose read failed last); Most maps waits until every card in a section has its count, so the order changes once.
 
-- **A public world, without an account.** The home shows three public demo worlds (Moppetopia, Sikelia and Blood Meridian) from a list built into the page, so it reads nothing from the OnlyWorlds API until you press a card (only the cards' small pictures, from the media host). Any other public world opens by its id in the address: `?world=<world id>`, or in the id field on the home.
-- **Sign in with OnlyWorlds**, for the worlds you own and the ones you joined. It is offered only on maps.onlyworlds.com, the address OnlyWorlds sends you back to. Signed in, the home shows your worlds first (yours, then the ones you joined, each saying what it is to you), then the demo worlds below a line; a world's maps are read when its row comes into view, one world at a time. A world on your list is always read as you, with your sign-in; any other world is read as the public reads it. The mapper only reads and never makes keys. The sign-in is an account token held in the page's memory and never stored, so a reload asks you to sign in again. It is removed from your account when you sign out, and the page tries to remove it when you leave; a sign-in left behind (a closed browser, a killed tab) ends by itself six hours after you signed in, and until then it is listed under Account settings on onlyworlds.com, where you can remove it. OnlyWorlds remembers that you agreed, so the next Sign in goes straight through: on a shared computer, sign out of onlyworlds.com too.
+- **A public world, without an account.** The home shows three public demo worlds (Moppetopia, Sikelia and Blood Meridian) from a list built into the page, their counts with them, so it reads nothing from the OnlyWorlds API until you press a card (only the cards' small pictures, from the media host). Any other public world opens by its id in the address: `?world=<world id>`, or in the id field on the home.
+- **Sign in with OnlyWorlds**, for the worlds you own and the ones you joined. It is offered only on maps.onlyworlds.com, the address OnlyWorlds sends you back to. Signed in, the home shows your worlds first, in two sections (Your worlds, then Shared with you, each card saying what the world is to you), then the demo worlds below a line; every card's maps are read in turn, one world at a time, and a 429 is waited out. How the sign-in is held is one press away on the home, under "How sign-in works". A world on your list is always read as you, with your sign-in; any other world is read as the public reads it. The mapper only reads and never makes keys. The sign-in is an account token held in the page's memory and never stored, so a reload asks you to sign in again. It is removed from your account when you sign out, and the page tries to remove it when you leave; a sign-in left behind (a closed browser, a killed tab) ends by itself six hours after you signed in, and until then it is listed under Account settings on onlyworlds.com, where you can remove it. OnlyWorlds remembers that you agreed, so the next Sign in goes straight through: on a shared computer, sign out of onlyworlds.com too.
 - **A world of your own.** Paste a read key for it (it starts with `ow_r_`; make one on the world's page on onlyworlds.com). The key is held in the page while it is open and never stored: a reload asks for it again. A write key works too, but a read key is the safer one to paste. Keys of ten digits are not taken.
 - **One element's maps.** `?world=<world id>&type=<type>&element=<element id>` opens every map the element has a Pin on, the first one with the element centred, selected and ringed. On a phone the element's card opens as one line (Details opens it whole) and its other maps fold behind one button, so the map keeps the screen. The first is a pictured map if there is one, then a plan, then a layout. Without `type` it still works, by reading the element's Pins first, and says so.
 
@@ -17,7 +17,7 @@ An id that is not an id is said at once. A world that is not public, or not ther
 
 ## What it shows
 
-- **A world's maps**, by name, each worded as what it is: *a picture*, *a plan* (no picture), *a layout*, or *a layout · 3D* (a layout with a depth). With how many Pins each holds, when the world's Pins fit one read of 1,000; above that the counts are left out, and the page says why.
+- **A world's maps**, in two parts, each by name: **Maps**, drawn or pictured by someone (*a picture*, or *a plan*, with no picture), and **Layouts**, worked out from the world's links (*a layout*, or *a layout · 3D*, a layout with a depth), with *Lay out by links, in 3D* at its head. Each part says when it has none. With how many Pins each holds, when the world's Pins fit one read of 1,000; above that the counts are left out, and the page says why.
 - **A map**, flat, filling the window: its picture, its Zones (areas closed, lines open), its Pins coloured by the element's type, and the names of the most linked elements where they fit. Pan by dragging (one finger on a phone), zoom with the wheel or a pinch, or with the + and − buttons; Fit puts the whole map back.
 - **Links.** A layout map always draws the world's links between the elements it places. A pictured map keeps them off until you press Show links. A link held on both ends is one line; the card lists each link.
 - **The card.** Press a Pin, a Zone, a name or a line to see what it is: the element's name and type, where it stands, its links on this map, and the OnlyWorlds mark, which opens the element in other OnlyWorlds tools. On a phone, a press over several Pins lists them all.
@@ -32,7 +32,7 @@ The page says what it reads while it reads (Pins, then Markers, then Zones, then
 
 ## The address
 
-The home is `/`. The address keeps the view: `&map=<id>` when you open a map (Back returns to the list), and `&at=<x>,<y>,<span>` after you move the map yourself, so a shared link opens the same place; on an element's maps that write names the map too, so the link opens the same one (the span is the map units across the shorter side of the window, so a phone and a desk see the same area). The world in 3D is `&layout=by-links-3d` (Back returns to the world's maps; a reload lays it out again, with the kept picture), never with a camera; Flat adds `&view=flat` beside it, and a sign-in started there comes back to the world's maps. On a layout with a depth, Flat adds `&view=flat`; the 3D camera is not kept in the address, so a link to a 3D map opens it whole. Add `&measure=1` for a readout of the picture's first draw and the frame times.
+The home is `/`, and `/?sort=maps` with Most maps chosen (kept on the same entry, so Back to the home and a shared link keep the order). The address keeps the view: `&map=<id>` when you open a map (Back returns to the list), and `&at=<x>,<y>,<span>` after you move the map yourself, so a shared link opens the same place; on an element's maps that write names the map too, so the link opens the same one (the span is the map units across the shorter side of the window, so a phone and a desk see the same area). The world in 3D is `&layout=by-links-3d` (Back returns to the world's maps; a reload lays it out again, with the kept picture), never with a camera; Flat adds `&view=flat` beside it, and a sign-in started there comes back to the world's maps. On a layout with a depth, Flat adds `&view=flat`; the 3D camera is not kept in the address, so a link to a 3D map opens it whole. Add `&measure=1` for a readout of the picture's first draw and the frame times.
 
 ## Run it
 
@@ -53,7 +53,7 @@ Everything drawn comes from one scene list, made by a pure builder from the open
 src/core/    the pure part: kinds of map, the store and the slice, the builder (scene.ts),
              the pointer's order (hit.ts, and hit3d.ts for the 3D view's projected list),
              the camera, labels, the address and its writer,
-             the home's order of a world's maps and its words (home.ts), the demo worlds
+             a world's count on the home, its words and the home's two orders (home.ts), the demo worlds
              built into the page (demos.ts, written by walk/demos.mjs), the 3D layout's answer
              as a made-up Map and Pins and its words (links3d.ts), the kept picture's key and
              form (hold.ts), and what its worker runs (layout3d.ts, links3d.worker.ts)
@@ -66,7 +66,7 @@ src/auth/    Sign in with OnlyWorlds (the round trip's record in localStorage wi
              layout's pictures in IndexedDB
 src/view/    the canvas renderer, the picture's downscaled copies, and the 3D surface (three3d.ts,
              three.js, in a chunk of its own fetched only when a 3D map opens)
-src/ui/      the map view, the home's rows and cards, the one pointer mode, small DOM helpers,
+src/ui/      the map view, the home's world cards, the one pointer mode, small DOM helpers,
              the page's side of the 3D layout's worker (layout-worker.ts)
 src/app.ts   the pages: the home, a world's maps, an element's maps, a map; the sign-in's life
              (held by the reader and the world's id, ended once, revoked when the page is left)
@@ -100,7 +100,7 @@ The played walk's section `look3d` (`walk/look3d.mjs`, also run alone: `node wal
 
 `node walk/demos.mjs` writes the demo worlds' list again from keyless reads, when their maps change.
 
-`node walk/live-home.mjs [chromium|firefox]` reads the home on maps.onlyworlds.com as a stranger: every demo picture card's small copy loaded and small, no picture read whole, nothing read from the OnlyWorlds API, each row's boxes level (`LIVE_BASE` points it at another address).
+`node walk/live-home.mjs [chromium|firefox]` reads the home on maps.onlyworlds.com as a stranger: every demo world card's cover a small copy, loaded and small, its maps and layouts said, no picture read whole, nothing read from the OnlyWorlds API, every cover the same 16:9 box (`LIVE_BASE` points it at another address).
 
 The recorded answers stay out of the repository: they are the worlds' own rows and pictures, and are read again whenever wanted.
 

@@ -12,6 +12,8 @@
 //                                       only with `world` and no `map`, `element` or `type`, `at` is
 //                                       never read or written on it, and `view=flat` rides beside it
 //   &measure=1                          the measure readout
+//   ?sort=maps                          the home's worlds, most maps first (replaceState by a press
+//                                       on the home's sort; read only on the home, with no `world`)
 // A press that writes the address first cancels a pending `at`, and an `at` write checks that the
 // entry it writes still shows the Map whose camera it holds; on an entry that shows its Map without
 // naming it (the element view's first Map), the write names it, so a reload opens the same Map.
@@ -32,6 +34,8 @@ export interface Address {
   view?: 'flat' | null;
   /** The world laid out by its links in 3D, unsaved: its page of its own; absent or null otherwise. */
   layout?: Layout | null;
+  /** The home's order, most maps first: only on the home (no `world`); absent or null for A to Z. */
+  sort?: 'maps' | null;
 }
 
 /** The one layout the mapper makes itself (unsaved): the SDK's `by-links-3d`. */
@@ -69,6 +73,7 @@ export function parseAddress(search: string): Address {
     measure: q.get('measure') === '1',
     view: q.get('view') === 'flat' ? 'flat' : null,
     layout,
+    sort: !world && get('sort') === 'maps' ? 'maps' : null,
   };
 }
 
@@ -83,6 +88,7 @@ export function formatAddress(a: Address): string {
   if (a.view === 'flat') q.set('view', 'flat');
   if (a.at && !layout) q.set('at', `${Math.round(a.at.x)},${Math.round(a.at.y)},${Math.round(a.at.span)}`);
   if (a.measure) q.set('measure', '1');
+  if (a.sort === 'maps' && !a.world) q.set('sort', 'maps');
   const s = q.toString().replace(/%2C/g, ',');
   return s ? `?${s}` : '?';
 }
@@ -196,6 +202,23 @@ export class AddressWriter {
       this.hist.replaceState(state, '', url);
     } catch {
       return; // refused by the engine: the view still changed on the page
+    }
+    this.log.push({ how: 'replace', url });
+  }
+
+  /**
+   * A press on the home's sort: the same entry, `sort=maps` set or dropped, so Back to the home and a
+   * shared link keep the order. Only on the home; a refused write is dropped.
+   */
+  setSort(sort: 'maps' | null): void {
+    const now = this.current();
+    if (now.world) return;
+    const url = formatAddress({ ...now, sort });
+    const state: EntryState = entry(this.hist.state) ?? { mapper: 1, map: null, depth: 0 };
+    try {
+      this.hist.replaceState(state, '', url);
+    } catch {
+      return;
     }
     this.log.push({ how: 'replace', url });
   }

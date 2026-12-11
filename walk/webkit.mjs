@@ -38,7 +38,9 @@ await ctx.route('https://www.onlyworlds.com/**', (r) => {
   return hit ? r.fulfill({ status: hit.status, contentType: hit.type, headers: { 'access-control-allow-origin': '*' }, body: hit.body }) : r.fulfill({ status: 599, body: '{}' });
 });
 await ctx.route('https://media.onlyworlds.com/**', (r) => {
-  const m = fx.media[r.request().url()];
+  // A small copy (the home's covers) is played with the recorded Moppetopia picture's bytes, as in the played walk.
+  const url = r.request().url();
+  const m = fx.media[url.startsWith('https://media.onlyworlds.com/cdn-cgi/image/') ? 'https://media.onlyworlds.com/worlds/moppetopia/maps/moppetopia.webp' : url];
   return m ? r.fulfill({ status: 200, contentType: m.type, headers: { 'access-control-allow-origin': '*' }, body: readFileSync(`.scratch/fixtures/media/${m.file}`) }) : r.fulfill({ status: 404, body: '' });
 });
 const page = await ctx.newPage();
@@ -71,18 +73,19 @@ try {
   // Then a run of zoom-button presses, each its own gesture: a refused write would be a page error.
   for (let i = 0; i < 60; i++) await page.click(i % 2 ? 'button[aria-label="Zoom out"]' : 'button[aria-label="Zoom in"]');
   await page.waitForTimeout(700);
-  // The home at a phone's width: the rows scroll sideways inside themselves, the page never does,
-  // two and a half cards show, and nothing is read for the demo worlds.
+  // The home at a phone's width: the world cards in one column, the page never sideways, every
+  // cover the same 16:9 box, and nothing is read for the demo worlds.
   await page.setViewportSize({ width: 390, height: 844 });
   let reads = 0;
   page.on('request', (r) => r.url().startsWith('https://www.onlyworlds.com/') && reads++);
   await page.goto(`${site.url}/`);
-  await page.waitForSelector('.demos .world-row');
+  await page.waitForSelector('.demos .world-card');
   const w = await page.evaluate(() => {
-    const ul = document.querySelectorAll('.demos .cards')[1];
-    return { page: document.scrollingElement.scrollWidth, vw: innerWidth, ul: ul.clientWidth, scroll: ul.scrollWidth, li: ul.querySelector('li').getBoundingClientRect().width };
+    const cs = [...document.querySelectorAll('.demos .world-card')];
+    const boxes = cs.map((c) => c.querySelector('.wc-cover').getBoundingClientRect());
+    return { page: document.scrollingElement.scrollWidth, vw: innerWidth, cards: cs.length, lefts: new Set(cs.map((c) => Math.round(c.getBoundingClientRect().left))).size, ratios: boxes.map((r) => Math.round((r.width / r.height) * 100) / 100) };
   });
-  check('the home on a phone: rows scroll inside, the page never sideways, two and a half cards, nothing read', w.page <= w.vw && w.scroll > w.ul && w.ul / w.li > 2.3 && w.ul / w.li < 2.75 && reads === 0, JSON.stringify({ ...w, reads }));
+  check('the home on a phone: one column of world cards, 16:9 covers, the page never sideways, nothing read', w.page <= w.vw && w.cards === 3 && w.lefts === 1 && w.ratios.every((x) => Math.abs(x - 16 / 9) < 0.04) && reads === 0, JSON.stringify({ ...w, reads }));
 } catch (e) {
   check('the walk ran to its end', false, String(e?.message ?? e).split('\n')[0]);
 }
