@@ -2,7 +2,8 @@
 // own time limit (in the client's own fetch, so a walk of pages never shares one) that covers the
 // whole read, its body included, and a 429 waits for the server's reset, says so, and reads again.
 // A read can carry a page's signal: once it aborts, the read in flight stops and no queued read
-// starts. Nothing here writes: the page only ever reads. Reads on an account token that answer 401
+// starts. Nothing here writes: a board's writes go through net/write.ts, which takes no page's
+// signal and shares this queue. Reads on an account token that answer 401
 // are the sign-in ending, said once by the page, never a world's failure.
 import { OwApiError, OwNetworkError, OwV2Client, type OwAccountWorld, type OwElement, type OwMe, type OwWorldMeta } from '@onlyworlds/sdk';
 import type { Row } from '../core/types';
@@ -10,7 +11,7 @@ import type { Row } from '../core/types';
 export const TIME_LIMIT_MS = 30_000;
 export const BASE_URL = 'https://www.onlyworlds.com/api/v2';
 
-class TimeLimitError extends Error {
+export class TimeLimitError extends Error {
   constructor(readonly ms: number) {
     super(`No answer within ${Math.round(ms / 1000)} s`);
   }
@@ -188,6 +189,11 @@ export class Api {
         ? new OwV2Client({ ...common, apiKey: o.key })
         : new OwV2Client({ ...common, world: o.world ?? undefined });
     this.queue = o.queue ?? new ReadQueue();
+  }
+
+  /** The queue this object's reads go through: a world's writes share it, one request at a time. */
+  get sharedQueue(): ReadQueue {
+    return this.queue;
   }
 
   /** Whether this object reads on the sign-in's token. */

@@ -1,0 +1,131 @@
+import { describe, expect, it } from 'vitest';
+import {
+  clampDrop, clampMove, elementGoneWords, elsewhereWords, goneWords, isWriter, MAP_GONE_LINE, needsOwnPin, placeSpot, roundXY, undoAllowed, UndoStack, UNDO_MAX, undoWords, withDrafts,
+} from './board';
+import type { Slice } from './slice';
+import { WorldStore } from './store';
+
+describe('who gets the board: a pasted key, by /me', () => {
+  const me = (scope: string, kind: string, role: string) => ({ scope, kind, role });
+  it('the owner’s write key', () => expect(isWriter(me('write', 'owner', 'owner'))).toBe(true));
+  it('a co-builder’s write key', () => expect(isWriter(me('write', 'person', 'co_builder'))).toBe(true));
+  it('the owner’s read key (role owner, scope read): no board', () => expect(isWriter(me('read', 'owner', 'owner'))).toBe(false));
+  it('a co-builder’s read key', () => expect(isWriter(me('read', 'person', 'co_builder'))).toBe(false));
+  it('a contributor', () => expect(isWriter(me('write', 'person', 'contributor'))).toBe(false));
+  it('a guest', () => expect(isWriter(me('write', 'person', 'guest'))).toBe(false));
+  it('a player (a friend with no account)', () => expect(isWriter(me('write', 'player', 'guest'))).toBe(false));
+  it('an AI seat, even a co-builder’s', () => expect(isWriter(me('write', 'agent', 'co_builder'))).toBe(false));
+  it('the role spelled co-builder is not keel’s', () => expect(isWriter(me('write', 'person', 'co-builder'))).toBe(false));
+  it('no answer', () => {
+    expect(isWriter(null)).toBe(false);
+    expect(isWriter(undefined)).toBe(false);
+  });
+  it('a person needs their own PIN; the owner does not always', () => {
+    expect(needsOwnPin(me('write', 'person', 'co_builder'))).toBe(true);
+    expect(needsOwnPin(me('write', 'owner', 'owner'))).toBe(false);
+  });
+});
+
+describe('where a Pin lands', () => {
+  const frame = { w: 2000, h: 2000 };
+  it('rounds to whole map units', () => {
+    expect(roundXY(10.4, 10.6)).toEqual([10, 11]);
+    expect(roundXY(-0.4, 1999.5)).toEqual([-0, 2000]);
+  });
+  it('a drop left of or below the frame lands on its edge', () => {
+    expect(clampDrop(-40, -3, frame)).toEqual([0, 0]);
+    expect(clampDrop(2400, 2100.7, frame)).toEqual([2000, 2000]);
+    expect(clampDrop(512.2, 700.8, frame)).toEqual([512, 701]);
+  });
+  it('a move inside the frame clamps to it', () => {
+    expect(clampMove({ x: 100, y: 100 }, { x: -30, y: 2050 }, frame)).toEqual([0, 2000]);
+  });
+  it('a Pin already outside the frame moves by the delta, never jumps to an edge', () => {
+    expect(clampMove({ x: 3500, y: 100 }, { x: 3510.4, y: 120 }, frame)).toEqual([3510, 120]);
+    expect(clampMove({ x: -40, y: 100 }, { x: -35, y: 90 }, frame)).toEqual([-35, 90]);
+  });
+  it('each axis on its own: outside on x, inside on y', () => {
+    expect(clampMove({ x: 3500, y: 1990 }, { x: 3520, y: 2030 }, frame)).toEqual([3520, 2000]);
+  });
+});
+
+describe('Place without a drag', () => {
+  const frame = { w: 2000, h: 2000 };
+  it('the centre when nothing covers it', () => {
+    expect(placeSpot({ x: 1000.4, y: 999.6 }, [], frame, 20)).toEqual([1000, 1000]);
+  });
+  it('steps right by a Pin’s diameter until it covers no other', () => {
+    expect(placeSpot({ x: 1000, y: 1000 }, [{ x: 1000, y: 1000 }, { x: 1020, y: 1000 }], frame, 20)).toEqual([1040, 1000]);
+  });
+  it('wraps to the next row down at the right edge, within the frame', () => {
+    expect(placeSpot({ x: 1990, y: 1000 }, [{ x: 1990, y: 1000 }], frame, 20)).toEqual([0, 980]);
+  });
+  it('a centre outside the frame starts on its edge', () => {
+    expect(placeSpot({ x: -500, y: 5000 }, [], frame, 20)).toEqual([0, 2000]);
+  });
+});
+
+describe('Undo: ownSeq and the refusal', () => {
+  it('sends only when the store’s seq is the board’s own last write', () => {
+    expect(undoAllowed(52, 52)).toBe(true);
+    expect(undoAllowed(53, 52)).toBe(false); // someone wrote since
+    expect(undoAllowed(null, 52)).toBe(false);
+    expect(undoAllowed(52, undefined)).toBe(false);
+  });
+  it('place, move, undo the move: the undo of the place sends the seq of the undo before it', () => {
+    // A stack that kept the place's own seq (50) would send it after the move (51) and its undo (52).
+    const own = new Map<string, number>();
+    own.set('p', 50); // the place landed
+    own.set('p', 51); // the move landed
+    own.set('p', 52); // the move's undo landed
+    expect(undoAllowed(52, own.get('p'))).toBe(true);
+    expect(undoAllowed(52, 50)).toBe(false);
+  });
+  it('keeps at most 50, newest last; a Pin’s entries drop together', () => {
+    const u = new UndoStack();
+    for (let i = 0; i < UNDO_MAX + 5; i++) u.push({ act: 'move', pin: i % 2 ? 'a' : 'b', name: `n${i}`, from: { x: 0, y: 0 } });
+    expect(u.size).toBe(UNDO_MAX);
+    expect(u.top()?.name).toBe(`n${UNDO_MAX + 4}`);
+    u.dropPin('a');
+    expect(u.entries().every((e) => e.pin === 'b')).toBe(true);
+  });
+  it('words', () => {
+    expect(undoWords({ act: 'move', name: 'Ada' })).toBe('Undo move of Ada');
+    expect(undoWords({ act: 'place', name: 'Ada' })).toBe('Undo place of Ada');
+  });
+});
+
+describe('the refusals’ words', () => {
+  it('a 412 on a move', () => {
+    expect(elsewhereWords('Ada')).toBe('Ada was changed somewhere else since this page read it (another tab, Atlas or someone else). It is shown as it is now; your change was not saved.');
+  });
+  it('a 412 on a take out', () => {
+    expect(elsewhereWords('Ada', true)).toBe('Ada was changed somewhere else since this page read it (another tab, Atlas or someone else). It is shown as it is now; it was not taken off.');
+  });
+  it('a 404 or 410', () => expect(goneWords('Ada')).toBe('Ada is no longer on this map. Someone took it off somewhere else.'));
+  it('invalid_link on the map and on the element', () => {
+    expect(MAP_GONE_LINE).toBe('This map is no longer in the world.');
+    expect(elementGoneWords('Ada')).toBe('Ada is no longer in the world.');
+  });
+});
+
+describe('the Pins being saved, drawn over the slice', () => {
+  const MAP = 'm1';
+  const base: Slice = { mapId: MAP, groundId: null, maps: [], pins: [{ id: 'p1', map: MAP, element_id: 'e1', x: 1, y: 1 }], markers: [], zones: [], bodies: [], pinned: ['e1'] };
+  it('a place is added, a move replaces by id, another map’s draft is left out', () => {
+    const store = new WorldStore();
+    store.put('character', [{ id: 'e2', name: 'Ada' }]);
+    const drafts = new Map([
+      ['p1', { id: 'p1', map: MAP, element_id: 'e1', x: 50, y: 60 }],
+      ['p2', { id: 'p2', map: MAP, element_id: 'e2', x: 5, y: 6 }],
+      ['p3', { id: 'p3', map: 'other', element_id: 'e2', x: 5, y: 6 }],
+    ]);
+    const s = withDrafts(base, store, drafts);
+    expect(s.pins.map((p) => [p.id, p.x])).toEqual([['p1', 50], ['p2', 5]]);
+    expect(s.bodies.map((b) => b.id)).toEqual(['e2']);
+    expect(s.pinned.sort()).toEqual(['e1', 'e2']);
+  });
+  it('no drafts: the slice as it was', () => {
+    expect(withDrafts(base, new WorldStore(), new Map())).toBe(base);
+  });
+});

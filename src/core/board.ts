@@ -1,0 +1,214 @@
+// The board's pure part: who may place Pins, where a Pin lands (rounded and clamped to the frame),
+// where Place without a drag puts one, the undo stack's rules, the Pins being saved drawn over the
+// slice, and the board's words. Nothing here reads the network or the page.
+import type { Frame } from './scene';
+import type { Slice } from './slice';
+import type { WorldStore } from './store';
+import type { Row } from './types';
+
+/** The size a Map made here is given, the size Atlas gives a Map with no picture. */
+export const BOARD_SIZE = 2000;
+/** At most this many acts are kept for Undo. */
+export const UNDO_MAX = 50;
+
+/** What `/me` says of a world key, as far as the board reads it. */
+export interface KeyWho {
+  scope?: unknown;
+  kind?: unknown;
+  role?: unknown;
+}
+
+/**
+ * A pasted key may place Pins when it writes and it is the owner's, or a person's who builds the
+ * world with its owner. A read key, a contributor, a guest, a player and an AI seat read only.
+ */
+export function isWriter(me: KeyWho | null | undefined): boolean {
+  if (!me || me.scope !== 'write') return false;
+  if (me.kind === 'owner') return true;
+  return me.kind === 'person' && me.role === 'co_builder';
+}
+
+/** Whether this key needs its holder's own account PIN before any write (a co-builder's). */
+export function needsOwnPin(me: KeyWho | null | undefined): boolean {
+  return !!me && me.kind === 'person';
+}
+
+/** Whole map units, rounded where the Pin lands. */
+export function roundXY(x: number, y: number): [number, number] {
+  return [Math.round(x), Math.round(y)];
+}
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** A drop or a Place: rounded, then clamped to the frame (a drop left of or below it lands on its edge). */
+export function clampDrop(x: number, y: number, frame: Pick<Frame, 'w' | 'h'>): [number, number] {
+  const [rx, ry] = roundXY(x, y);
+  return [clamp(rx, 0, Math.floor(frame.w)), clamp(ry, 0, Math.floor(frame.h))];
+}
+
+/**
+ * A move: the Pin goes by the person's delta. An axis is clamped to the frame only when the Pin
+ * started inside the frame on that axis; a Pin already outside it (keel allows that) moves by the
+ * delta and never jumps to an edge.
+ */
+export function clampMove(from: { x: number; y: number }, to: { x: number; y: number }, frame: Pick<Frame, 'w' | 'h'>): [number, number] {
+  const [rx, ry] = roundXY(to.x, to.y);
+  const w = Math.floor(frame.w);
+  const h = Math.floor(frame.h);
+  const inX = from.x >= 0 && from.x <= w;
+  const inY = from.y >= 0 && from.y <= h;
+  return [inX ? clamp(rx, 0, w) : rx, inY ? clamp(ry, 0, h) : ry];
+}
+
+/**
+ * Place without a drag: the view's centre, stepped right by a Pin's diameter within the frame and
+ * wrapping to the next row down, until the spot covers no other Pin. `step` is the diameter in map
+ * units (at least 1). Answers the centre itself when the frame has no free spot.
+ */
+export function placeSpot(centre: { x: number; y: number }, taken: readonly { x: number; y: number }[], frame: Pick<Frame, 'w' | 'h'>, step: number): [number, number] {
+  const d = Math.max(1, step);
+  const w = Math.floor(frame.w);
+  const h = Math.floor(frame.h);
+  const [cx, cy] = clampDrop(centre.x, centre.y, frame);
+  const covers = (x: number, y: number) => taken.some((p) => Math.hypot(p.x - x, p.y - y) < d);
+  let x = cx;
+  let y = cy;
+  const cols = Math.max(1, Math.floor(w / d) + 1);
+  const rows = Math.max(1, Math.floor(h / d) + 1);
+  for (let i = 0; i < cols * rows + cols; i++) {
+    const [rx, ry] = roundXY(x, y);
+    if (!covers(rx, ry)) return [rx, ry];
+    x += d;
+    if (x > w) {
+      x = 0;
+      y -= d;
+      if (y < 0) y = h;
+    }
+  }
+  return [cx, cy];
+}
+
+/** One act that landed, for Undo. */
+export interface UndoEntry {
+  act: 'place' | 'move';
+  pin: string;
+  /** The element's name when the act landed, for the press's words. */
+  name: string;
+  /** A move's place before it. */
+  from?: { x: number; y: number };
+}
+
+/** The acts that landed since the board opened, newest last, at most UNDO_MAX. */
+export class UndoStack {
+  private list: UndoEntry[] = [];
+
+  push(e: UndoEntry): void {
+    this.list.push(e);
+    if (this.list.length > UNDO_MAX) this.list.splice(0, this.list.length - UNDO_MAX);
+  }
+
+  top(): UndoEntry | null {
+    return this.list[this.list.length - 1] ?? null;
+  }
+
+  pop(): UndoEntry | null {
+    return this.list.pop() ?? null;
+  }
+
+  /** Every entry for this Pin leaves the stack (taken out, refused, or changed elsewhere). */
+  dropPin(pin: string): void {
+    this.list = this.list.filter((e) => e.pin !== pin);
+  }
+
+  clear(): void {
+    this.list = [];
+  }
+
+  get size(): number {
+    return this.list.length;
+  }
+
+  entries(): readonly UndoEntry[] {
+    return this.list;
+  }
+}
+
+/**
+ * Undo sends only when the store's seq for the Pin is the seq of the board's own last landed write
+ * on it: anything else means someone wrote since, and the undo is refused without sending.
+ */
+export function undoAllowed(storeSeq: number | null, ownSeq: number | undefined): boolean {
+  return storeSeq !== null && ownSeq !== undefined && storeSeq === ownSeq;
+}
+
+/**
+ * The slice with the Pins being saved drawn over it: a Pin placed is added, a Pin moved is drawn
+ * where it was moved, by id; the bodies of the elements they place join when the store holds them.
+ */
+export function withDrafts(slice: Slice, store: WorldStore, drafts: ReadonlyMap<string, Row>): Slice {
+  if (!drafts.size) return slice;
+  const mine = [...drafts.values()].filter((r) => r.map === slice.mapId);
+  if (!mine.length) return slice;
+  const byId = new Map(slice.pins.map((p) => [p.id, p]));
+  for (const d of mine) byId.set(d.id, d);
+  const pins = [...byId.values()];
+  const pinned = new Set(slice.pinned);
+  const bodies = [...slice.bodies];
+  const have = new Set(bodies.map((b) => b.id));
+  for (const d of mine) {
+    const e = typeof d.element_id === 'string' ? d.element_id : null;
+    if (!e) continue;
+    pinned.add(e);
+    const b = store.get(e);
+    if (b && !have.has(e) && !['map', 'pin', 'marker'].includes(store.typeOf(e) ?? '')) {
+      bodies.push(b);
+      have.add(e);
+    }
+  }
+  return { ...slice, pins, bodies, pinned: [...pinned] };
+}
+
+// ---- the board's words
+
+export const SAVES_LINE = 'Changes save to the world as you make them.';
+export const EMPTY_BOARD_LINE = 'Drag elements here from the list, or pick one and press Place.';
+export const NEW_MAP = 'New map';
+export const MAKE_MAP = 'Make the map';
+export const NAME_MAP_LINE = 'Name the map.';
+export const TAKE_OFF = 'Take off this map';
+export const STAYS_LINE = 'The element stays in the world.';
+export const PLACE = 'Place';
+export const ON_THIS_MAP = 'On this map';
+export const NOT_CONFIRMED_LINE = 'The save was not confirmed. The map shows what OnlyWorlds has now.';
+export const PROPOSAL_LINE = 'OnlyWorlds took this as a proposal for the world’s owner to review. It is not on the map.';
+export const MAP_GONE_LINE = 'This map is no longer in the world.';
+export const PIN_PERSON_LABEL = 'Your OnlyWorlds PIN';
+export const PIN_OWNER_LABEL = 'This world’s PIN, if it has one';
+export const PIN_ASK_LINE = 'This world has a PIN. Type it to save changes.';
+export const PIN_WRONG_LINE = 'That PIN is not right.';
+
+/** A Pin changed elsewhere since this page read it (a 412): nothing was written. */
+export function elsewhereWords(name: string, takeOut = false): string {
+  return `${name} was changed somewhere else since this page read it (another tab, Atlas or someone else). It is shown as it is now; ${takeOut ? 'it was not taken off.' : 'your change was not saved.'}`;
+}
+
+/** A Pin answered 404 or 410. */
+export function goneWords(name: string): string {
+  return `${name} is no longer on this map. Someone took it off somewhere else.`;
+}
+
+/** An element that left the world before its Pin was made (`invalid_link` on `element_id`). */
+export function elementGoneWords(name: string): string {
+  return `${name} is no longer in the world.`;
+}
+
+/** The Undo press: "Undo move of Ada". */
+export function undoWords(e: Pick<UndoEntry, 'act' | 'name'>): string {
+  return `Undo ${e.act} of ${e.name}`;
+}
+
+/** The PIN wall (too many wrong PINs on this account): said with its wait, never sent again meanwhile. */
+export function pinWallWords(seconds: number | null): string {
+  const wait = seconds && seconds > 0 ? (seconds >= 120 ? `${Math.ceil(seconds / 60)} minutes` : `${seconds} s`) : 'a while';
+  return `OnlyWorlds is holding PIN checks on this account after too many wrong PINs. Nothing was saved. Try again in ${wait}.`;
+}
