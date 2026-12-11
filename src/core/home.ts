@@ -1,7 +1,7 @@
 // The home's pure part: what a world on the home holds (its maps and its layouts, counted apart,
 // and the picture its card leads with, drawn only as media's small copy), the cards' two orders,
 // and what a world on the account's list is to the person.
-import { simpleCaseFold, type OwAccountWorld } from '@onlyworlds/sdk';
+import type { OwAccountWorld } from '@onlyworlds/sdk';
 import { readMap } from './kinds';
 import { byName, isId, linkId, whole } from './rows';
 import type { Row } from './types';
@@ -82,13 +82,16 @@ export function worldCount(maps: readonly Row[], cut = false): WorldCount {
   return cut ? { maps: n, layouts, cover, cut } : { maps: n, layouts, cover };
 }
 
-export const NONE_WORDS = 'No maps yet, one layout by links';
+// The counts are what this reader is served, never the world's: a world can hold maps a reader cannot see.
+export const NONE_WORDS = 'No maps you can see yet';
 export const COUNTING_WORDS = 'Counting maps…';
+export const WAITING_WORDS = 'Waiting to count';
+export const NOT_COUNTED_WORDS = 'Not counted';
 
-/** The maps line: "3 maps · 2 layouts", "1 map", and for a world with neither, what its page still offers. */
+/** The maps line, one shape on every card: "3 maps · 2 layouts", "2 maps · 0 layouts"; with neither, that this reader sees none. */
 export function countWords(c: Pick<WorldCount, 'maps' | 'layouts' | 'cut'>): string {
-  const parts = [c.maps ? plural(c.maps, 'map') : null, c.layouts ? plural(c.layouts, 'layout') : null].filter(Boolean).join(' · ');
-  if (!parts) return NONE_WORDS;
+  if (!c.maps && !c.layouts) return NONE_WORDS;
+  const parts = `${plural(c.maps, 'map')} · ${plural(c.layouts, 'layout')}`;
   return c.cut ? `At least ${parts}` : parts;
 }
 
@@ -102,10 +105,14 @@ export interface Sortable {
   count: Pick<WorldCount, 'maps' | 'layouts'> | 'failed' | null;
 }
 
-/** A to Z by the folded name, then the id. */
+/** A to Z as a person reads it (case and accents aside, numbers in number order: World 9 before World 10), then the id. */
+export function byWorldName(a: Pick<Sortable, 'id' | 'name'>, b: Pick<Sortable, 'id' | 'name'>): number {
+  return (a.name ?? '').localeCompare(b.name ?? '', undefined, { sensitivity: 'base', numeric: true }) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+/** A to Z (`byWorldName`). */
 export function nameOrder<T extends Pick<Sortable, 'id' | 'name'>>(items: readonly T[]): T[] {
-  const key = (w: T) => simpleCaseFold(w.name ?? '');
-  return [...items].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return [...items].sort(byWorldName);
 }
 
 /**
@@ -142,9 +149,8 @@ export function rungOf(w: Pick<OwAccountWorld, 'role'>): ReaderRung {
   return w.role === 'owner' ? 'owner' : 'guest';
 }
 
-/** Owned, then joined; each A to Z by the folded name, then the id. */
+/** Owned, then joined; each A to Z (`byWorldName`). */
 export function accountOrder<T extends Pick<OwAccountWorld, 'id' | 'name' | 'role'>>(worlds: readonly T[]): T[] {
-  const key = (w: T) => simpleCaseFold(w.name ?? '');
   const rank = (w: T) => (w.role === 'owner' ? 0 : 1);
-  return [...worlds].sort((a, b) => rank(a) - rank(b) || (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return [...worlds].sort((a, b) => rank(a) - rank(b) || byWorldName(a, b));
 }

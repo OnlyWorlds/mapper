@@ -11,7 +11,7 @@ const OUT_WORDS: Record<string, (n: number) => string> = {
   no_point: (n) => `${plural(n, 'row')} without a whole x and y`,
   no_markers: (n) => `${plural(n, 'Zone')} with no placed Marker`,
   dangling: (n) => `${plural(n, 'Marker')} whose Zone or Map was not served`,
-  no_map: (n) => `${plural(n, 'Pin')} whose Map was not served`,
+  no_map: (n) => `${plural(n, 'pin')} whose map was not served`,
 };
 
 /**
@@ -47,7 +47,7 @@ export function progressLine(steps: readonly ReadStep[]): string | null {
 }
 
 export function countsLine(c: Scene['counts']): string {
-  return [plural(c.pins, 'Pin'), plural(c.zones, 'Zone'), plural(c.elements, 'element'), plural(c.lines, 'link line')].join(' · ');
+  return [plural(c.pins, 'pin'), plural(c.zones, 'zone'), plural(c.elements, 'element'), plural(c.lines, 'link line')].join(' · ');
 }
 
 /** An unsaved picture has no Pins or Zones of its own: its elements and link lines only. */

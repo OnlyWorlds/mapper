@@ -272,6 +272,8 @@ for (const [vp, opts] of [
     const lines = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.demos .world-card')].map((c) => [c.querySelector('.wc-name')?.textContent, c.querySelector('.wc-maps')?.textContent])));
     check(`${vp} each card's maps line counts its maps and its layouts apart`, lines.Moppetopia === '2 maps · 1 layout' && lines.Sikelia === '213 maps · 1 layout' && lines[BM] === '2 maps · 1 layout', JSON.stringify(lines));
     check(`${vp} Sign in is offered only on the registered origin`, (await page.getByRole('button', { name: 'Sign in with OnlyWorlds' }).count()) === 0 && (await page.locator('#world-id').count()) === 1);
+    const signWhere = await page.evaluate(() => ({ right: document.querySelector('.home-head .account')?.textContent ?? null, how: document.querySelector('.home > details.how > summary')?.textContent ?? null, howAfterHead: !!document.querySelector('.home-head ~ details.how') }));
+    check(`${vp} off it, the head still says where sign-in works, and How sign-in works stands under it`, signWhere.right === 'Sign in works on maps.onlyworlds.com' && signWhere.how === 'How sign-in works' && signWhere.howAfterHead, JSON.stringify(signWhere));
     // The grid: as many columns as fit at a desk, one on a phone, and the page never sideways.
     const grid = await page.evaluate(() => {
       const cs = [...document.querySelectorAll('.demos .world-card')].map((c) => c.getBoundingClientRect());
@@ -310,6 +312,7 @@ for (const [vp, opts] of [
     check(`${vp} the covers load, and every box is the same 16:9 box${phone ? ' (smaller, beside the words, on a phone)' : ''}`, cards.length === 3 && cards.every((c) => c.loaded === true && c.h > 60 && Math.abs(c.h - cards[0].h) < 1 && Math.abs(c.w / c.h - 16 / 9) < 0.04), cards.map((c) => `${c.name} ${c.loaded} ${Math.round(c.w)}x${Math.round(c.h)}`).join(', '));
     check(`${vp} a cover is decoration: no alt text, hidden from assistive technology, read lazily, no text added to the card`, cards.length === 3 && cards.every((c) => c.alt === '' && c.hidden === 'true' && c.lazy === 'lazy' && c.text === `${c.name}${c.role}${c.maps}`) && (await page.locator('.demos').getByRole('img').count()) === 0, JSON.stringify(cards[0]));
     const homeMedia = mediaSent.slice();
+    check(`${vp} under each cover's picture stands the world's letter, so a cover still loading is never an empty box`, cards.length === 3 && cards.every((c) => c.ring === c.name.charAt(0).toUpperCase() && c.src !== null), cards.map((c) => `${c.name}:${c.ring}`).join(', '));
     check(`${vp} the home reads only small copies from media, never a picture whole`, homeMedia.length > 0 && homeMedia.every((u) => u.startsWith(SMALL)), homeMedia.filter((u) => !u.startsWith(SMALL)).join(', ') || `${homeMedia.length} reads`);
     check(`${vp} the pictures read nothing from OnlyWorlds`, sent.length === n0, sent.slice(n0).join(', '));
     await snap('home-pictures');
@@ -347,6 +350,15 @@ for (const [vp, opts] of [
       await page.waitForSelector('.demos .world-card, .demos .world-row');
       check(`${vp} Back from a world keeps the home's order`, opened === `?world=${M}` && (await where()) === '?sort=maps' && (await names()) === MOST && (await pressed()) === 'Most maps', `${opened} then ${await where()}: ${await names()}`);
     } else check(`${vp} Back from a world keeps the home's order`, false, 'no card');
+    const card2 = page.locator(`.demos .world-card[data-world="${M}"] a.wc-link`);
+    if (await card2.count()) {
+      await card2.click();
+      await page.waitForSelector('.crumb a', { timeout: 15_000 }).catch(() => {});
+      const crumbHref = await page.locator('.crumb a').getAttribute('href').catch(() => null);
+      await page.locator('.crumb a').click().catch(() => {});
+      await page.waitForSelector('.demos .world-card, .demos .world-row');
+      check(`${vp} the crumb back home keeps Most maps, as Back does`, crumbHref === '/?sort=maps' && (await where()) === '?sort=maps' && (await names()) === MOST && (await pressed()).startsWith('Most maps'), `${crumbHref} then ${await where()}: ${await names()}`);
+    } else check(`${vp} the crumb back home keeps Most maps, as Back does`, false, 'no card');
     const shared = await ctx.newPage();
     await shared.goto(`${site.url}/?sort=maps`);
     await shared.waitForSelector('.demos .world-card, .demos .world-row');
@@ -403,9 +415,9 @@ for (const [vp, opts] of [
   await section('3', async () => {
     await page.goto(`${site.url}/?world=${M}`);
     await page.waitForSelector('.map-row');
-    await page.waitForFunction(() => document.querySelectorAll('.map-row .row-meta')[0]?.textContent.includes('Pin'));
+    await page.waitForFunction(() => document.querySelectorAll('.map-row .row-meta')[0]?.textContent.toLowerCase().includes(' pin'));
     const rows = await page.$$eval('.map-row', (els) => els.map((e) => e.textContent));
-    check(`${vp} the Maps list`, rows.length === 3 && rows.some((r) => r.includes('MoppetopiaMapa picture · 5 Pins')) && rows.some((r) => r.includes('a layout · 3D · 170 Pins')), JSON.stringify(rows));
+    check(`${vp} the Maps list`, rows.length === 3 && rows.some((r) => r.includes('MoppetopiaMapa picture · 5 pins')) && rows.some((r) => r.includes('a layout · 3D · 170 pins')), JSON.stringify(rows));
     // Two parts, said apart: maps someone drew or pictured, layouts worked out from the links.
     const parts = await page.evaluate(() => {
       const part = (sel) => {
@@ -419,9 +431,17 @@ for (const [vp, opts] of [
     const press3d = await page.evaluate(() => {
       const b = document.querySelector('button.links3d-press');
       const list = document.querySelector('.layouts-part ul.layouts');
-      return { inLayouts: !!b?.closest('.layouts-part'), first: !!b && !!list && !!(b.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING), n: document.querySelectorAll('button.links3d-press').length };
+      return { inLayouts: !!b?.closest('.layouts-part'), after: !!b && !!list && !!(b.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_PRECEDING), inList: !!b?.closest('ul'), text: b?.textContent ?? null, note: b?.parentElement?.querySelector('p')?.textContent ?? null, n: document.querySelectorAll('button.links3d-press').length };
     });
-    check(`${vp} Lay out by links, in 3D sits in Layouts, at its head`, press3d.inLayouts && press3d.first && press3d.n === 1, JSON.stringify(press3d));
+    check(`${vp} Layouts lists its saved layouts first, then "Draw one now (not saved)" on a line of its own, with its one-line note`, press3d.inLayouts && press3d.after && !press3d.inList && press3d.n === 1 && press3d.text === 'Draw one now (not saved)' && press3d.note === 'In 3D, from the elements you can see; the mapper writes nothing to the world.', JSON.stringify(press3d));
+    // A picture map's row starts with its small copy, the home's path; a layout's row has none.
+    await page.waitForFunction(() => [...document.querySelectorAll('.maps-part .row-thumb img')].every((i) => i.complete), null, { timeout: 15_000 }).catch(() => {});
+    const thumbs = await page.evaluate(() => ({
+      maps: [...document.querySelectorAll('.maps-part .map-row')].map((b) => { const i = b.querySelector('.row-thumb img'); return { src: i?.getAttribute('src') ?? null, loaded: i ? i.complete && i.naturalWidth > 0 : null, hidden: b.querySelector('.row-thumb')?.getAttribute('aria-hidden') ?? null, first: b.firstElementChild?.classList.contains('row-thumb') ?? false }; }),
+      layouts: document.querySelectorAll('.layouts-part .row-thumb').length,
+    }));
+    const SMALL3 = 'https://media.onlyworlds.com/cdn-cgi/image/width=480,format=auto/worlds/moppetopia/maps/';
+    check(`${vp} a picture map's row starts with its small copy (decoration), a layout's row with none`, thumbs.maps.length === 2 && thumbs.maps.every((t) => t.first && t.src?.startsWith(SMALL3) && t.loaded === true && t.hidden === 'true') && thumbs.layouts === 0, JSON.stringify(thumbs));
     await snap('maps');
   });
 
@@ -960,7 +980,7 @@ for (const [vp, opts] of [
     await page.goto(`${site.url}/?world=${H}`);
     await page.waitForSelector('.map-row');
     const empty = await page.evaluate(() => ({ maps: document.querySelector('.maps-part .empty')?.textContent ?? null, layouts: document.querySelector('.layouts-part .empty')?.textContent ?? null }));
-    check(`${vp} a part with nothing in it says so in its own words`, empty.maps === null && empty.layouts === 'No layouts yet.', JSON.stringify(empty));
+    check(`${vp} a part with nothing in it says so in its own words, of what this reader can see`, empty.maps === null && empty.layouts === 'No layouts you can see.', JSON.stringify(empty));
     await page.click('.map-row');
     await complete();
     const hp = await mapper(() => window.__mapper.pins());
@@ -983,7 +1003,7 @@ for (const [vp, opts] of [
     await page.click('.maps-part .part-more button');
     const opened = await page.evaluate(() => ({ rows: document.querySelectorAll('.map-row').length, more: document.querySelectorAll('.part-more').length, focus: document.activeElement?.closest('li') === document.querySelectorAll('.maps-part .rows > li')[12] }));
     check(`${vp} All 213 maps opens the rest in place, the focus on the thirteenth`, opened.rows === 214 && opened.more === 0 && opened.focus, JSON.stringify(opened));
-    check(`${vp} Sikelia's list leaves the counts out and says why`, (await page.locator('.map-row').count()) === 214 && (await page.textContent('main')).includes('more than one read of 1,000 holds'));
+    check(`${vp} Sikelia's list leaves the pin counts out and says so in a person's words`, (await page.locator('.map-row').count()) === 214 && (await page.textContent('main')).includes('Pin counts are left out for a world this large.'));
     await page.click('.map-row:has(.row-name:text-is("Sikelia"))');
     await complete();
     await page.waitForFunction(() => !document.querySelector('.status')?.textContent.includes('is being'), null, { timeout: 60_000 });

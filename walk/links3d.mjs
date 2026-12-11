@@ -15,12 +15,12 @@ const OLD = 'The layout method has changed since the picture you last saw here, 
 const onFloor = (n) => `${n} ${n === 1 ? 'element' : 'elements'} you can see ${n === 1 ? 'links' : 'link'} to no other and ${n === 1 ? 'is' : 'are'} on no plate, so ${n === 1 ? 'it stands' : 'they stand'} on the floor beside the picture.`;
 const kept = (n) => `Kept the picture you last saw here; ${n} placed new.`;
 const CEILING = 'This world holds more than 10,000 elements you can see, too many for the mapper to lay out here.';
-const NO_PLATE = 'The world’s map was too large to use (more than 10,000 Pins), so this picture has no plate: its pinned elements are laid out with the rest.';
+const NO_PLATE = 'The world’s map was too large to use (more than 10,000 pins), so this picture has no plate: its pinned elements are laid out with the rest.';
 const EMPTY = 'Nothing to lay out for you here.';
 const STOPPED = 'Stopped. Nothing was drawn.';
 const HEAD = 'By links, in 3D (not saved)';
 const KIND = 'a layout · 3D · not saved';
-const OFFER = 'Lay out by links, in 3D';
+const OFFER = 'Draw one now (not saved)';
 
 const lid = (w, n) => `${w.slice(0, 8)}-${w.slice(0, 4)}-7${w.slice(1, 4)}-8${w.slice(1, 4)}-${String(n).padStart(12, '0')}`;
 const LW = '88888888-8888-7888-8888-888888888888'; // the world: 8 Characters, 4 Locations, a Map pinning 4
@@ -392,7 +392,7 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
   await page.waitForSelector('.map-row', { timeout: 10_000 }).catch(() => {});
   const rows = await page.locator('.map-row .row-name').allInnerTexts();
   check(`${vp} links3d Back returns to the world's maps, which hold only the world's own`, (await where()) === `?world=${LW}` && JSON.stringify(rows) === '["Coast"]', `${await where()} ${JSON.stringify(rows)}`);
-  check(`${vp} links3d the world's Pin count is its own`, (await page.locator('.map-row .row-meta').first().innerText()).includes('4 Pins'), await page.locator('.map-row .row-meta').first().innerText());
+  check(`${vp} links3d the world's Pin count is its own`, (await page.locator('.map-row .row-meta').first().innerText()).includes('4 pins'), await page.locator('.map-row .row-meta').first().innerText());
 
   // 5. A second press in the tab: this tab's reading (no type read again) and the hold. The layout is
   // the same each time, so the hold is moved first by a known step: an element the hold keeps comes

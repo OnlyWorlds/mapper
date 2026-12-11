@@ -359,7 +359,7 @@ const below = await page.evaluate(() => {
   return d ? { hidden: d.hidden, line: getComputedStyle(d).borderTopWidth, heading: d.querySelector('h2')?.textContent ?? '', ids: [...d.querySelectorAll('.world-card')].map((e) => e.getAttribute('data-world')) } : null;
 });
 const expectDemos = strangerDemos.filter((id) => !worlds.some((w) => w.id === id));
-check('the demo cards come after the account\'s worlds, below a line', !!below && parseFloat(below.line) > 0 && (expectDemos.length === 0 ? below.hidden : !below.hidden && below.heading === 'Public demo worlds'), JSON.stringify(below && { line: below.line, heading: below.heading, cards: below.ids.length }));
+check('the demo cards come after the account\'s worlds, below a line', !!below && parseFloat(below.line) > 0 && (expectDemos.length === 0 ? below.hidden : !below.hidden && below.heading === 'Public worlds to try'), JSON.stringify(below && { line: below.line, heading: below.heading, cards: below.ids.length }));
 check('a demo world the account holds is shown once, in its own section', !!below && [...below.ids].sort().join('|') === [...expectDemos].sort().join('|'), `${below?.ids.length} demo cards, ${expectDemos.length} expected`);
 const kept = await page.evaluate(() => ({ local: { ...localStorage }, session: { ...sessionStorage }, href: location.href }));
 check('the token is in no storage and not in the address', !!t1 && !JSON.stringify(kept).includes(t1.token));

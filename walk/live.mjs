@@ -96,7 +96,7 @@ for (const [vp, opts] of [
   await section('2 moppetopia', async () => {
     await page.goto(`${BASE}/?world=${M}`);
     await page.waitForSelector('.map-row', { timeout: 120_000 });
-    await page.waitForFunction(() => document.querySelectorAll('.map-row .row-meta')[0]?.textContent.includes('Pin'), null, { timeout: 120_000 });
+    await page.waitForFunction(() => document.querySelectorAll('.map-row .row-meta')[0]?.textContent.includes(' pin'), null, { timeout: 120_000 });
     const rows = await page.$$eval('.map-row', (els) => els.map((e) => e.textContent));
     check(`${tag} 2 Moppetopia's Maps list`, rows.length >= 3 && rows.some((r) => r.startsWith('MoppetopiaMap')), JSON.stringify(rows));
     await snap('moppetopia-maps');

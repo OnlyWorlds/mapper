@@ -10,7 +10,7 @@ import { revokeToken, type SignedIn } from './auth/account';
 import { beginSignIn, canSignIn, resumeFrom, signInCallbackLine, type SignInOutcome } from './auth/signin';
 import { AddressWriter, type Address } from './core/address';
 import { DEMOS } from './core/demos';
-import { accountOrder, homeOrder, mostMapsOrder, mostMapsWords, nameOrder, roleWords, rungOf, worldCount, type HomeSort } from './core/home';
+import { accountOrder, homeOrder, mostMapsOrder, smallPicture, mostMapsWords, nameOrder, roleWords, rungOf, worldCount, type HomeSort } from './core/home';
 import { encodeHold, flatHold, holdKey, holdsFor, isPublicKey, keepHold, keyHash12, pageHolds, readHold, type HoldRead, type PageHolds, type Who } from './core/hold';
 import { elementMapOrder, readMap, type MapReading } from './core/kinds';
 import {
@@ -37,6 +37,24 @@ import { MapView, type MapStatus } from './ui/mapview';
 export const ONE_READ = 1000;
 /** A world page's part shows this many rows before its "All N" press (a part only two longer shows whole). */
 export const PART_FOLD = 12;
+/** "Find a world" stands above the home's grids when the person has more worlds than this. */
+export const FIND_AT = 12;
+
+/** A section of the home: its grid, its cards in A to Z order, whether their counts are read here, its head line. */
+interface HomeGrid {
+  grid: HTMLElement;
+  cards: WorldCardParts[];
+  read: boolean;
+  head: HTMLElement;
+  section: HTMLElement;
+}
+
+/** One account card to count, and its section. */
+interface CountJob {
+  w: OwAccountWorld;
+  card: WorldCardParts;
+  key: string;
+}
 
 /** Who a world is read as: the public (no key), a pasted key, or the sign-in's account token. */
 export type Reader = 'public' | 'key' | 'account';
@@ -340,10 +358,13 @@ export class App {
   // ---- the home: a grid of world cards per section, then the ways in
 
   /** The home's grids by section, each with its cards in A to Z order; `read` when its counts are read here. */
-  private homeGrids = new Map<string, { grid: HTMLElement; cards: WorldCardParts[]; read: boolean }>();
-  /** The home's order, from the address: A to Z, or most maps first. */
+  private homeGrids = new Map<string, HomeGrid>();
+  /** The home's order, from the address: A to Z, or most maps first. Kept after the home, for the crumb back to it. */
   private homeSort: HomeSort = 'az';
   private sortPresses: { az: HTMLButtonElement; most: HTMLButtonElement } | null = null;
+  /** The words in "Find a world", when the person has more than FIND_AT worlds. */
+  private homeFind = '';
+  private noMatch: HTMLElement | null = null;
 
   private home(gen: number, error: string | null): void {
     document.title = 'OnlyWorlds mapper';
@@ -351,15 +372,24 @@ export class App {
     const notice = this.notice;
     this.notice = null;
     this.homeGrids = new Map();
+    this.homeFind = '';
+    this.noMatch = null;
     this.homeSort = this.writer.current().sort === 'maps' ? 'maps' : 'az';
     const said = h('p', { class: 'said', role: 'status' }, notice ?? '');
     said.hidden = !notice;
     const s = this.session;
+    // The head's right: who is signed in and Sign out; signed out, Sign in where it works, else where it does.
+    const going = h('p', { class: 'said', role: 'status' });
+    going.hidden = true;
+    const signIn = this.signInButton(going);
+    const right = s
+      ? h('div', { class: 'account' }, h('span', { class: 'who' }, 'Signed in as ', h('strong', {}, s.username)), button('Sign out', () => void this.signOut(), { class: 'signout quiet' }))
+      : h('div', { class: 'account' }, signIn ?? h('span', { class: 'where-signin' }, 'Sign in works on maps.onlyworlds.com'));
     const head = h('header', { class: 'home-head' },
       h('h1', {}, 'OnlyWorlds mapper'),
       h('p', { class: 'purpose' }, 'See the maps and layouts of an OnlyWorlds world. The mapper only reads.'),
-      s ? h('div', { class: 'account' }, h('span', { class: 'who' }, 'Signed in as ', h('strong', {}, s.username)), button('Sign out', () => void this.signOut(), { class: 'signout quiet' })) : null);
-    const home = h('div', { class: 'home' }, head, s ? this.howSignIn() : null, said, this.sortBar());
+      right);
+    const home = h('div', { class: 'home column' }, head, said, going, this.howSignIn(), this.sortBar());
     if (s) home.append(this.mineSection(gen, signal));
     home.append(this.demoSection(), this.waysSection(error));
     this.page.append(home);
@@ -371,12 +401,12 @@ export class App {
     return h('details', { class: 'how' }, h('summary', {}, 'How sign-in works'), h('p', { class: 'hint' }, SIGN_IN_HINT));
   }
 
-  /** The home's one sort, above the grids: A to Z, or most maps first. */
+  /** The home's one sort, above the grids: one segmented pair, A to Z or most maps first, for every section. */
   private sortBar(): HTMLElement {
     const az = button('A to Z', () => this.setSort('az'), { class: 'sort-az' });
     const most = button('Most maps', () => this.setSort('maps'), { class: 'sort-maps' });
     this.sortPresses = { az, most };
-    return h('div', { class: 'sort', role: 'group', 'aria-label': 'Sort the worlds' }, h('span', { class: 'sort-label' }, 'Sort'), az, most);
+    return h('div', { class: 'sort' }, h('span', { class: 'sort-label', id: 'sort-label' }, 'Sort all worlds'), h('div', { class: 'seg', role: 'group', 'aria-labelledby': 'sort-label' }, az, most));
   }
 
   /** A press on the sort: every section alike, kept in the address by replace. */
@@ -400,7 +430,8 @@ export class App {
 
   /**
    * A section's cards in the chosen order. Most maps waits until every card in the section has its
-   * count (or its failure), so the order changes once, never card by card under the pointer.
+   * count (or its failure), so the order changes once, never card by card under the pointer; a focus
+   * inside the grid stays where it was.
    */
   private arrange(key: string): void {
     const g = this.homeGrids.get(key);
@@ -409,16 +440,22 @@ export class App {
     if (!order) return;
     const now = g.grid.children;
     if (order.every((c, i) => now[i] === c.el)) return;
+    const active = document.activeElement;
+    const keep = active instanceof HTMLElement && g.grid.contains(active) ? active : null;
     for (const c of order) g.grid.append(c.el);
+    if (keep && document.activeElement !== keep) keep.focus({ preventScroll: true });
   }
 
-  /** A section: its heading and its grid of cards (given A to Z), sorted as the home is. */
+  /** A section: its heading, a line for the whole section (hidden), and its grid of cards (given A to Z), sorted as the home is. */
   private gridSection(key: string, heading: string, cards: WorldCardParts[], read: boolean): HTMLElement {
     const hid = `${key}-h`;
     const grid = h('ul', { class: 'wgrid', 'aria-labelledby': hid }, ...cards.map((c) => c.el));
-    this.homeGrids.set(key, { grid, cards, read });
+    const head = h('p', { class: 'section-status', role: 'status' });
+    head.hidden = true;
+    const section = h('section', { class: `home-section ${key}`, 'aria-labelledby': hid }, h('h2', { id: hid }, heading), head, grid);
+    this.homeGrids.set(key, { grid, cards, read, head, section });
     this.arrange(key);
-    return h('section', { class: `home-section ${key}`, 'aria-labelledby': hid }, h('h2', { id: hid }, heading), grid);
+    return section;
   }
 
   /** The demo worlds from the list built into the page, their counts with them: nothing is read until a press. */
@@ -430,9 +467,52 @@ export class App {
       c.setCount({ maps: d.maps, layouts: d.layouts, cover: d.cover });
       return c;
     });
-    const sec = this.gridSection('demos', this.session ? 'Public demo worlds' : 'Public worlds to try', cards, false);
+    // One name, signed in or out.
+    const sec = this.gridSection('demos', 'Public worlds to try', cards, false);
     sec.hidden = shown.length === 0;
+    this.applyFind();
     return sec;
+  }
+
+  /** "Find a world": with more than FIND_AT worlds of the person's, a field that keeps the cards whose name holds its words. */
+  private findBox(): HTMLElement {
+    const input = h('input', { id: 'find-world', type: 'search', autocomplete: 'off', spellcheck: 'false', placeholder: 'A world’s name' });
+    const clearPress = button('Clear', () => {
+      input.value = '';
+      this.homeFind = '';
+      this.applyFind();
+      input.focus();
+    }, { class: 'quiet clear-find' });
+    const none = h('p', { class: 'note no-match', role: 'status' });
+    none.hidden = true;
+    this.noMatch = none;
+    input.addEventListener('input', () => {
+      this.homeFind = input.value;
+      this.applyFind();
+    });
+    return h('div', { class: 'find' }, h('label', { for: 'find-world' }, 'Find a world'), h('div', { class: 'field' }, input), none, clearPress);
+  }
+
+  /** The cards whose name holds the find's words (case and accents aside); a section with none folds; none at all says so. */
+  private applyFind(): void {
+    const fold = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase();
+    const q = fold(this.homeFind.trim());
+    let shown = 0;
+    for (const g of this.homeGrids.values()) {
+      let here = 0;
+      for (const c of g.cards) {
+        const keep = !q || fold(c.name || 'A world with no name').includes(q);
+        c.el.hidden = !keep;
+        if (keep) here++;
+      }
+      g.section.hidden = g.cards.length === 0 || (!!q && here === 0);
+      shown += here;
+    }
+    const none = this.noMatch;
+    if (!none) return;
+    none.hidden = !q || shown > 0;
+    none.textContent = none.hidden ? '' : `No world matches “${this.homeFind.trim()}”.`;
+    none.parentElement?.querySelector<HTMLElement>('.clear-find')?.toggleAttribute('hidden', !q);
   }
 
   /** Signed in: the account's worlds, yours then shared with you, every card's maps read in turn. */
@@ -469,18 +549,22 @@ export class App {
         this.sortWords();
         return;
       }
+      if (mine.length > FIND_AT) box.append(this.findBox());
       // The site's two sections (the dashboard's split): the worlds you own, then those shared with you.
       const card = (w: OwAccountWorld) => worldCard({ id: w.id, name: w.name, role: roleWords(w), button, link: (...kids) => this.linkTo({ ...HOME, world: w.id }, undefined, ...kids) });
       const parts = [
-        { key: 'own', heading: 'Your worlds', worlds: mine.filter((w) => w.role === 'owner') },
-        { key: 'shared', heading: 'Shared with you', worlds: mine.filter((w) => w.role !== 'owner') },
+        { key: 'own', heading: 'Your worlds', worlds: nameOrder(mine.filter((w) => w.role === 'owner')) },
+        { key: 'shared', heading: 'Shared with you', worlds: nameOrder(mine.filter((w) => w.role !== 'owner')) },
       ];
+      const jobs: CountJob[] = [];
       for (const p of parts) {
         if (!p.worlds.length) continue;
         const cards = p.worlds.map(card);
         box.append(this.gridSection(p.key, p.heading, cards, true));
-        p.worlds.forEach((w, i) => this.countCard(gen, w, cards[i], p.key, signal));
+        p.worlds.forEach((w, i) => jobs.push({ w, card: cards[i], key: p.key }));
       }
+      this.applyFind();
+      this.countAll(gen, signal, jobs);
       this.sortWords();
     };
     void load();
@@ -488,44 +572,120 @@ export class App {
   }
 
   /**
-   * One card's count: the world's Maps list, read on the token in the home's one queue (so the reads
-   * run one at a time, a 429 waited out), kept for the tab and handed to the world's page.
+   * Every account card's count, one read at a time in the home's one queue (a 429 waited out), in the
+   * cards' order. A world read once in this tab is counted at once. A section stops at its first
+   * failure that is the network's (a lost connection, a time limit, a wait OnlyWorlds kept asking
+   * for): it says so once at its head, its other cards say "Not counted", and its one Try again
+   * resumes them.
    */
-  private countCard(gen: number, w: OwAccountWorld, card: WorldCardParts, key: string, signal: AbortSignal): void {
-    const land = (maps: Row[]) => {
-      card.setCount(worldCount(maps));
+  private countAll(gen: number, signal: AbortSignal, jobs: CountJob[]): void {
+    const queue: CountJob[] = [];
+    const parked = new Map<string, CountJob[]>();
+    let running = false;
+    const settle = (key: string) => {
       this.arrange(key);
       this.sortWords();
     };
-    const read = async () => {
-      const held = this.homeMaps.get(w.id);
-      if (held) return land(held);
-      if (!this.session || signal.aborted) return;
-      card.setCounting();
+    const resume = (key: string) => {
+      const list = parked.get(key) ?? [];
+      parked.delete(key);
+      const g = this.homeGrids.get(key);
+      if (g) {
+        const had = g.head.contains(document.activeElement);
+        g.head.hidden = true;
+        clear(g.head);
+        if (had) list[0]?.card.link.focus({ preventScroll: true });
+      }
+      for (const j of list) j.card.setWaiting();
+      queue.push(...list);
       this.sortWords();
-      const api = this.tokenApi(w.id, { queue: this.homeQueue, onWait: (n) => gen === this.gen && card.setCounting(n ? `OnlyWorlds asks for a pause: counting again in ${n} s.` : undefined) });
+      void pump();
+    };
+    const stop = (j: CountJob, words: string) => {
+      const rest = [j, ...queue.filter((q) => q.key === j.key)];
+      for (let i = queue.length - 1; i >= 0; i--) if (queue[i].key === j.key) queue.splice(i, 1);
+      parked.set(j.key, rest);
+      for (const q of rest) q.card.setNotCounted();
+      const g = this.homeGrids.get(j.key);
+      if (g) {
+        clear(g.head);
+        g.head.className = 'section-status failure';
+        g.head.append(`${words} The rest of this section is not counted. `, button('Try again', () => resume(j.key), { class: 'retry' }));
+        g.head.hidden = false;
+      }
+      settle(j.key);
+    };
+    const pump = async () => {
+      if (running) return;
+      running = true;
       try {
-        const maps = await api.all('map', undefined, undefined, undefined, signal);
-        this.homeMaps.set(w.id, maps);
-        if (gen === this.gen) land(maps);
-      } catch (err) {
-        if (gen !== this.gen) return;
-        const f = asFailure(err);
-        if (f.kind === 'ended' || f.kind === 'stopped') return;
-        // A world on the list the account can no longer read says so, never "no maps".
-        card.setFailure(f.kind === 'not-found' || f.status === 403 ? 'OnlyWorlds no longer lets this account read this world.' : failureWords(f, 'maps'), () => void read());
-        this.arrange(key);
-        this.sortWords();
+        while (queue.length && gen === this.gen && !signal.aborted && this.session) {
+          const j = queue.shift()!;
+          const out = await this.countOne(gen, j, signal, () => {
+            j.card.setWaiting();
+            queue.push(j);
+            this.sortWords();
+            void pump();
+          });
+          if (gen !== this.gen) return;
+          if (out.stop) stop(j, out.stop);
+          else settle(j.key);
+        }
       } finally {
-        this.release(api);
+        running = false;
       }
     };
-    void read();
+    for (const j of jobs) {
+      const held = this.homeMaps.get(j.w.id);
+      if (held) {
+        j.card.setCount(worldCount(held));
+        continue;
+      }
+      j.card.setWaiting();
+      queue.push(j);
+    }
+    for (const key of new Set(jobs.map((j) => j.key))) this.arrange(key);
+    void pump();
   }
 
-  /** The other ways in: Sign in with OnlyWorlds (signed out, on the registered origin), a world id, a key. */
+  /**
+   * One card's count: the world's Maps list, read on the token, kept for the tab and handed to the
+   * world's page. `stop` is set when the failure is the network's, for the section to stop on.
+   */
+  private async countOne(gen: number, j: CountJob, signal: AbortSignal, again: () => void): Promise<{ stop?: string }> {
+    const { w, card } = j;
+    const held = this.homeMaps.get(w.id);
+    if (held) {
+      card.setCount(worldCount(held));
+      return {};
+    }
+    if (!this.session || signal.aborted) return {};
+    card.setCounting();
+    this.sortWords();
+    const api = this.tokenApi(w.id, { queue: this.homeQueue, onWait: (n) => gen === this.gen && card.setCounting(n ? `OnlyWorlds asks for a pause: counting again in ${n} s.` : undefined) });
+    try {
+      const maps = await api.all('map', undefined, undefined, undefined, signal);
+      this.homeMaps.set(w.id, maps);
+      if (gen === this.gen) card.setCount(worldCount(maps));
+      return {};
+    } catch (err) {
+      if (gen !== this.gen) return {};
+      const f = asFailure(err);
+      if (f.kind === 'ended' || f.kind === 'stopped') return {};
+      if (f.kind === 'network' || f.kind === 'timeout') return { stop: failureWords(f, 'maps') };
+      if (f.kind === 'refused' && f.status === 429) return { stop: 'OnlyWorlds kept asking for a pause.' };
+      // Access taken away: nothing to try again. A server's failure may pass: Try again there only.
+      if (f.kind === 'not-found' || f.status === 403) card.setFailure('You no longer have access to this world.', null);
+      else card.setFailure(failureWords(f, 'maps'), f.kind === 'server' ? again : null);
+      return {};
+    } finally {
+      this.release(api);
+    }
+  }
+
+  /** The other ways in, written as a pair: a world by its id, a world by its key. */
   private waysSection(error: string | null): HTMLElement {
-    const input = h('input', { id: 'world-id', name: 'world', autocomplete: 'off', spellcheck: 'false', placeholder: '0695db52-5433-7332-8000-db7fe10da375' });
+    const input = h('input', { id: 'world-id', name: 'world', autocomplete: 'off', spellcheck: 'false', placeholder: 'e.g. 0695db52-…' });
     const msg = h('p', { class: 'error', role: 'alert' }, error ?? '');
     msg.hidden = !error;
     const form = h('form', { class: 'open-form' }, h('label', { for: 'world-id' }, 'World id'), h('div', { class: 'field' }, input, h('button', { type: 'submit' }, 'Open')));
@@ -539,18 +699,10 @@ export class App {
       }
       this.go({ ...this.writer.current(), world: v, map: null, element: null, type: null, at: null, layout: null, sort: null });
     });
-    const going = h('p', { class: 'said', role: 'status' });
-    going.hidden = true;
-    const signIn = this.signInButton(going);
     return h('section', { class: 'intro ways', 'aria-label': 'Other ways in' },
-      signIn ? h('h2', {}, 'Your own worlds') : null,
-      signIn ? h('p', {}, 'Sign in to see the worlds you own and the ones you joined, each with its maps.') : null,
-      signIn,
-      signIn ? going : null,
-      signIn ? this.howSignIn() : null,
       h('h2', {}, 'Open a world by its id'),
       form, msg,
-      h('h2', {}, 'A world by its key'), this.keyForm(null));
+      h('h2', {}, 'Open a world by its key'), this.keyForm(null));
   }
 
   // ---- the key
@@ -564,6 +716,7 @@ export class App {
     const url = new URLSearchParams();
     if (to.world) url.set('world', to.world);
     if (to.map) url.set('map', to.map);
+    if (to.sort === 'maps' && !to.world) url.set('sort', 'maps');
     const q = url.toString();
     const a = h('a', { href: q ? `/?${q}` : '/', class: cls }, ...children);
     a.addEventListener('click', (e) => {
@@ -595,7 +748,7 @@ export class App {
     }, { class: 'show-key', 'aria-pressed': 'false', 'aria-controls': 'world-key' });
     const open = h('button', { type: 'button', class: 'open-key' }, 'Open with this key');
     const form = h('div', { class: 'key-form', role: 'group', 'aria-labelledby': 'world-key-label' },
-      h('label', { for: 'world-key', id: 'world-key-label' }, 'A read key for the world'),
+      h('label', { for: 'world-key', id: 'world-key-label' }, 'Read key'),
       h('div', { class: 'field' }, input, show, open),
       h('p', { class: 'hint' }, 'Make a read key on onlyworlds.com, on the world’s page. It starts with ow_r_. The key stays in this page while it is open and is never stored: a reload asks for it again.'),
       msg);
@@ -775,11 +928,11 @@ export class App {
     if (ws.pinCounts || ws.countsNote) return;
     const total = ws.meta.counts?.types?.pin;
     if (typeof total !== 'number') {
-      ws.countsNote = 'OnlyWorlds did not say how many Pins this world has, so each map’s count is left out.';
+      ws.countsNote = 'Pin counts are left out: OnlyWorlds did not say how many pins this world has.';
       return;
     }
     if (total > ONE_READ) {
-      ws.countsNote = `This world has ${plural(total, 'Pin')}, more than one read of ${ONE_READ.toLocaleString('en-US')} holds, so each map’s count is left out.`;
+      ws.countsNote = 'Pin counts are left out for a world this large.';
       return;
     }
     if (total > 0 && !ws.done.has('pins')) {
@@ -806,10 +959,27 @@ export class App {
     return name;
   }
 
-  private mapRow(ws: WorldState, r: MapReading, pressTo: Address, current = false): HTMLElement {
+  /**
+   * A map's row. With `thumb` (a world's Maps), a picture map's row starts with its small copy, the
+   * home's path and rules: decoration, read lazily, and on any failure the quiet box stays, nothing
+   * said; a plan keeps the box empty, so the rows stay level.
+   */
+  private mapRow(ws: WorldState, r: MapReading, pressTo: Address, current = false, thumb = false): HTMLElement {
     const count = ws.pinCounts ? ws.pinCounts.get(r.id) ?? 0 : null;
-    const b = button('', () => this.go(pressTo), { class: 'row map-row', 'aria-current': current ? 'true' : undefined });
-    b.append(h('span', { class: 'row-name' }, r.name), h('span', { class: 'row-meta' }, [r.words, count !== null ? plural(count, 'Pin') : null].filter(Boolean).join(' · ')));
+    const b = button('', () => this.go(pressTo), { class: `row map-row${thumb ? ' with-thumb' : ''}`, 'aria-current': current ? 'true' : undefined });
+    const text = [h('span', { class: 'row-name' }, r.name), h('span', { class: 'row-meta' }, [r.words, count !== null ? plural(count, 'pin') : null].filter(Boolean).join(' · '))];
+    if (!thumb) b.append(...text);
+    else {
+      const box = h('span', { class: 'row-thumb', 'aria-hidden': 'true' });
+      const small = r.kind === 'picture' ? smallPicture(r.picture) : null;
+      if (small) {
+        const img = h('img', { alt: '', loading: 'lazy', decoding: 'async', width: '480', height: '270', draggable: 'false' });
+        img.addEventListener('error', () => img.remove(), { once: true });
+        img.src = small;
+        box.append(img);
+      }
+      b.append(box, h('span', { class: 'row-text' }, ...text));
+    }
     return h('li', {}, b);
   }
 
@@ -824,16 +994,17 @@ export class App {
     const layoutsCount = h('span', { class: 'part-count' });
     const countLine = h('p', { class: 'note' });
     countLine.hidden = true;
-    const section = h('section', { class: 'intro wide' },
-      h('p', { class: 'crumb' }, this.link('OnlyWorlds mapper', HOME)),
+    const section = h('section', { class: 'intro world-page column' },
+      h('p', { class: 'crumb' }, this.link('OnlyWorlds mapper', { ...HOME, sort: this.homeSort === 'maps' ? 'maps' : null })),
       this.worldHeading(ws),
       this.readerNote(ws),
       this.keyNote && ws.reader === 'key' ? h('p', { class: 'note' }, this.keyNote) : null,
       status, countLine,
       h('section', { class: 'maps-part', 'aria-labelledby': 'maps-h' },
         h('h2', { id: 'maps-h' }, 'Maps', mapsCount), h('p', { class: 'hint part-words' }, 'Drawn or pictured by someone.'), list),
+      // The saved layouts first, under the count; then, a line of its own, the press that draws one now.
       h('section', { class: 'layouts-part', 'aria-labelledby': 'layouts-h' },
-        h('h2', { id: 'layouts-h' }, 'Layouts', layoutsCount), h('p', { class: 'hint part-words' }, 'Worked out from the world’s links.'), this.layoutOffer(ws), layoutList));
+        h('h2', { id: 'layouts-h' }, 'Layouts', layoutsCount), h('p', { class: 'hint part-words' }, 'Worked out from the world’s links.'), layoutList, this.layoutOffer(ws)));
     this.page.append(section);
     ws.onWait = (l) => {
       clear(status);
@@ -850,12 +1021,13 @@ export class App {
       readings.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
       const isLayout = (r: MapReading) => r.kind === 'layout' || r.kind === 'layout3d';
       const parts: [HTMLElement, HTMLElement, MapReading[], string][] = [
-        [list, mapsCount, readings.filter((r) => !isLayout(r)), 'No maps in this world yet.'],
-        [layoutList, layoutsCount, readings.filter(isLayout), 'No layouts yet.'],
+        // What this reader is served, never the world's whole: the empty lines say so.
+        [list, mapsCount, readings.filter((r) => !isLayout(r)), 'No maps you can see in this world.'],
+        [layoutList, layoutsCount, readings.filter(isLayout), 'No layouts you can see.'],
       ];
       for (const [ul, count, rs, none] of parts) {
         const shown = rs.length > PART_FOLD + 2 && !open.has(ul) ? rs.slice(0, PART_FOLD) : rs;
-        for (const r of shown) ul.append(this.mapRow(ws, r, { world: ws.id, map: r.id, element: null, type: null, at: null, measure: false }));
+        for (const r of shown) ul.append(this.mapRow(ws, r, { world: ws.id, map: r.id, element: null, type: null, at: null, measure: false }, false, ul === list));
         if (shown.length < rs.length) {
           const what = ul === list ? 'maps' : 'layouts';
           ul.append(h('li', { class: 'part-more' }, button(`All ${rs.length.toLocaleString('en-US')} ${what}`, () => { open.add(ul); draw(ul); }, { class: 'more' })));
@@ -878,14 +1050,14 @@ export class App {
       try {
         if (!ws.pinCounts && !ws.countsNote) {
           countLine.hidden = false;
-          countLine.textContent = 'Counting each map’s Pins.';
+          countLine.textContent = 'Counting each map’s pins.';
         }
         await this.ensureCounts(ws, signal);
       } catch (err) {
         if (gen !== this.gen) return;
         countLine.hidden = false;
         clear(countLine);
-        countLine.append(failureWords(asFailure(err), 'Pins') + ' The counts are left out. ', button('Try again', () => void run(), { class: 'retry' }));
+        countLine.append(failureWords(asFailure(err), 'pins') + ' Pin counts are left out. ', button('Try again', () => void run(), { class: 'retry' }));
         return;
       }
       if (gen !== this.gen) return;
@@ -912,7 +1084,7 @@ export class App {
   private layoutOffer(ws: WorldState): HTMLElement {
     const plan = countPlan(ws.meta.counts?.types as Record<string, unknown> | undefined);
     const over = plan.total !== null && plan.total > COUNT_CEILING;
-    // At the head of the world's Layouts: the press first, then what it does (or why it is not offered).
+    // After the world's saved layouts: the press, then what it does in one line (or why it is not offered).
     return h('div', { class: 'links3d-offer' },
       over ? null : button(OFFER_BUTTON, () => this.go({ ...HOME, world: ws.id, layout: 'by-links-3d' }, null), { class: 'links3d-press' }),
       h('p', { class: over ? 'note ceiling3d' : 'hint' }, over ? ceilingWords3d() : OFFER_WORDS));

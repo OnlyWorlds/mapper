@@ -62,7 +62,7 @@ for (const [vp, opts] of [
     };
   }));
   check(`${vp} every demo card leads with its small copy, loaded, at most 480 wide`, cards.length === PICTURE_CARDS && cards.every((c) => c.src?.startsWith(SMALL) && c.natural > 0 && c.natural <= 480), cards.map((c) => `${c.name}:${c.natural}`).join(', '));
-  check(`${vp} every card says its maps and its layouts`, cards.length === PICTURE_CARDS && cards.every((c) => /^[\d,]+ maps? · [\d,]+ layouts?$|^[\d,]+ (maps?|layouts?)$/.test(c.maps)), cards.map((c) => `${c.name}: ${c.maps}`).join(' · '));
+  check(`${vp} every card says its maps and its layouts`, cards.length === PICTURE_CARDS && cards.every((c) => /^[\d,]+ maps? · [\d,]+ layouts?$/.test(c.maps)), cards.map((c) => `${c.name}: ${c.maps}`).join(' · '));
   check(`${vp} every card's cover is the same 16:9 box`, cards.length > 0 && cards.every((c) => c.h > 40 && Math.abs(c.h - cards[0].h) < 1 && Math.abs(c.w / c.h - 16 / 9) < 0.04), cards.map((c) => `${c.w}x${c.h}`).join(' · '));
   check(`${vp} each small copy is a 200 avif or webp under 100 KB`, media.length >= PICTURE_CARDS && media.every((m) => m.status === 200 && /^image\/(avif|webp)/.test(m.type) && m.bytes > 0 && m.bytes < 100_000), media.map((m) => `${m.status} ${m.type} ${m.bytes}`).join(', '));
   check(`${vp} the home reads only small copies from media, never a picture whole`, media.every((m) => m.url.startsWith(SMALL)), media.filter((m) => !m.url.startsWith(SMALL)).map((m) => m.url).join(', ') || `${media.length} reads`);

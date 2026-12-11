@@ -44,12 +44,13 @@ describe('a world’s card on the home', () => {
     expect(worldCount([map(1, 'Plan')]).cover).toBeNull();
   });
 
-  it('says what it counted, in words', () => {
-    expect(countWords({ maps: 1, layouts: 0 })).toBe('1 map');
-    expect(countWords({ maps: 0, layouts: 1 })).toBe('1 layout');
+  it('says what this reader can see, in one shape on every card', () => {
+    expect(countWords({ maps: 1, layouts: 0 })).toBe('1 map · 0 layouts');
+    expect(countWords({ maps: 0, layouts: 1 })).toBe('0 maps · 1 layout');
     expect(countWords({ maps: 1213, layouts: 2 })).toBe('1,213 maps · 2 layouts');
     expect(countWords({ maps: 0, layouts: 0 })).toBe(NONE_WORDS);
-    expect(NONE_WORDS).toBe('No maps yet, one layout by links');
+    // The served rows, never the world's whole; and no promise of a layout on the card.
+    expect(NONE_WORDS).toBe('No maps you can see yet');
     // A read cut short says so.
     expect(countWords({ maps: 3, layouts: 2, cut: true })).toBe('At least 3 maps · 2 layouts');
     expect(worldCount([map(1, 'A')], true).cut).toBe(true);
@@ -64,8 +65,9 @@ describe('a world’s card on the home', () => {
 describe('the home’s two orders', () => {
   const w = (n: number, name: string, count: Sortable['count']): Sortable => ({ id: id(n), name, count });
 
-  it('A to Z by the folded name, then the id', () => {
+  it('A to Z as a person reads it: case and accents aside, numbers in number order, then the id', () => {
     expect(nameOrder([w(1, 'beta', null), w(2, 'Alpha', null), w(4, 'alpha', null), w(3, 'Zed', null)]).map((x) => `${x.name}${x.id.slice(-1)}`)).toEqual(['Alpha2', 'alpha4', 'beta1', 'Zed3']);
+    expect(nameOrder([w(1, 'World 10', null), w(2, 'World 9', null), w(3, 'Émeraude', null), w(4, 'Eden', null)]).map((x) => x.name)).toEqual(['Eden', 'Émeraude', 'World 9', 'World 10']);
   });
 
   it('Most maps: maps, then layouts, then A to Z; a failed read last, after a world with none', () => {

@@ -129,8 +129,8 @@ export function madeUp(ids: readonly string[], rounded: ArrayLike<number>, typeO
 export const HEAD = 'By links, in 3D (not saved)';
 /** The bar's kind word on this view. */
 export const KIND_WORDS = 'a layout · 3D · not saved';
-export const OFFER_BUTTON = 'Lay out by links, in 3D';
-export const OFFER_WORDS = 'Draws the elements you can see, joined by their links, in 3D. It is drawn here and not saved: the mapper writes nothing to the world.';
+export const OFFER_BUTTON = 'Draw one now (not saved)';
+export const OFFER_WORDS = 'In 3D, from the elements you can see; the mapper writes nothing to the world.';
 export const UNSAVED_LINE = 'Not saved: the mapper writes nothing. Atlas saves a layout.';
 export const CHANGE_LINE = 'The method is not final; this device keeps the picture still meanwhile.';
 /** An account's or a key's picture is kept in the page's memory only. */
@@ -144,7 +144,7 @@ export const LOST_LINE = 'No kept picture could be used, so this one was laid ou
 export const OLD_LINE = 'The layout method has changed since the picture you last saw here, so that picture was dropped and this one was laid out from nothing.';
 export const NO_STORE_LINE = 'This browser keeps no storage for the mapper here, so the picture is not kept: the next press lays it out from nothing.';
 export const NOT_KEPT_LINE = 'This picture could not be kept on this device, so the next press lays it out from nothing.';
-export const NO_PLATE_LINE = `The world’s map was too large to use (more than ${PIN_CEILING.toLocaleString('en-US')} Pins), so this picture has no plate: its pinned elements are laid out with the rest.`;
+export const NO_PLATE_LINE = `The world’s map was too large to use (more than ${PIN_CEILING.toLocaleString('en-US')} pins), so this picture has no plate: its pinned elements are laid out with the rest.`;
 export const EMPTY_LINE = 'Nothing to lay out for you here.';
 export const FAILED_LINE = 'This world could not be laid out.';
 export const STOPPED_LINE = 'Stopped. Nothing was drawn.';
