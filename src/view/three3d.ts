@@ -101,12 +101,18 @@ function roundTexture(ring: number | null): DataTexture {
 }
 
 /** A CSS colour as three's colour and its alpha (rgba() keeps its alpha apart). */
-function css(v: string): { color: Color; alpha: number } {
+export function css(v: string): { color: Color; alpha: number } {
   const m = /^rgba?\(([^)]+)\)$/i.exec(v.trim());
   if (m) {
     const p = m[1].split(',').map((s) => s.trim());
     const color = new Color(`rgb(${p[0]}, ${p[1]}, ${p[2]})`);
     return { color, alpha: p[3] !== undefined ? Math.max(0, Math.min(1, Number(p[3]))) : 1 };
+  }
+  // A hex with its alpha (#rrggbbaa, #rgba): three's setStyle takes neither, so the colour and the alpha are read apart.
+  const hx = /^#([0-9a-f]{8}|[0-9a-f]{4})$/i.exec(v.trim());
+  if (hx) {
+    const d = hx[1].length === 4 ? [...hx[1]].map((c) => c + c).join('') : hx[1];
+    return { color: new Color(`#${d.slice(0, 6)}`), alpha: parseInt(d.slice(6, 8), 16) / 255 };
   }
   const color = new Color();
   try {
