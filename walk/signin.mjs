@@ -304,7 +304,8 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
   }
 
   const mineNames = (page) => page.locator('.mine .wc-name').allTextContents();
-  const demoNames = (page) => page.locator('.demos .wc-name').allTextContents();
+  // A year range in a name keeps a non-breaking hyphen (U+2011): read back as a plain one.
+  const demoNames = (page) => page.locator('.demos .wc-name').allTextContents().then((n) => n.map((x) => x.replace(/\u2011/g, '-')));
   const signedIn = (page) => page.evaluate(() => window.__mapper.signedIn);
   const tokenOf = (keel, n = 0) => [...keel.tokens.keys()][n];
   /** Everything a walk can read of the page, for the token: storage, the address, the walk window. */
@@ -358,11 +359,14 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     check(`${L}: nothing is read from OnlyWorlds`, keel.calls.length === 0, keel.calls.map((c) => c.path).join(', '));
     check(`${L}: no picture on the home but the covers' small copies`, (await page.locator('.home img').count()) === (await page.locator('.home .wc-cover img').count()));
     check(`${L}: Sign in stands at the head's right, How sign-in works under the head`, (await page.locator('.home-head .account button.signin').count()) === 1 && (await page.locator('.home-head ~ details.how').count()) === 1);
+    const press = await page.evaluate(() => { const b = document.querySelector('button.signin'); if (!b) return null; const c = getComputedStyle(b); return { bg: c.backgroundColor, edge: c.borderTopColor, ink: c.color }; });
+    check(`${L}: Sign in, the page's one way in, takes the filled rung`, !!press && press.bg === press.edge && /^rgb\(/.test(press.bg) && press.ink !== press.bg, JSON.stringify(press));
     check(`${L}: Sign in with OnlyWorlds is offered on the registered origin, with the id and the key`, (await page.getByRole('button', { name: 'Sign in with OnlyWorlds' }).count()) === 1 && (await page.locator('#world-id').count()) === 1 && (await page.locator('#world-key').count()) === 1);
     const how = page.locator('.home > details.how');
     const folded = (await how.count()) === 1 && (await how.locator('summary').textContent()) === 'How sign-in works' && !(await how.locator('p').isVisible());
     if (await how.count()) await how.locator('summary').click();
     check(`${L}: the sign-in's long words fold behind "How sign-in works", which opens them in place`, folded && (await how.locator('p').isVisible().catch(() => false)) && (await how.locator('p').textContent()).includes('only reads and never makes keys') && (await page.locator('.ways > p.hint').count()) === 0);
+    check(`${L}: How sign-in works says it plainly`, (await how.locator('p').textContent().catch(() => '')) === 'The mapper only reads and never makes keys. Your sign-in is kept in this page’s memory. It is removed when you sign out, and ends by itself after six hours. A reload asks you to sign in again.', await how.locator('p').textContent().catch(() => ''));
     const widths = await page.evaluate(() => ({ page: document.scrollingElement.scrollWidth, vw: innerWidth, lefts: new Set([...document.querySelectorAll('.demos .world-card')].map((c) => Math.round(c.getBoundingClientRect().left))).size }));
     check(`${L}: the page never scrolls sideways`, widths.page <= widths.vw, JSON.stringify(widths));
     check(`${L}: the cards stand ${phone ? 'in one column on a phone' : 'side by side at a desk'}`, phone ? widths.lefts === 1 : widths.lefts === 3, JSON.stringify(widths));
@@ -414,15 +418,24 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     const split = await page.evaluate(() => ['own', 'shared'].map((k) => `${document.querySelector(`.mine .home-section.${k} > h2`)?.textContent}:${document.querySelectorAll(`.mine .home-section.${k} .wgrid > .world-card`).length}`).join('|'));
     check(`${L}: two sections, as the dashboard splits them: Your worlds, then Shared with you`, split === 'Your worlds:3|Shared with you:2', split);
     const roles = await page.locator('.mine .wc-role').allTextContents();
-    check(`${L}: each card says what the world is to them`, roles.join('|') === 'yours|yours|yours|a member (contributor)|a member (guest)', roles.join('|'));
+    check(`${L}: a shared card says what the world is to them; an own card has no role line, its heading says it`, roles.join('|') === 'a member (contributor)|a member (guest)' && (await page.locator('.mine .own .wc-role').count()) === 0, roles.join('|'));
     // Every card is on screen, so every card's maps are read now, in turn, with no scroll.
     await page.waitForFunction(() => document.querySelectorAll('.mine .wc-maps:not(.progress):not([hidden]), .mine .wc-fail.failure:not([hidden])').length >= 5, null, { timeout: 15_000 }).catch(() => {});
     const rows = await page.$$eval('.mine .world-card', (els) => els.map((e) => ({ name: e.querySelector('.wc-name')?.textContent, maps: e.querySelector('.wc-maps:not([hidden])')?.textContent ?? null, fail: e.querySelector('.wc-fail:not([hidden])')?.textContent ?? null, ring: e.querySelector('.wc-cover .wring')?.textContent ?? null })));
     const row = (n) => rows.find((r) => r.name === n) ?? {};
-    check(`${L}: a world with no maps says this reader sees none, and promises no layout`, row('beta').maps === 'No maps you can see yet' && row('beta').ring === 'B', JSON.stringify(row('beta')));
+    check(`${L}: a world with nothing this reader sees says so in the count line's own shape`, row('beta').maps === '0 maps · 0 layouts' && row('beta').ring === 'B', JSON.stringify(row('beta')));
     check(`${L}: each world's card is one link into its page`, (await page.locator('.mine .world-card a.wc-link').count()) === rows.length && rows.length === 5 && (await page.locator(`.mine .world-card[data-world="${OLD}"] a.wc-link`).getAttribute('href').catch(() => null)) === '/?world=' + OLD, String(await page.locator('.mine .world-card a.wc-link').count()));
     const oldFail = await page.locator(`.mine .world-card[data-world="${OLD}"] .wc-fail`).getAttribute('role').catch(() => null);
-    check(`${L}: a world on the list it can no longer read says so on its card, a quiet status with no Try again, never "no maps"`, row('Old Guild').fail === 'You no longer have access to this world. Ask its owner to add you again.' && row('Old Guild').maps === null && oldFail === 'status' && (await page.locator(`.mine .world-card[data-world="${OLD}"] .retry`).count()) === 0, `${oldFail} ${JSON.stringify(row('Old Guild'))}`);
+    check(`${L}: a world on the list it can no longer read says so on its card, a quiet status with no Try again, never "no maps"`, row('Old Guild').fail === 'You no longer have access to this world. Ask its owner to add you again.' && oldFail === 'status' && (await page.locator(`.mine .world-card[data-world="${OLD}"] .retry`).count()) === 0, `${oldFail} ${JSON.stringify(row('Old Guild'))}`);
+    // The failure's words stand in the card's text column, directly under the role line.
+    const errAt = await page.evaluate((id) => {
+      const c = document.querySelector(`.mine .world-card[data-world="${id}"]`);
+      const role = c?.querySelector('.wc-role')?.getBoundingClientRect();
+      const name = c?.querySelector('.wc-name')?.getBoundingClientRect();
+      const words = [...(c?.querySelectorAll('.wc-maps, .wc-fail') ?? [])].find((e) => !e.hidden && e.getBoundingClientRect().width > 2 && e.textContent.startsWith('You no longer'))?.getBoundingClientRect();
+      return role && name && words ? { left: Math.round(words.left - name.left), gap: Math.round(words.top - role.bottom) } : null;
+    }, OLD);
+    check(`${L}: a card's failure stands in its text column, directly under its role line`, !!errAt && Math.abs(errAt.left) <= 1 && errAt.gap >= 0 && errAt.gap <= 10, JSON.stringify(errAt));
     check(`${L}: the count line in one shape: a world of two plans says 2 maps · 0 layouts, its cover the ring`, row('Saltmere Coast').maps === '2 maps · 0 layouts' && row('Saltmere Coast').ring === 'S', JSON.stringify(row('Saltmere Coast')));
     check(`${L}: the demo section keeps its one name signed in`, (await page.locator('#demos-h').textContent().catch(() => '')) === 'Public worlds to try');
     check(`${L}: a demo world the person owns is shown once, in their own section, with its own count`, (await demoNames(page)).join('|') === 'Blood Meridian: the scalp country, 1849-50|Sikelia' && row('Moppetopia').maps === '2 maps · 1 layout', `${(await demoNames(page)).join('|')} ${JSON.stringify(row('Moppetopia'))}`);

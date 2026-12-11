@@ -343,13 +343,13 @@ await page.waitForSelector('.mine', { timeout: 30_000 });
 await page.waitForFunction(() => document.querySelector('.mine .world-card, .mine > .failure') || document.querySelector('.mine')?.textContent.includes('This account has no worlds yet.'), null, { timeout: 30_000 });
 const who = ((await page.locator('.home-head .who strong').textContent()) ?? '').trim();
 check('the home says who is signed in, offers Sign out and no second Sign in', who.length > 0 && (await page.getByRole('button', { name: 'Sign out' }).count()) === 1 && (await signInButtons()) === 0);
-const shown = await page.locator('.mine .world-card').evaluateAll((els) => els.map((e) => ({ id: e.getAttribute('data-world'), name: e.querySelector('.wc-name')?.textContent ?? '', role: e.querySelector('.wc-role')?.textContent ?? '' })));
+const shown = await page.locator('.mine .world-card').evaluateAll((els) => els.map((e) => ({ id: e.getAttribute('data-world'), name: (e.querySelector('.wc-name')?.textContent ?? '').replace(/\u2011/g, '-'), role: e.querySelector('.wc-role')?.textContent ?? '' })));
 if (worlds.length === 0) {
   check('an account with no worlds is told so', ((await page.locator('.mine').textContent()) ?? '').includes('This account has no worlds yet.'));
 } else {
   const byId = new Map(worlds.map((w) => [w.id, w]));
   check('every world on the account\'s list is listed, once, and nothing else', shown.length === worlds.length && new Set(shown.map((s) => s.id)).size === shown.length && shown.every((s) => byId.has(s.id)), `${shown.length} cards, ${worlds.length} on the list`);
-  const wrong = shown.filter((s) => byId.get(s.id) && (s.name !== (byId.get(s.id).name || 'A world with no name') || s.role !== roleWords(byId.get(s.id))));
+  const wrong = shown.filter((s) => byId.get(s.id) && (s.name !== (byId.get(s.id).name || 'A world with no name') || s.role !== (byId.get(s.id).role === 'owner' ? '' : roleWords(byId.get(s.id)))));
   check('each card has its world\'s name and the role in words', wrong.length === 0, wrong.map((s) => `${s.name}: "${s.role}"`).join(', '));
   const ranks = shown.map((s) => (byId.get(s.id)?.role === 'owner' ? 0 : 1));
   check('the worlds owned come before the worlds joined', ranks.every((r, i) => i === 0 || ranks[i - 1] <= r), shown.map((s) => s.role).join(' | '));

@@ -262,18 +262,30 @@ for (const [vp, opts] of [
     await page.goto(`${site.url}/`);
     await page.waitForSelector('.demos .world-card, .demos .world-row');
     await page.waitForTimeout(300);
-    const names = (pg = page) => pg.locator('.demos .wc-name').allTextContents().then((n) => n.join('|'));
+    // A card's name keeps a year range whole with a non-breaking hyphen (U+2011): read back as a plain one.
+    const names = (pg = page) => pg.locator('.demos .wc-name').allTextContents().then((n) => n.join('|').replace(/\u2011/g, '-'));
     check(`${vp} the home shows the three demo worlds as a grid of world cards, A to Z`, (await names()) === AZ && (await page.locator('.demos ul.wgrid > li.world-card').count()) === 3, await names());
     check(`${vp} no map cards on the home: no strip of maps, no "All N maps"`, (await page.locator('.map-card, .cards').count()) === 0 && !(await page.textContent('main')).includes('All 214 maps'));
     check(`${vp} the stranger's home reads nothing from OnlyWorlds`, sent.length === n0, sent.slice(n0).join(', '));
     check(`${vp} each demo world's card is one link into its page`, (await page.locator('.demos .world-card a.wc-link').count()) === 3
       && (await page.locator(`.demos .world-card[data-world="${M}"] a`).count()) === 1
       && (await page.locator(`.demos .world-card[data-world="${M}"] a.wc-link`).getAttribute('href').catch(() => null)) === `/?world=${M}`);
-    const lines = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.demos .world-card')].map((c) => [c.querySelector('.wc-name')?.textContent, c.querySelector('.wc-maps')?.textContent])));
+    const lines = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.demos .world-card')].map((c) => [c.querySelector('.wc-name')?.textContent.replace(/\u2011/g, '-'), c.querySelector('.wc-maps')?.textContent])));
     check(`${vp} each card's maps line counts its maps and its layouts apart`, lines.Moppetopia === '2 maps · 1 layout' && lines.Sikelia === '213 maps · 1 layout' && lines[BM] === '2 maps · 1 layout', JSON.stringify(lines));
     check(`${vp} Sign in is offered only on the registered origin`, (await page.getByRole('button', { name: 'Sign in with OnlyWorlds' }).count()) === 0 && (await page.locator('#world-id').count()) === 1);
-    const signWhere = await page.evaluate(() => ({ right: document.querySelector('.home-head .account')?.textContent ?? null, how: document.querySelector('.home > details.how > summary')?.textContent ?? null, howAfterHead: !!document.querySelector('.home-head ~ details.how') }));
-    check(`${vp} off it, the head still says where sign-in works, and How sign-in works stands under it`, signWhere.right === 'Sign in works on maps.onlyworlds.com' && signWhere.how === 'How sign-in works' && signWhere.howAfterHead, JSON.stringify(signWhere));
+    const signWhere = await page.evaluate(() => ({ right: document.querySelector('.home-head .account')?.textContent ?? null, href: document.querySelector('.home-head .account a')?.getAttribute('href') ?? null, how: document.querySelector('.home > details.how > summary')?.textContent ?? null, howAfterHead: !!document.querySelector('.home-head ~ details.how') }));
+    check(`${vp} off it, the head still says where sign-in works (sign-in, the noun; the address a link), and How sign-in works stands under it`, signWhere.right === 'Sign-in works on maps.onlyworlds.com' && signWhere.href === 'https://maps.onlyworlds.com' && signWhere.how === 'How sign-in works' && signWhere.howAfterHead, JSON.stringify(signWhere));
+    const range = await page.evaluate(() => {
+      const el = [...document.querySelectorAll('.demos .wc-name')].find((e) => e.textContent.startsWith('Blood Meridian'));
+      const t = el?.firstChild;
+      const i = t?.textContent.indexOf('1849') ?? -1;
+      if (!t || i < 0) return null;
+      const r = document.createRange();
+      r.setStart(t, i);
+      r.setEnd(t, i + 7);
+      return { lines: new Set([...r.getClientRects()].map((q) => Math.round(q.top))).size, title: el.getAttribute('title') };
+    });
+    check(`${vp} a world's name never breaks inside its year range ("1849-50"), its title the name as written`, range?.lines === 1 && range.title === BM, JSON.stringify(range));
     // The grid: as many columns as fit at a desk, one on a phone, and the page never sideways.
     const grid = await page.evaluate(() => {
       const cs = [...document.querySelectorAll('.demos .world-card')].map((c) => c.getBoundingClientRect());
@@ -290,14 +302,14 @@ for (const [vp, opts] of [
     }
     // Covers: each card leads with its world's first pictured map, the media host's small copy, one width.
     const cardsNow = (pg = page) => pg.evaluate(() => [...document.querySelectorAll('.demos .world-card')].map((c) => ({
-      name: c.querySelector('.wc-name')?.textContent ?? '',
+      name: (c.querySelector('.wc-name')?.textContent ?? '').replace(/\u2011/g, '-'),
       src: c.querySelector('.wc-cover img')?.getAttribute('src') ?? null,
       alt: c.querySelector('.wc-cover img')?.getAttribute('alt'),
       lazy: c.querySelector('.wc-cover img')?.getAttribute('loading'),
       hidden: c.querySelector('.wc-cover')?.getAttribute('aria-hidden'),
       loaded: (() => { const i = c.querySelector('.wc-cover img'); return i ? i.complete && i.naturalWidth > 0 : null; })(),
       // The link's words, the cover aside (it is hidden from assistive technology, a ring's letter too).
-      text: [...(c.querySelector('a')?.childNodes ?? [])].filter((n) => !n.classList?.contains('wc-cover')).map((n) => n.textContent).join(''),
+      text: [...(c.querySelector('a')?.childNodes ?? [])].filter((n) => !n.classList?.contains('wc-cover')).map((n) => n.textContent).join('').replace(/\u2011/g, '-'),
       role: c.querySelector('.wc-role')?.textContent ?? '',
       maps: c.querySelector('.wc-maps')?.textContent ?? '',
       w: c.querySelector('.wc-cover')?.getBoundingClientRect().width ?? 0,

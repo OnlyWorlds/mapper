@@ -88,7 +88,7 @@ const HOME: Address = { world: null, type: null, element: null, map: null, at: n
 const waitWords = (reader: Reader, n: number) =>
   reader === 'account' ? `OnlyWorlds asks for a pause between reads; reading again in ${n} s.` : `OnlyWorlds lets a visitor read 60 times a minute; reading again in ${n} s.`;
 
-const SIGN_IN_HINT = 'The mapper only reads and never makes keys. Your sign-in is an account token held in this page’s memory: it is removed when you sign out, tried when you leave the page, and ends by itself six hours after you signed in. A reload asks you to sign in again.';
+const SIGN_IN_HINT = 'The mapper only reads and never makes keys. Your sign-in is kept in this page’s memory. It is removed when you sign out, and ends by itself after six hours. A reload asks you to sign in again.';
 const SIGNED_OUT_LINE = 'Signed out, and the sign-in is removed from your OnlyWorlds account. On a shared computer, sign out of onlyworlds.com too: until you do, the next Sign in here goes straight through.';
 const UNCONFIRMED_LINE = 'Signed out here, but OnlyWorlds did not confirm the sign-in was removed, so it may still be live. Remove it in Account settings on onlyworlds.com.';
 const LEFT_LINE = 'You left the page, so the mapper signed you out.';
@@ -384,7 +384,7 @@ export class App {
     const signIn = this.signInButton(going);
     const right = s
       ? h('div', { class: 'account' }, h('span', { class: 'who' }, 'Signed in as ', h('strong', {}, s.username)), button('Sign out', () => void this.signOut(), { class: 'signout quiet' }))
-      : h('div', { class: 'account' }, signIn ?? h('span', { class: 'where-signin' }, 'Sign in works on maps.onlyworlds.com'));
+      : h('div', { class: 'account' }, signIn ?? h('span', { class: 'where-signin' }, 'Sign-in works on ', h('a', { href: 'https://maps.onlyworlds.com' }, 'maps.onlyworlds.com')));
     const head = h('header', { class: 'home-head' },
       h('h1', {}, 'OnlyWorlds mapper'),
       h('p', { class: 'purpose' }, 'See the maps and layouts of an OnlyWorlds world. The mapper only reads.'),
@@ -553,7 +553,7 @@ export class App {
       }
       if (mine.length > FIND_AT) box.append(this.findBox());
       // The site's two sections (the dashboard's split): the worlds you own, then those shared with you.
-      const card = (w: OwAccountWorld) => worldCard({ id: w.id, name: w.name, role: roleWords(w), button, link: (...kids) => this.linkTo({ ...HOME, world: w.id }, undefined, ...kids) });
+      const card = (w: OwAccountWorld) => worldCard({ id: w.id, name: w.name, role: w.role === 'owner' ? null : roleWords(w), button, link: (...kids) => this.linkTo({ ...HOME, world: w.id }, undefined, ...kids) });
       const parts = [
         { key: 'own', heading: 'Your worlds', worlds: nameOrder(mine.filter((w) => w.role === 'owner')) },
         { key: 'shared', heading: 'Shared with you', worlds: nameOrder(mine.filter((w) => w.role !== 'owner')) },

@@ -83,14 +83,12 @@ export function worldCount(maps: readonly Row[], cut = false): WorldCount {
 }
 
 // The counts are what this reader is served, never the world's: a world can hold maps a reader cannot see.
-export const NONE_WORDS = 'No maps you can see yet';
 export const COUNTING_WORDS = 'Counting maps…';
 export const WAITING_WORDS = 'Waiting to count';
 export const NOT_COUNTED_WORDS = 'Not counted';
 
-/** The maps line, one shape on every card: "3 maps · 2 layouts", "2 maps · 0 layouts"; with neither, that this reader sees none. */
+/** The maps line, one shape on every card, none included: "3 maps · 2 layouts", "2 maps · 0 layouts", "0 maps · 0 layouts". */
 export function countWords(c: Pick<WorldCount, 'maps' | 'layouts' | 'cut'>): string {
-  if (!c.maps && !c.layouts) return NONE_WORDS;
   const parts = `${plural(c.maps, 'map')} · ${plural(c.layouts, 'layout')}`;
   return c.cut ? `At least ${parts}` : parts;
 }

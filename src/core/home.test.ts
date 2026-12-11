@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEMOS } from './demos';
-import { accountOrder, countWords, homeOrder, mostMapsOrder, mostMapsWords, nameOrder, NONE_WORDS, roleWords, rungOf, smallPicture, worldCount, type Sortable } from './home';
+import { accountOrder, countWords, homeOrder, mostMapsOrder, mostMapsWords, nameOrder, roleWords, rungOf, smallPicture, worldCount, type Sortable } from './home';
 import { isId } from './rows';
 import { id } from './fixture';
 import type { Row } from './types';
@@ -48,9 +48,8 @@ describe('a world’s card on the home', () => {
     expect(countWords({ maps: 1, layouts: 0 })).toBe('1 map · 0 layouts');
     expect(countWords({ maps: 0, layouts: 1 })).toBe('0 maps · 1 layout');
     expect(countWords({ maps: 1213, layouts: 2 })).toBe('1,213 maps · 2 layouts');
-    expect(countWords({ maps: 0, layouts: 0 })).toBe(NONE_WORDS);
-    // The served rows, never the world's whole; and no promise of a layout on the card.
-    expect(NONE_WORDS).toBe('No maps you can see yet');
+    // None in the same shape as any other card: it counts what this reader sees.
+    expect(countWords({ maps: 0, layouts: 0 })).toBe('0 maps · 0 layouts');
     // A read cut short says so.
     expect(countWords({ maps: 3, layouts: 2, cut: true })).toBe('At least 3 maps · 2 layouts');
     expect(worldCount([map(1, 'A')], true).cut).toBe(true);

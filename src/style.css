@@ -205,15 +205,18 @@ button.quiet:hover, button.quiet:focus-visible { border-color: transparent; colo
 .wc-maps { margin: 0.3rem 0.8rem 0.7rem; font-size: 0.85rem; }
 .wc-maps.progress, .wc-maps.note { color: var(--muted); }
 .wc-maps[hidden] { display: none; }
-.wc-fail { margin: 0.3rem 0.8rem 0.7rem; font-size: 0.85rem; }
-.wc-fail .retry { margin: 0.3rem 0 0; }
+/* The failure's words stand on the maps line; under the link only its Try again (and the words, for assistive technology). */
+.wc-fail { margin: 0 0.8rem 0.7rem; font-size: 0.85rem; }
+.wc-maps.failure { color: var(--error); }
+.wc-fail:not(:has(.retry)) { margin: 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .home .ways { margin: 2rem 0 0; padding: 1rem 0 0; max-width: 42rem; border-top: 1px solid var(--border); }
 .ways .field input, .key-form .field input { flex: 1 1 12rem; }
 .ways h2 { margin-top: 1.2rem; font-size: 1.05rem; }
 .ways h2:first-child { margin-top: 0; }
-/* Sign in on the home: the Standard rung, the accent's edge and wash (nothing is begun here). */
-button.signin { background: color-mix(in srgb, var(--accent) 9%, transparent); color: var(--accent); border-color: var(--accent); font-weight: 600; margin: 0.3rem 0; }
-button.signin:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: var(--accent); }
+/* Sign in: the page's one way in for a stranger, so the Entry rung, the solid fill (house rule 8). */
+button.signin { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; margin: 0.3rem 0; }
+button.signin:hover { border-color: var(--text); }
 
 /* A world's page: its maps and its layouts, said apart. */
 .world-page.column { padding-top: 1.5rem; }

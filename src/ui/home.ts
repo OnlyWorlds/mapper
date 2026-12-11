@@ -37,14 +37,17 @@ export interface WorldCardParts {
 export function worldCard(o: {
   id: string;
   name: string;
-  role: string;
+  /** What the world is to the person; null where the section's heading says it (Your worlds). */
+  role: string | null;
   link: (...children: (Node | string)[]) => HTMLAnchorElement;
   button: (text: string, onPress: () => void, attrs?: Record<string, string>) => HTMLButtonElement;
 }): WorldCardParts {
   const shown = o.name || 'A world with no name';
   const cover = h('span', { class: 'wc-cover', 'aria-hidden': 'true' });
   const line = h('span', { class: 'wc-maps progress' }, COUNTING_WORDS);
-  const link = o.link(cover, h('span', { class: 'wc-name', title: shown }, shown), h('span', { class: 'wc-role' }, o.role), line);
+  // A year range never breaks at its hyphen ("1849-50"): a non-breaking hyphen between digits, in the text only.
+  const name = h('span', { class: 'wc-name', title: shown }, shown.replace(/(\d)-(?=\d)/g, '$1\u2011'));
+  const link = o.role ? o.link(cover, name, h('span', { class: 'wc-role' }, o.role), line) : o.link(cover, name, line);
   link.classList.add('wc-link');
   // A quiet status, never an alert: forty cards failing at once must not interrupt forty times.
   const fail = h('p', { class: 'wc-fail', role: 'status' });
@@ -101,11 +104,11 @@ export function worldCard(o: {
     setFailure(text, retry) {
       const had = fail.contains(document.activeElement);
       parts.count = 'failed';
-      line.hidden = true;
+      say(text, 'failure');
       clear(fail);
       fail.className = 'wc-fail failure';
-      fail.append(text);
-      if (retry) fail.append(' ', o.button('Try again', retry, { class: 'retry' }));
+      fail.append(h('span', { class: 'sr-only' }, text));
+      if (retry) fail.append(o.button('Try again', retry, { class: 'retry' }));
       fail.hidden = false;
       if (had) link.focus({ preventScroll: true });
       if (!cover.firstChild) cover.append(ring());
