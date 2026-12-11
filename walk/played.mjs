@@ -116,9 +116,9 @@ const browser = await engine.launch().catch((e) => {
   process.exit(2);
 });
 const watchdog = setTimeout(() => {
-  console.error('played: watchdog, 900 s');
+  console.error('played: watchdog, 1200 s');
   process.exit(2);
-}, 900_000);
+}, 1_200_000);
 const unplayed = [];
 const measures = {};
 
@@ -413,9 +413,16 @@ for (const [vp, opts] of [
 
   // 3. Moppetopia's maps: words, kinds and counts as soon as the reads land.
   await section('3', async () => {
+    // The answers come late, so a row can be focused before the pin counts land and the list is drawn again.
+    slowMs = 700;
     await page.goto(`${site.url}/?world=${M}`);
     await page.waitForSelector('.map-row');
+    const before = await page.evaluate(() => document.querySelectorAll('.map-row .row-meta')[0]?.textContent ?? '');
+    await page.locator('.map-row:has(.row-name:text-is("MoppetopiaMap"))').focus();
     await page.waitForFunction(() => document.querySelectorAll('.map-row .row-meta')[0]?.textContent.toLowerCase().includes(' pin'));
+    slowMs = 0;
+    const kept = await page.evaluate(() => ({ tag: document.activeElement?.tagName ?? null, name: document.activeElement?.querySelector('.row-name')?.textContent ?? null }));
+    check(`${vp} the list drawn again when the pin counts land keeps the keyboard on its row`, !before.toLowerCase().includes(' pin') && kept.tag === 'BUTTON' && kept.name === 'MoppetopiaMap', `${before} / ${JSON.stringify(kept)}`);
     const rows = await page.$$eval('.map-row', (els) => els.map((e) => e.textContent));
     check(`${vp} the Maps list`, rows.length === 3 && rows.some((r) => r.includes('MoppetopiaMapa picture · 5 pins')) && rows.some((r) => r.includes('a layout · 3D · 170 pins')), JSON.stringify(rows));
     // Two parts, said apart: maps someone drew or pictured, layouts worked out from the links.
@@ -550,7 +557,7 @@ for (const [vp, opts] of [
     check(`${vp} the layout map draws its lines`, (await mapper(() => window.__mapper.linesShown)) === true && lay.counts.lines === 415 && lay.counts.pins === 170, JSON.stringify(lay.counts));
     await page.waitForFunction(() => window.__mapper.view3d?.state === 'on', null, { timeout: 30_000 });
     const status = await page.textContent('.status');
-    check(`${vp} the layout opens in 3D and names its ground and its height`, status.includes('In 3D:') && status.includes('Drawn over its ground, the map Moppetopia Space Map') && status.includes('at height 750 in 3D'), status.slice(0, 400));
+    check(`${vp} the layout opens in 3D and names its ground and its height`, status.includes('In 3D:') && status.includes('Drawn over its ground, the map Moppetopia Space Map') && status.includes('its picture and zones are drawn under the pins') && status.includes('at height 750 in 3D'), status.slice(0, 400));
     check(`${vp} no buttons for lines on a layout`, (await page.locator('button:has-text("Show links")').count()) === 0);
     await page.waitForTimeout(300);
     await snap('layout');
@@ -950,7 +957,7 @@ for (const [vp, opts] of [
     // Without a type, the long way, said.
     await page.goto(`${site.url}/?world=${M}&element=${M_ELEMENT}`);
     await complete();
-    check(`${vp} an address without a type takes the long way and says so`, (await page.textContent('.element-head')).includes('found the long way'));
+    check(`${vp} an address without a type takes the long way and says so`, (await page.textContent('.element-head')).includes('found the long way, through its pins.'));
     await page.goto(`${site.url}/?world=${M}&type=location&element=${GONE}`);
     await page.waitForSelector('.status-page .error');
     check(`${vp} an element not there is said`, (await page.textContent('.status-page')).includes('No element with this id that this reader can see in this world.'));
@@ -962,7 +969,7 @@ for (const [vp, opts] of [
     faults.push({ match: `/zone/?ids=`, answer: json(429, { error: { code: 'rate_limited', message: 'Too many requests.' } }, { 'RateLimit-Reset': '2' }) });
     await page.goto(`${site.url}/?world=${M}&map=${M_SPACE}&at=${AT}`);
     await page.waitForSelector('.status .failure .retry');
-    check(`${vp} a failed read is said in place`, (await page.textContent('.status .failure')).includes('The Markers read did not reach OnlyWorlds'));
+    check(`${vp} a failed read is said in place`, (await page.textContent('.status .failure')).includes('The markers read did not reach OnlyWorlds'));
     const cam = await mapper(() => window.__mapper.camera);
     const vpw = opts.viewport;
     check(`${vp} at from the address wins over the fit`, Math.abs(cam.cx - 1200) < 1 && Math.abs(Math.min(vpw.width, vpw.height) / cam.s - 600) < 1, JSON.stringify(cam));

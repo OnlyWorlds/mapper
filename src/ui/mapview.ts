@@ -1079,7 +1079,7 @@ export class MapView implements ModeHost {
     if (!element) {
       const row = pinId ? this.host.pinRow(pinId) : undefined;
       const n = row && typeof row.name === 'string' && row.name.trim() ? row.name : null;
-      return n ?? 'A Pin that places nothing';
+      return n ?? 'A pin that places nothing';
     }
     const info = this.host.infoOf(element);
     return info.name ?? 'An element this reader cannot see';
@@ -1245,7 +1245,7 @@ export class MapView implements ModeHost {
     }
     card.append(h('div', { class: 'card-bar' }, button('Close', () => this.closeCard(), { class: 'close' })));
     if (this.many.length > 1) {
-      card.append(h('p', { class: 'many' }, `${plural(this.many.length, 'Pin')} under that press:`));
+      card.append(h('p', { class: 'many' }, `${plural(this.many.length, 'pin')} under that press:`));
       const ul = h('ul', { class: 'rows' });
       for (const id of this.many) ul.append(h('li', {}, button(this.itemWords(id), () => this.select([id]))));
       card.append(ul);
@@ -1263,7 +1263,7 @@ export class MapView implements ModeHost {
     const s = this.scene!;
     if (el.startsWith('none:')) {
       const pin = items.find((i) => i.id === el.slice(5)) as PinItem | undefined;
-      return h('div', { class: 'block' }, h('h2', {}, this.nameOf(null, pin?.pin)), h('p', { class: 'type' }, 'A Pin that names no element'), pin ? h('p', {}, `At ${pin.x}, ${pin.y}`) : null);
+      return h('div', { class: 'block' }, h('h2', {}, this.nameOf(null, pin?.pin)), h('p', { class: 'type' }, 'A pin that names no element'), pin ? h('p', {}, `At ${pin.x}, ${pin.y}`) : null);
     }
     const info = this.host.infoOf(el);
     const mine = (s.byElement.get(el) ?? []).map((id) => s.byId.get(id)).filter((x): x is PinItem | ZoneItem => !!x);
@@ -1288,7 +1288,7 @@ export class MapView implements ModeHost {
     }
     if (!this.unsaved) for (const p of pins) block.append(h('p', { class: 'pos' }, p.z ? `At ${p.x}, ${p.y}, height ${p.z}` : `At ${p.x}, ${p.y}`));
     for (const z of zones) block.append(h('p', { class: 'pos' }, z.shape === 'line' ? `A line of ${plural(z.points.length, 'point')}` : `An area of ${plural(z.points.length, 'point')}`, z.source !== this.reading.id ? " on the ground's map" : ''));
-    if (info.hidden) block.append(h('p', { class: 'note' }, 'Marked hidden: its Pin is drawn, its links are not.'));
+    if (info.hidden) block.append(h('p', { class: 'note' }, 'Marked hidden: its pin is drawn, its links are not.'));
     if (info.knownOf) block.append(h('p', { class: 'note' }, 'Known of: only its name is served to this reader, so it draws no links.'));
     // Its links on this map, from the lines that touch it.
     const lines = s.items.filter((i): i is LineItem => i.kind === 'line' && (i.a === el || i.b === el));

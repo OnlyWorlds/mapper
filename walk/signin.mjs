@@ -234,6 +234,8 @@ export async function signinWalk({ browser, which, vp, opts, check, dist = 'dist
         const how = keel.failOnce.get(world);
         keel.failOnce.delete(world);
         if (how === 'network') return r.abort('failed');
+        // Never answered: the page's own time limit ends it.
+        if (how === 'hang') return;
         return json(500, { error: { code: 'server_error', message: 'Played.' } });
       }
       const rows = PLAYED[world];
@@ -420,7 +422,7 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     check(`${L}: a world with no maps says this reader sees none, and promises no layout`, row('beta').maps === 'No maps you can see yet' && row('beta').ring === 'B', JSON.stringify(row('beta')));
     check(`${L}: each world's card is one link into its page`, (await page.locator('.mine .world-card a.wc-link').count()) === rows.length && rows.length === 5 && (await page.locator(`.mine .world-card[data-world="${OLD}"] a.wc-link`).getAttribute('href').catch(() => null)) === '/?world=' + OLD, String(await page.locator('.mine .world-card a.wc-link').count()));
     const oldFail = await page.locator(`.mine .world-card[data-world="${OLD}"] .wc-fail`).getAttribute('role').catch(() => null);
-    check(`${L}: a world on the list it can no longer read says so on its card, a quiet status with no Try again, never "no maps"`, row('Old Guild').fail === 'You no longer have access to this world.' && row('Old Guild').maps === null && oldFail === 'status' && (await page.locator(`.mine .world-card[data-world="${OLD}"] .retry`).count()) === 0, `${oldFail} ${JSON.stringify(row('Old Guild'))}`);
+    check(`${L}: a world on the list it can no longer read says so on its card, a quiet status with no Try again, never "no maps"`, row('Old Guild').fail === 'You no longer have access to this world. Ask its owner to add you again.' && row('Old Guild').maps === null && oldFail === 'status' && (await page.locator(`.mine .world-card[data-world="${OLD}"] .retry`).count()) === 0, `${oldFail} ${JSON.stringify(row('Old Guild'))}`);
     check(`${L}: the count line in one shape: a world of two plans says 2 maps · 0 layouts, its cover the ring`, row('Saltmere Coast').maps === '2 maps · 0 layouts' && row('Saltmere Coast').ring === 'S', JSON.stringify(row('Saltmere Coast')));
     check(`${L}: the demo section keeps its one name signed in`, (await page.locator('#demos-h').textContent().catch(() => '')) === 'Public worlds to try');
     check(`${L}: a demo world the person owns is shown once, in their own section, with its own count`, (await demoNames(page)).join('|') === 'Blood Meridian: the scalp country, 1849-50|Sikelia' && row('Moppetopia').maps === '2 maps · 1 layout', `${(await demoNames(page)).join('|')} ${JSON.stringify(row('Moppetopia'))}`);
@@ -484,7 +486,7 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     }, `/?world=${SALT}&type=location&element=${NOPIN}`);
     await page.waitForSelector('.element-maps .map-row');
     const el = await page.evaluate(() => ({ text: document.querySelector('main').innerText, rows: [...document.querySelectorAll('.element-maps .row-name')].map((e) => e.textContent) }));
-    check(`${vp} an element on no map keeps its line and lists the world's maps`, el.text.includes('The Drowned Bell') && el.text.includes('No Pin places this element on any map this reader can see.') && el.rows.join('|') === 'Harbour plan|Old town', JSON.stringify(el));
+    check(`${vp} an element on no map keeps its line and lists the world's maps`, el.text.includes('The Drowned Bell') && el.text.includes('No pin places this element on any map this reader can see.') && el.rows.join('|') === 'Harbour plan|Old town', JSON.stringify(el));
     await page.click('.element-maps .map-row:has(.row-name:text-is("Old town"))');
     await page.waitForFunction(() => window.__mapper.scene?.complete, null, { timeout: 15_000 });
     check(`${vp} one press opens any of them`, (await page.textContent('.map-name')) === 'Old town' && (await page.evaluate(() => location.search)) === `?world=${SALT}&map=${S2}`);
@@ -497,7 +499,7 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     await page.waitForSelector('.status-page .error, .status-page .failure, .element-head, .element-maps', { timeout: 15_000 }).catch(() => {});
     await page.waitForTimeout(300);
     const acct = keel.calls.filter((c) => c.path.startsWith('/api/v2/account') && c.path !== '/api/v2/account/worlds' && c.m !== 'DELETE');
-    check(`${L}: a Pin's element_type "account" never becomes a request on the token`, acct.length === 0 && (await page.textContent('.status-page')).includes('This address has no type, and no Pin this reader can see places this element'), acct.map((c) => c.path + c.q).join(', ') || (await page.textContent('.status-page')));
+    check(`${L}: a Pin's element_type "account" never becomes a request on the token`, acct.length === 0 && (await page.textContent('.status-page')).includes('This address has no type, and no pin this reader can see places this element'), acct.map((c) => c.path + c.q).join(', ') || (await page.textContent('.status-page')));
     check(`${L}: no world off the account's list was read with the token`, keel.offList.length === 0, keel.offList.join(', '));
     await page.evaluate(() => {
       history.pushState(null, '', '/');
@@ -669,6 +671,19 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     }
     check(`${L}: past twelve worlds, Find a world keeps the cards whose name holds its words, sections and order kept`, found.join('|') === 'World 02|World 03|World 05|World 06|World 08|World 09|World 01|World 04|World 07', JSON.stringify(found));
     check(`${L}: a find with no match says so, with Clear, which brings every card back`, none === 'No world matches “zzz”.' && cleared === 43, `${none} / ${cleared} after Clear`);
+    // A world opened from a find, then Back: the find is still there, as the sort is.
+    let kept = { value: null, shown: [] };
+    if (await find.count()) {
+      await find.fill('world 0');
+      await page.locator('.mine .world-card:not([hidden]) a.wc-link').first().click();
+      await page.waitForSelector('.map-row', { timeout: 15_000 }).catch(() => {});
+      await page.goBack();
+      await page.waitForSelector(MINE_CARDS);
+      await page.waitForTimeout(300);
+      kept = { value: await find.inputValue().catch(() => null), shown: await shownCards() };
+    }
+    check(`${L}: a world opened from a find, then Back, keeps the find`, kept.value === 'world 0' && kept.shown.length === 9, JSON.stringify(kept));
+    if (await find.count()) await find.fill('');
     await shot('many-worlds');
     // The token ends: the next read on it answers 401.
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -754,6 +769,11 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     // A keyboard on a card while its section reorders: the focus stays on that card.
     const betaLink = page.locator('.mine .own .world-card:has(.wc-name:text-is("beta")) a.wc-link');
     if (await betaLink.count()) await betaLink.focus();
+    const short = phone ? { width: 390, height: 400 } : null;
+    if (short) {
+      await page.setViewportSize(short);
+      await betaLink.evaluate((el) => el.scrollIntoView({ block: 'end' })).catch(() => {});
+    }
     await waitFor(() => mapReads() === 5, 15_000);
     await page.waitForFunction(() => document.querySelectorAll('.mine .wc-maps.progress:not([hidden])').length === 0, null, { timeout: 10_000 }).catch(() => {});
     await page.waitForTimeout(300);
@@ -763,6 +783,9 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     check(`${L}: the order changed once, never card by card`, changes(orders.own) === 1 && changes(orders.shared) === 0, JSON.stringify(orders));
     const focused = await page.evaluate(() => ({ tag: document.activeElement?.tagName ?? null, card: document.activeElement?.closest('.world-card')?.querySelector('.wc-name')?.textContent ?? null }));
     check(`${L}: a card focused while its section reorders keeps the focus`, focused.tag === 'A' && focused.card === 'beta', JSON.stringify(focused));
+    const seen = await page.evaluate(() => { const r = document.activeElement?.getBoundingClientRect(); return r ? { top: Math.round(r.top), bottom: Math.round(r.bottom), h: innerHeight } : null; });
+    check(`${L}: and the moved card comes into view`, !!seen && seen.top >= 0 && seen.bottom <= seen.h, JSON.stringify(seen));
+    if (short) await page.setViewportSize(opts.viewport);
     check(`${L}: the address keeps sort=maps`, (await page.evaluate(() => location.search)) === '?sort=maps', await page.evaluate(() => location.search));
     keel.delayMs = 0;
     const salt = page.locator(`.mine .world-card[data-world="${SALT}"] a.wc-link`);
@@ -818,13 +841,21 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     await page.waitForTimeout(300);
     const atlas = await page.evaluate(() => ({ line: document.querySelector('.mine .world-card .wc-maps:not([hidden])')?.textContent ?? null, tag: document.activeElement?.tagName ?? null, card: document.activeElement?.closest('.world-card')?.querySelector('.wc-name')?.textContent ?? null }));
     check(`${L}: the card's Try again counts it, and the focus stays on the card`, atlas.line === '1 map · 0 layouts' && atlas.tag === 'A' && atlas.card === 'Atlas', JSON.stringify(atlas));
-    // The section's one Try again resumes the rest.
+    // The section's one Try again resumes the rest. Cove's read then never answers: its time limit (30 s)
+    // fails Cove's card alone, with its own Try again, and the section goes on to Map 9 and Map 10.
+    keel.failOnce.set(hw(3), 'hang');
     const headRetry = page.locator('.mine .own .section-status .retry');
     if (await headRetry.count()) await headRetry.click();
-    await waitFor(() => [hw(2), hw(3), hw(4), hw(5)].every((id) => mapReads(id) >= 1), 10_000);
-    await page.waitForTimeout(300);
+    await waitFor(() => [hw(2), hw(3), hw(4), hw(5)].every((id) => mapReads(id) >= 1), 45_000);
+    await page.waitForTimeout(500);
     const after = await look();
-    check(`${L}: the section's Try again resumes the rest, and each is counted`, after.heads === 0 && ['Atlas', 'Brook', 'Cove', 'Map 9', 'Map 10', 'Shore'].every((n) => after.cards[n] === '1 map · 0 layouts') && keel.most <= 1, JSON.stringify(after));
+    check(`${L}: the section's Try again resumes the rest, and each is counted`, after.heads === 0 && ['Atlas', 'Brook', 'Map 9', 'Map 10', 'Shore'].every((n) => after.cards[n] === '1 map · 0 layouts') && keel.most <= 1, JSON.stringify(after));
+    const coveRetry = page.locator('.mine .world-card:has(.wc-name:text-is("Cove")) .retry');
+    check(`${L}: a time limit fails only that world's card, with its own Try again, never the section`, (after.cards.Cove ?? '').startsWith('The maps read did not finish in 30 s.') && (await coveRetry.count()) === 1 && after.heads === 0, JSON.stringify(after));
+    if (await coveRetry.count()) await coveRetry.click();
+    await waitFor(() => mapReads(hw(3)) === 2, 10_000);
+    await page.waitForTimeout(300);
+    check(`${L}: and its Try again counts it`, (await look()).cards.Cove === '1 map · 0 layouts', JSON.stringify((await look()).cards));
     check(`${L}: no page error`, errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close().catch(() => {});
   });

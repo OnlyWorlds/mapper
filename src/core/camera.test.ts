@@ -93,7 +93,7 @@ describe('the words', () => {
   it('says what was left aside only when complete', () => {
     expect(outLine({ complete: false, out: { dangling: 4 } })).toBeNull();
     expect(outLine({ complete: true, out: {} })).toBeNull();
-    expect(outLine({ complete: true, out: { no_markers: 1, dangling: 4312 } })).toBe('Not drawn: 1 Zone with no placed Marker, 4,312 Markers whose Zone or Map was not served.');
+    expect(outLine({ complete: true, out: { no_markers: 1, dangling: 4312 } })).toBe('Not drawn: 1 zone with no placed marker, 4,312 markers whose zone or map was not served.');
   });
   it('says which read runs', () => {
     expect(progressLine([{ name: 'Pins', state: 'done', calls: 1 }, { name: 'Zones', state: 'running', calls: 1 }, { name: 'elements', state: 'waiting', calls: 0 }])).toBe('Reading Zones, read 2 of 3.');

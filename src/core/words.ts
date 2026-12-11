@@ -9,8 +9,8 @@ export function plural(n: number, one: string, many = one + 's'): string {
 
 const OUT_WORDS: Record<string, (n: number) => string> = {
   no_point: (n) => `${plural(n, 'row')} without a whole x and y`,
-  no_markers: (n) => `${plural(n, 'Zone')} with no placed Marker`,
-  dangling: (n) => `${plural(n, 'Marker')} whose Zone or Map was not served`,
+  no_markers: (n) => `${plural(n, 'zone')} with no placed marker`,
+  dangling: (n) => `${plural(n, 'marker')} whose zone or map was not served`,
   no_map: (n) => `${plural(n, 'pin')} whose map was not served`,
 };
 

@@ -226,6 +226,7 @@ export class App {
     this.session = null;
     this.mine = null;
     this.homeMaps.clear();
+    this.homeFind = '';
     // The 3D pictures kept for an account or a key name what it read: they go with the sign-in.
     if (s) this.holds.clear();
     return s;
@@ -362,7 +363,7 @@ export class App {
   /** The home's order, from the address: A to Z, or most maps first. Kept after the home, for the crumb back to it. */
   private homeSort: HomeSort = 'az';
   private sortPresses: { az: HTMLButtonElement; most: HTMLButtonElement } | null = null;
-  /** The words in "Find a world", when the person has more than FIND_AT worlds. */
+  /** The words in "Find a world", when the person has more than FIND_AT worlds: kept for the tab, so Back keeps them. */
   private homeFind = '';
   private noMatch: HTMLElement | null = null;
 
@@ -372,7 +373,6 @@ export class App {
     const notice = this.notice;
     this.notice = null;
     this.homeGrids = new Map();
-    this.homeFind = '';
     this.noMatch = null;
     this.homeSort = this.writer.current().sort === 'maps' ? 'maps' : 'az';
     const said = h('p', { class: 'said', role: 'status' }, notice ?? '');
@@ -443,7 +443,7 @@ export class App {
     const active = document.activeElement;
     const keep = active instanceof HTMLElement && g.grid.contains(active) ? active : null;
     for (const c of order) g.grid.append(c.el);
-    if (keep && document.activeElement !== keep) keep.focus({ preventScroll: true });
+    if (keep && document.activeElement !== keep) keep.focus();
   }
 
   /** A section: its heading, a line for the whole section (hidden), and its grid of cards (given A to Z), sorted as the home is. */
@@ -477,6 +477,7 @@ export class App {
   /** "Find a world": with more than FIND_AT worlds of the person's, a field that keeps the cards whose name holds its words. */
   private findBox(): HTMLElement {
     const input = h('input', { id: 'find-world', type: 'search', autocomplete: 'off', spellcheck: 'false', placeholder: 'A world’s name' });
+    input.value = this.homeFind;
     const clearPress = button('Clear', () => {
       input.value = '';
       this.homeFind = '';
@@ -496,7 +497,8 @@ export class App {
   /** The cards whose name holds the find's words (case and accents aside); a section with none folds; none at all says so. */
   private applyFind(): void {
     const fold = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase();
-    const q = fold(this.homeFind.trim());
+    // Only while the field stands on the page: a stranger's home has none, and filters nothing.
+    const q = this.noMatch ? fold(this.homeFind.trim()) : '';
     let shown = 0;
     for (const g of this.homeGrids.values()) {
       let here = 0;
@@ -574,9 +576,9 @@ export class App {
   /**
    * Every account card's count, one read at a time in the home's one queue (a 429 waited out), in the
    * cards' order. A world read once in this tab is counted at once. A section stops at its first
-   * failure that is the network's (a lost connection, a time limit, a wait OnlyWorlds kept asking
-   * for): it says so once at its head, its other cards say "Not counted", and its one Try again
-   * resumes them.
+   * failure that is the network's (a lost connection, or a wait OnlyWorlds kept asking for): it says
+   * so once at its head, its other cards say "Not counted", and its one Try again resumes them. A
+   * time limit is one world's: its card fails alone, with its own Try again.
    */
   private countAll(gen: number, signal: AbortSignal, jobs: CountJob[]): void {
     const queue: CountJob[] = [];
@@ -672,11 +674,12 @@ export class App {
       if (gen !== this.gen) return {};
       const f = asFailure(err);
       if (f.kind === 'ended' || f.kind === 'stopped') return {};
-      if (f.kind === 'network' || f.kind === 'timeout') return { stop: failureWords(f, 'maps') };
+      if (f.kind === 'network') return { stop: failureWords(f, 'maps') };
       if (f.kind === 'refused' && f.status === 429) return { stop: 'OnlyWorlds kept asking for a pause.' };
-      // Access taken away: nothing to try again. A server's failure may pass: Try again there only.
-      if (f.kind === 'not-found' || f.status === 403) card.setFailure('You no longer have access to this world.', null);
-      else card.setFailure(failureWords(f, 'maps'), f.kind === 'server' ? again : null);
+      // Access taken away: nothing to try again. A server's failure or one world's time limit may pass: Try
+      // again on that card only, which puts it last in line.
+      if (f.kind === 'not-found' || f.status === 403) card.setFailure('You no longer have access to this world. Ask its owner to add you again.', null);
+      else card.setFailure(failureWords(f, 'maps'), f.kind === 'server' || f.kind === 'timeout' ? again : null);
       return {};
     } finally {
       this.release(api);
@@ -966,7 +969,7 @@ export class App {
    */
   private mapRow(ws: WorldState, r: MapReading, pressTo: Address, current = false, thumb = false): HTMLElement {
     const count = ws.pinCounts ? ws.pinCounts.get(r.id) ?? 0 : null;
-    const b = button('', () => this.go(pressTo), { class: `row map-row${thumb ? ' with-thumb' : ''}`, 'aria-current': current ? 'true' : undefined });
+    const b = button('', () => this.go(pressTo), { class: `row map-row${thumb ? ' with-thumb' : ''}`, 'aria-current': current ? 'true' : undefined, 'data-map': r.id });
     const text = [h('span', { class: 'row-name' }, r.name), h('span', { class: 'row-meta' }, [r.words, count !== null ? plural(count, 'pin') : null].filter(Boolean).join(' · '))];
     if (!thumb) b.append(...text);
     else {
@@ -1014,6 +1017,11 @@ export class App {
     // Layouts); its "All N" press opens the rest in place and stays open through the redraws that follow.
     const open = new Set<HTMLElement>();
     const draw = (focusAfter?: HTMLElement) => {
+      // The keyboard's place, kept through the redraw: a row by its map, or a part's All press by its part.
+      const active = document.activeElement;
+      const onRow = active instanceof HTMLElement && (list.contains(active) || layoutList.contains(active)) ? active : null;
+      const keepMap = onRow?.dataset.map ?? null;
+      const keepMore = onRow?.classList.contains('more') ? onRow.closest('ul') : null;
       clear(list);
       clear(layoutList);
       const maps = ws.store.ofType('map');
@@ -1036,6 +1044,9 @@ export class App {
         if (!rs.length && ws.done.has('maps')) ul.append(h('li', { class: 'note empty' }, none));
         count.textContent = ws.done.has('maps') && rs.length ? ` ${rs.length.toLocaleString('en-US')}` : '';
       }
+      if (focusAfter) return;
+      const back = keepMap ? [...list.querySelectorAll<HTMLElement>('button.map-row'), ...layoutList.querySelectorAll<HTMLElement>('button.map-row')].find((b) => b.dataset.map === keepMap) : keepMore?.querySelector<HTMLElement>('button.more');
+      back?.focus({ preventScroll: true });
     };
     const run = async () => {
       clear(status);
@@ -1205,7 +1216,7 @@ export class App {
         else if (typeof pinTotal === 'number' && pinTotal > PIN_CEILING) pins = null;
         else if (pinTotal === 0) pins = [];
         else {
-          what = 'Pins';
+          what = 'pins';
           const got = await ws.api.allUpTo('pin', PIN_CEILING, undefined, c.signal);
           if (!live()) return stopped();
           if (got.over) pins = null;
@@ -1384,7 +1395,7 @@ export class App {
         if (!a.type) {
           longWay = true;
           const t = pins.map((p) => elementTypeOf(p.element_type)).find(Boolean);
-          if (!t) return s.line('This address has no type, and no Pin this reader can see places this element, so it cannot be read.', 'error');
+          if (!t) return s.line('This address has no type, and no pin this reader can see places this element, so it cannot be read.', 'error');
           bodyType = t;
           try {
             body = (await ws.api.get(t, id, signal)) as unknown as Row;
@@ -1421,7 +1432,7 @@ export class App {
       this.page.append(h('section', { class: 'intro wide' },
         h('p', { class: 'crumb' }, this.link(ws.meta.name || 'The world', { ...HOME, world: ws.id })),
         h('h1', {}, name), h('p', { class: 'type' }, typeName(type)),
-        h('p', {}, 'No Pin places this element on any map this reader can see.'),
+        h('p', {}, 'No pin places this element on any map this reader can see.'),
         h('p', { class: 'note' }, all.length ? `The world’s ${plural(all.length, 'map')}, one press into any:` : 'This world has no maps this reader can see.'),
         all.length ? list : null));
       return;
@@ -1454,7 +1465,7 @@ export class App {
     header.append(
       h('p', {}, nameEl, ` · ${typeName(type)} · `, h('span', { class: 'on-maps' }, onMaps), fold),
       others);
-    if (got.longWay) header.append(h('p', { class: 'note' }, 'The address has no type, so the element was found the long way, through its Pins.'));
+    if (got.longWay) header.append(h('p', { class: 'note' }, 'The address has no type, so the element was found the long way, through its pins.'));
     await this.mapPage(ws, { ...a, map: open }, gen, id, header);
   }
 
@@ -1498,11 +1509,11 @@ export class App {
     if (ground) {
       let where = reading.marginRead ? `at ${reading.groundOffset[0]}, ${reading.groundOffset[1]} (its margin, from the layout's own settings)` : 'at 0, 0 (the layout names no margin)';
       if (reading.kind === 'layout3d') where += reading.groundZRead ? `, at height ${reading.groundZ} in 3D (from the layout's own settings)` : ', at height 0 in 3D (the layout names no ground height)';
-      const what = ground.picture ? 'its picture and Zones are drawn under the Pins' : 'it has no picture, so only its Zones are drawn';
-      notes.push(`Drawn over its ground, the map ${ground.name}, placed ${where}: ${what}. The ground's own Pins are not drawn.`);
+      const what = ground.picture ? 'its picture and zones are drawn under the pins' : 'it has no picture, so only its zones are drawn';
+      notes.push(`Drawn over its ground, the map ${ground.name}, placed ${where}: ${what}. The ground's own pins are not drawn.`);
     }
     if (reading.pictureRefused) notes.push('This map names a picture that is not on a secure (https) address, so it is not drawn.');
-    if (ws.reader !== 'public') notes.push('Elements marked hidden are drawn as Pins without links, as the OnlyWorlds graph rules have it.');
+    if (ws.reader !== 'public') notes.push('Elements marked hidden are drawn as pins without links, as the OnlyWorlds graph rules have it.');
 
     let pictureSize: { w: number; h: number } | null = null;
     const host = {
@@ -1527,9 +1538,9 @@ export class App {
     if (header) mv.setExtra(header);
 
     const steps: ReadStep[] = [
-      { name: 'Pins', state: 'waiting', calls: 0 },
-      { name: 'Markers', state: 'waiting', calls: 0 },
-      { name: 'Zones', state: 'waiting', calls: 0 },
+      { name: 'pins', state: 'waiting', calls: 0 },
+      { name: 'markers', state: 'waiting', calls: 0 },
+      { name: 'zones', state: 'waiting', calls: 0 },
       { name: 'elements', state: 'waiting', calls: 0 },
     ];
     const status: MapStatus = { progress: null, long: null, wait: null, failure: null, drawing: null, notes, count: null };
