@@ -249,7 +249,7 @@ for (const [vp, opts] of [
   // 1b. The console and CSP, over the whole visit.
   const csp = await page.evaluate(() => window.__csp ?? []).catch(() => ['(page gone)']);
   const real = errors.filter((e) => !/^Failed to load resource/.test(e));
-  check(`${tag} 1 no console error, no CSP violation, no failed request`, real.length === 0 && csp.length === 0 && failed.filter((f) => !f.includes('/nope')).length === 0, JSON.stringify({ errors: errors.slice(0, 6), csp, failed: failed.slice(0, 4) }));
+  check(`${tag} 1 no console error, no CSP violation, no failed request`, real.length === 0 && csp.length === 0 && failed.filter((f) => !/\/(nope|nothing)(\s|$|\?)/.test(f)).length === 0, JSON.stringify({ errors: errors.slice(0, 6), csp, failed: failed.slice(0, 4) }));
   await ctx.close();
 }
 
