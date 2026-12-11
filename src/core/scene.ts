@@ -66,6 +66,26 @@ export interface Scene {
   placed: string[];
 }
 
+/**
+ * What a kept graph is checked against: the bodies' ids in order, each with the store's own version
+ * of it (which moves on any change to its body), folded into two 32-bit hashes. A removed row, a
+ * row added, or a stub that became whole each change it; a sum of versions could collide.
+ */
+export function graphSig(rung: ReaderRung, bodies: readonly Row[], versionOf: (id: string) => number): string {
+  const ids = bodies.map((b) => b.id).sort();
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  const mix = (s: string) => {
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      a = Math.imul(a ^ c, 0x01000193);
+      b = Math.imul(b ^ c, 0x5bd1e995) ^ (b >>> 15);
+    }
+  };
+  for (const id of ids) mix(`${id}:${versionOf(id)};`);
+  return `${rung}|${ids.length}|${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}`;
+}
+
 /** A graph kept per Map until one of its rows changes. */
 export class GraphCache {
   private kept = new Map<string, { sig: string; graph: OwWorldGraph; degree: Record<string, number> }>();
@@ -73,9 +93,7 @@ export class GraphCache {
   misses = 0;
 
   get(mapId: string, bodies: readonly Row[], rung: ReaderRung, versionOf: (id: string) => number) {
-    let sum = 0;
-    for (const b of bodies) sum += versionOf(b.id);
-    const sig = `${rung}|${bodies.length}|${sum}`;
+    const sig = graphSig(rung, bodies, versionOf);
     const k = this.kept.get(mapId);
     if (k && k.sig === sig) {
       this.hits++;
