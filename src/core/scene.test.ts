@@ -163,9 +163,9 @@ describe('the frame of a size written as 0 or below', () => {
     return storeOf(w);
   };
   for (const width of [0, -100]) {
-    it(`width ${width} with no picture: measured from its points`, () => {
+    it(`width ${width} with no picture (a plan): that axis is the larger of 2000 and its points`, () => {
       const scene = build(input(withSize(width, 800, false), MAP), new GraphCache());
-      expect(scene.frame).toEqual({ w: 900, h: 800, from: 'points' });
+      expect(scene.frame).toEqual({ w: 2000, h: 800, from: 'plan' });
     });
     it(`width ${width} with a picture: the picture's size once it is read`, () => {
       const i = { ...input(withSize(width, 800, true), MAP), pictureSize: { w: 40, h: 30 } };
@@ -183,17 +183,30 @@ describe('a half-written size and a ground written below 0 (the code gate)', () 
     w.maps = w.maps.map((m) => (m.id === MAP ? { ...m, image_url: '', ...patch } : m));
     return storeOf(w);
   };
-  it('width 0 beside a missing height: both measured from the points', () => {
+  it('a plan with width 0 beside a missing height: 2000 on each axis, its points inside', () => {
     const s = mapWith({ width: 0, height: undefined });
-    expect(build(input(s, MAP), new GraphCache()).frame).toEqual({ w: 900, h: 700, from: 'points' });
+    expect(build(input(s, MAP), new GraphCache()).frame).toEqual({ w: 2000, h: 2000, from: 'plan' });
   });
-  it('a missing width beside height -5: both measured from the points', () => {
+  it('a plan with a missing width beside height -5: 2000 on each axis', () => {
     const s = mapWith({ width: undefined, height: -5 });
-    expect(build(input(s, MAP), new GraphCache()).frame).toEqual({ w: 900, h: 700, from: 'points' });
+    expect(build(input(s, MAP), new GraphCache()).frame).toEqual({ w: 2000, h: 2000, from: 'plan' });
   });
-  it('a written width above 0 beside a missing height keeps its width (gate 2)', () => {
+  it('a plan with a written width above 0 beside a missing height keeps its width (gate 2)', () => {
     const s = mapWith({ width: 800, height: undefined });
-    expect(build(input(s, MAP), new GraphCache()).frame).toEqual({ w: 800, h: 700, from: 'points' });
+    expect(build(input(s, MAP), new GraphCache()).frame).toEqual({ w: 800, h: 2000, from: 'plan' });
+  });
+  it('a plan with no size whose points reach past 2000 is framed by its points on that axis', () => {
+    const w = world();
+    w.maps = w.maps.map((m) => (m.id === MAP ? { ...m, image_url: '', width: undefined, height: undefined } : m));
+    w.pins = w.pins.map((p, i) => (i === 0 && p.map === MAP ? { ...p, x: 3500, y: 40 } : p));
+    expect(build(input(storeOf(w), MAP), new GraphCache()).frame).toEqual({ w: 3500, h: 2000, from: 'plan' });
+  });
+  it('a plan with no size and no points: 2000 by 2000, never a stand-in', () => {
+    const w = world();
+    w.maps = w.maps.map((m) => (m.id === MAP ? { ...m, image_url: '', width: undefined, height: undefined } : m));
+    w.pins = w.pins.filter((p) => p.map !== MAP);
+    w.markers = w.markers.filter((k) => k.map !== MAP);
+    expect(build(input(storeOf(w), MAP), new GraphCache()).frame).toEqual({ w: 2000, h: 2000, from: 'plan' });
   });
   it('a ground whose written size is below 0 draws no picture of it', () => {
     const w = world();

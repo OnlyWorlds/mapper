@@ -60,9 +60,15 @@ export interface ViewPass {
   labels: readonly Placed[];
   pictures: ReadonlyMap<string, Picture>;
   theme: Theme;
+  /** Pin items being saved on a board: drawn hollow (a ring in their colour) until the write answers. */
+  saving?: ReadonlySet<string>;
+  /** Pin items drawn somewhere else for now (a Pin being dragged), in the Map's frame. */
+  moved?: ReadonlyMap<string, readonly [number, number]>;
 }
 
-const PIN_R = 4.5;
+export const PIN_R = 4.5;
+const NONE: ReadonlySet<string> = new Set();
+const NO_MOVES: ReadonlyMap<string, readonly [number, number]> = new Map();
 
 export class Renderer {
   readonly ctx: CanvasRenderingContext2D;
@@ -228,17 +234,30 @@ export class Renderer {
     for (const id of v.selection) emph(id, theme.accent, 3);
     if (v.hover && !v.selection.has(v.hover)) emph(v.hover, theme.hover, 2.5);
 
-    // Pins, batched by style, in screen space.
+    // Pins, batched by style, in screen space. A Pin being saved is drawn hollow after the batches,
+    // and a Pin being dragged where the pointer has it.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const saving = v.saving ?? NONE;
+    const moved = v.moved ?? NO_MOVES;
+    const at = (p: PinItem) => {
+      const m = moved.get(p.id);
+      return m ? screen(m[0], m[1]) : screen(p.x, p.y);
+    };
     if (!v.hidden.has('pin')) {
       ctx.lineWidth = 1.25;
       ctx.strokeStyle = theme.pinRing;
+      const hollow: [PinItem, string][] = [];
       for (const [style, pins] of this.pinsByStyle) {
         const g = style.slice(4) as ElementGroup | 'none';
-        ctx.fillStyle = g === 'none' ? theme.pinNone : GROUP_COLORS[g]?.[theme.mode] ?? theme.pinNone;
+        const colour = g === 'none' ? theme.pinNone : GROUP_COLORS[g]?.[theme.mode] ?? theme.pinNone;
+        ctx.fillStyle = colour;
         ctx.beginPath();
         for (const p of pins) {
-          const [sx, sy] = screen(p.x, p.y);
+          if (saving.has(p.id)) {
+            hollow.push([p, colour]);
+            continue;
+          }
+          const [sx, sy] = at(p);
           if (sx < -10 || sy < -10 || sx > view.w + 10 || sy > view.h + 10) continue;
           ctx.moveTo(sx + PIN_R, sy);
           ctx.arc(sx, sy, PIN_R, 0, Math.PI * 2);
@@ -246,10 +265,20 @@ export class Renderer {
         ctx.fill();
         ctx.stroke();
       }
+      for (const [p, colour] of hollow) {
+        const [sx, sy] = at(p);
+        ctx.beginPath();
+        ctx.arc(sx, sy, PIN_R, 0, Math.PI * 2);
+        ctx.fillStyle = theme.frame;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = colour;
+        ctx.stroke();
+      }
     }
     const ring = (it: Item | undefined, color: string, r: number, width: number) => {
       if (!it || it.kind !== 'pin' || v.hidden.has('pin')) return;
-      const [sx, sy] = screen(it.x, it.y);
+      const [sx, sy] = at(it);
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, Math.PI * 2);
       ctx.strokeStyle = color;
@@ -268,7 +297,7 @@ export class Renderer {
       for (const l of v.labels) {
         const a = scene.byId.get(l.anchor) as PinItem | undefined;
         if (!a) continue;
-        const [sx, sy] = screen(a.x, a.y);
+        const [sx, sy] = at(a);
         const tx = l.side === 'right' ? sx + 8 : sx - 8;
         ctx.textAlign = l.side === 'right' ? 'left' : 'right';
         ctx.strokeStyle = theme.halo;

@@ -83,6 +83,10 @@ Object.defineProperty(window, '__mapper', {
     get view3d() {
       return app.map ? { state: app.map.state3d, made: app.map.surfacesMade, canvases: document.querySelectorAll('canvas.surface-3d').length, ...app.map.walk3d() } : null;
     },
+    /** The open map's board, for a walk: whether it is on, the Pins being saved, Undo's words, the last word. Never the key or the PIN. */
+    get board() {
+      return app.boardState();
+    },
     /** Signed in or not: a yes or no, never the token. */
     get signedIn() {
       return app.signedIn;

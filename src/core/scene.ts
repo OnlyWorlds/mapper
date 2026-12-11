@@ -3,6 +3,7 @@
 // the camera moves. Map space, layouts and links are the SDK's readers' (`mapSpace`, `worldGraph`,
 // `degreeOf`), never read here.
 import { degreeOf, groupOf, mapSpace, worldGraph, type ElementType, type OwLensReader, type OwMapSpace, type OwWorldGraph } from '@onlyworlds/sdk';
+import { BOARD_SIZE } from './board';
 import { Grid } from './hit';
 import type { MapReading } from './kinds';
 import { cp, byName, str } from './rows';
@@ -42,8 +43,8 @@ export interface BuildInput {
 export interface Frame {
   w: number;
   h: number;
-  /** Where the size came from. */
-  from: 'written' | 'picture' | 'points' | 'none';
+  /** Where the size came from (`plan`: a plan's own frame, at least BOARD_SIZE on an axis with no written size). */
+  from: 'written' | 'picture' | 'points' | 'none' | 'plan';
 }
 
 export interface Scene {
@@ -226,6 +227,14 @@ export function build(input: BuildInput, cache: GraphCache): Scene {
   const measured = above0(reading.width) && above0(reading.height) ? null : points();
   if (above0(reading.width) && above0(reading.height)) frame = { w: reading.width, h: reading.height, from: 'written' };
   else if (input.pictureSize) frame = { w: input.pictureSize.w, h: input.pictureSize.h, from: 'picture' };
+  // A plan (no picture, no layout) with no written size above 0 on an axis is framed, on that axis,
+  // by the larger of the board's size and its points' extent: the same frame for every reader, so a
+  // pasted key never reframes a Map, and a Pin placed near an edge never reshapes it.
+  else if (reading.kind === 'plan') frame = {
+    w: above0(reading.width) ? reading.width : Math.max(BOARD_SIZE, measured?.w ?? 0),
+    h: above0(reading.height) ? reading.height : Math.max(BOARD_SIZE, measured?.h ?? 0),
+    from: 'plan',
+  };
   // Per slot: a written number above 0 stays, a missing one or one not above 0 is measured (as the reading measures a missing slot).
   else if (measured) frame = {
     w: above0(reading.width) ? reading.width : Math.max(1, measured.w),

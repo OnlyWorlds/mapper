@@ -4,7 +4,7 @@
 // pasted key, or the sign-in's account token), so one reading never stands in for another. Signed
 // in, a world on the account's list is always read with the token, from any row or link; any other
 // world is read as the public reads it.
-import { detectKeyKind, ELEMENT_TYPES, type OwAccountWorld, type OwWorldMeta } from '@onlyworlds/sdk';
+import { detectKeyKind, ELEMENT_TYPES, OwApiError, type OwAccountWorld, type OwMe, type OwWorldMeta } from '@onlyworlds/sdk';
 import { mountWaymark } from '@onlyworlds/sdk/waymark';
 import { revokeToken, type SignedIn } from './auth/account';
 import { beginSignIn, canSignIn, resumeFrom, signInCallbackLine, type SignInOutcome } from './auth/signin';
@@ -27,11 +27,15 @@ import { ceilingWords, COUNT_CEILING, COUNT_FAILED_WORDS, COUNT_REFUSED_WORDS, c
 import type { ElementInfo, Row } from './core/types';
 import { plural, progressLine, type ReadStep } from './core/words';
 import { Api, asFailure, ENDED_LINE, failureWords, ReadFailure, ReadQueue } from './net/api';
+import { LostAnswer, WriteClient } from './net/write';
+import { BOARD_SIZE, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords } from './core/board';
+import { Board } from './work/board';
 import { openHolds } from './net/holds';
 import { button, clear, h, isPhone, typeName } from './ui/dom';
 import { worldCard, type WorldCardParts } from './ui/home';
 import { LayoutFailure, layOutOffPage } from './ui/layout-worker';
 import { MapView, type MapStatus } from './ui/mapview';
+import { BoardPanel } from './ui/board';
 
 /** Pin counts per Map are read only when every Pin of the world fits one read. */
 export const ONE_READ = 1000;
@@ -80,6 +84,10 @@ interface WorldState {
   readAt: number | null;
   elements: Map<string, { body: Row | null; type: string | null; pins: Row[]; longWay: boolean }>;
   onWait: (line: string | null) => void;
+  /** The board's writes, for a writer (a pasted key that may place pins); null for every other reader. */
+  board: Board | null;
+  /** The board's list: each type's rows, read once on demand. */
+  lists: Map<string, Row[]>;
 }
 
 const HOME: Address = { world: null, type: null, element: null, map: null, at: null, measure: false };
@@ -89,7 +97,11 @@ const waitWords = (reader: Reader, n: number) =>
   reader === 'account' ? `OnlyWorlds asks for a pause between reads; reading again in ${n} s.` : `OnlyWorlds lets a visitor read 60 times a minute; reading again in ${n} s.`;
 
 const SIGN_IN_HINT = 'The mapper only reads and never makes keys. Your sign-in is kept in this page’s memory. It is removed when you sign out, and ends by itself after six hours. A reload asks you to sign in again.';
-const SIGNED_OUT_LINE = 'Signed out, and the sign-in is removed from your OnlyWorlds account. On a shared computer, sign out of onlyworlds.com too: until you do, the next Sign in here goes straight through.';
+const KEY_HINT = 'Make a world key on onlyworlds.com, on the world’s page. A read key (ow_r_) reads; a write key (ow_w_) with its PIN can also place pins on the maps of a world you own or build. The key stays in this page while it is open and is never stored: a reload asks for it again.';
+const PIN_OWNER_HINT = 'Leave it empty if the world has no PIN: if it has one, the mapper asks for it at the first save.';
+const PIN_PERSON_HINT = 'This key is yours as a co-builder: your own OnlyWorlds PIN saves your changes in this world.';
+const PIN_PERSON_ASK_LINE = 'Type your OnlyWorlds PIN to save changes in this world.';
+const SIGNED_OUT_LINE ='Signed out, and the sign-in is removed from your OnlyWorlds account. On a shared computer, sign out of onlyworlds.com too: until you do, the next Sign in here goes straight through.';
 const UNCONFIRMED_LINE = 'Signed out here, but OnlyWorlds did not confirm the sign-in was removed, so it may still be live. Remove it in Account settings on onlyworlds.com.';
 const LEFT_LINE = 'You left the page, so the mapper signed you out.';
 
@@ -113,6 +125,10 @@ export class App {
   private holds: PageHolds = pageHolds();
   private keyWorld: string | null = null;
   private keyNote: string | null = null;
+  /** What `/me` said of the pasted key, asked without a PIN. */
+  private keyMe: OwMe | null = null;
+  /** The pasted key's PIN, checked once by `/me`; in this object's memory only. */
+  private keyPin: string | null = null;
   private world: WorldState | null = null;
   map: MapView | null = null;
   private page: HTMLElement;
@@ -135,6 +151,8 @@ export class App {
   /** The page has started to leave: a token that arrives now is revoked on arrival. */
   private leaving = false;
   private expiry: ReturnType<typeof setTimeout> | null = null;
+  /** Leaving a board's page: its view stops listening and Undo is emptied (its writes go on). */
+  private leaveBoard: (() => void) | null = null;
 
   constructor(root: HTMLElement) {
     this.writer = new AddressWriter(history, () => location.search);
@@ -144,6 +162,22 @@ export class App {
       this.writer.cancelPending();
       void this.route();
     });
+    // A write not yet answered: the page asks before it is left (the write itself is never stopped).
+    window.addEventListener('beforeunload', (e) => {
+      if (!this.world?.board?.unconfirmed) return;
+      e.preventDefault();
+      e.returnValue = '';
+    });
+  }
+
+  /** The open map's board, for the walks: never the key or the PIN. */
+  boardState(): { on: boolean; saving: string[]; queued: boolean; undo: string | null; canUndo: boolean; status: string | null; ask: string | null; askError: string | null; listOpen: boolean } | null {
+    const b = this.world?.board;
+    const mv = this.map;
+    if (!b || !mv) return null;
+    const on = !!mv.root.classList.contains('board');
+    const top = b.undoTop;
+    return { on, saving: [...b.busy], queued: b.unconfirmed, undo: top ? `Undo ${top.act} of ${top.name}` : null, canUndo: b.canUndo, status: b.status, ask: b.ask?.text ?? null, askError: b.ask?.error ?? null, listOpen: mv.boardOpen };
   }
 
   /** Signed in or not, for the walks: never the token. */
@@ -160,6 +194,8 @@ export class App {
   private teardown(): void {
     this.leave.abort();
     this.leave = new AbortController();
+    this.leaveBoard?.();
+    this.leaveBoard = null;
     this.map?.destroy();
     this.map = null;
     clear(this.page);
@@ -387,7 +423,7 @@ export class App {
       : h('div', { class: 'account' }, signIn ?? h('span', { class: 'where-signin' }, 'Sign-in works on ', h('a', { href: 'https://maps.onlyworlds.com' }, 'maps.onlyworlds.com')));
     const head = h('header', { class: 'home-head' },
       h('h1', {}, 'OnlyWorlds mapper'),
-      h('p', { class: 'purpose' }, 'See the maps and layouts of an OnlyWorlds world. The mapper only reads.'),
+      h('p', { class: 'purpose' }, 'See the maps and layouts of an OnlyWorlds world, and place pins on the maps of a world you own or build.'),
       right);
     const home = h('div', { class: 'home column' }, head, said, going, this.howSignIn(), this.sortBar());
     if (s) home.append(this.mineSection(gen, signal));
@@ -738,16 +774,19 @@ export class App {
   }
 
   /**
-   * The key form: a read key, held in this page's memory only (a reload asks again), read when its
-   * button is pressed and cleared from the field at once.
+   * The key form: a world key, held in this page's memory only (a reload asks again), read when its
+   * button is pressed and cleared from the field at once. A write key is asked `/me` without a PIN
+   * first, to learn whose it is: one that may place pins (the owner's, a co-builder's) then asks for
+   * its PIN, checked once by `/me` with it (a co-builder's own account PIN, required; the owner's,
+   * the world's PIN if it has one, which may be left empty and is then asked at the first save).
    *
    * A password field, so assistive technology reads it masked: a key spoken aloud, or read by an
    * accessibility tool, is a leak the person cannot see happen. It stands outside any form and asks
    * for no autocomplete, which is the answer to the browser's offer to save it: without a submitted
-   * form the offer is rarely made, and a read key a person chose to save is the smaller harm.
+   * form the offer is rarely made, and a key a person chose to save is the smaller harm.
    */
   private keyForm(addressWorld: string | null): HTMLElement {
-    const input = h('input', { id: 'world-key', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true', placeholder: 'ow_r_…' });
+    const input = h('input', { id: 'world-key', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true', placeholder: 'ow_r_… or ow_w_…' });
     const msg = h('p', { class: 'error', role: 'alert' });
     msg.hidden = true;
     const show = button('Show', () => {
@@ -757,46 +796,108 @@ export class App {
       show.setAttribute('aria-pressed', String(shown));
     }, { class: 'show-key', 'aria-pressed': 'false', 'aria-controls': 'world-key' });
     const open = h('button', { type: 'button', class: 'open-key' }, 'Open with this key');
+    // The PIN, shown once `/me` says the pasted write key may place pins.
+    const pinInput = h('input', { id: 'world-pin', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true' });
+    const pinLabel = h('label', { for: 'world-pin', id: 'world-pin-label' }, PIN_OWNER_LABEL);
+    const pinGo = h('button', { type: 'button', class: 'open-pin' }, 'Open with this key');
+    const pinHint = h('p', { class: 'hint pin-hint' });
+    const pinBox = h('div', { class: 'pin-step' }, pinLabel, h('div', { class: 'field' }, pinInput, pinGo), pinHint);
+    pinBox.hidden = true;
     const form = h('div', { class: 'key-form', role: 'group', 'aria-labelledby': 'world-key-label' },
-      h('label', { for: 'world-key', id: 'world-key-label' }, 'Read key'),
+      h('label', { for: 'world-key', id: 'world-key-label' }, 'World key'),
       h('div', { class: 'field' }, input, show, open),
-      h('p', { class: 'hint' }, 'Make a read key on onlyworlds.com, on the world’s page. It starts with ow_r_. The key stays in this page while it is open and is never stored: a reload asks for it again.'),
+      h('p', { class: 'hint' }, KEY_HINT),
+      pinBox,
       msg);
-    const say = (text: string, extra?: Node) => {
+    const say = (text: string | null, extra?: Node) => {
       clear(msg);
+      msg.hidden = !text;
+      if (!text) return;
       msg.append(text);
       if (extra) msg.append(' ', extra);
-      msg.hidden = false;
+    };
+    /** A write key that may place pins, waiting for its PIN. */
+    let pending: { key: string; meta: OwWorldMeta; me: OwMe; kind: string } | null = null;
+    const refused = new Set<string>();
+    let checking = false;
+    const finish = (key: string, meta: OwWorldMeta, me: OwMe | null, kind: string, pin: string | null) => {
+      pending = null;
+      pinBox.hidden = true;
+      const want = addressWorld ?? this.writer.current().world;
+      if (want && isId(want) && meta.id !== want) {
+        return say(`This key opens the world “${meta.name}”, not the one in the address.`, button(`Open “${meta.name}” instead`, () => {
+          this.useKey(key, meta.id, kind, me, pin);
+          this.go({ world: meta.id, map: null, element: null, type: null, at: null, measure: false });
+        }));
+      }
+      this.useKey(key, meta.id, kind, me, pin);
+      if (want === meta.id) void this.route();
+      else this.go({ world: meta.id, map: null, element: null, type: null, at: null, measure: false });
     };
     const submit = async () => {
       const key = input.value.trim();
       input.value = '';
       if (input.type !== 'password') show.click();
+      pending = null;
+      pinBox.hidden = true;
       const kind = detectKeyKind(key);
-      if (kind === 'legacy') return say('Keys of ten digits are not taken here. Make a read key on onlyworlds.com (it starts with ow_r_) and paste that.');
-      if (kind === 'account') return say('This is an account token, not a world key. Paste a world’s read key (it starts with ow_r_).');
-      if (kind !== 'read' && kind !== 'write') return say('This does not look like a world key. A read key starts with ow_r_.');
+      if (kind === 'legacy') return say('Keys of ten digits are not taken here. Make a world key on onlyworlds.com (it starts with ow_r_ or ow_w_) and paste that.');
+      if (kind === 'account') return say('This is an account token, not a world key. Paste a world key (it starts with ow_r_ or ow_w_).');
+      if (kind !== 'read' && kind !== 'write') return say('A world key starts with ow_r_ or ow_w_.');
       say('Reading the world with this key.');
       const api = new Api({ world: null, key });
       let meta: OwWorldMeta;
+      let me: OwMe | null = null;
       try {
         meta = await api.world();
+        // Whose key it is, asked without a PIN: a read of /me never counts on the PIN wall.
+        try {
+          me = await api.me();
+        } catch {
+          me = null;
+        }
       } catch (err) {
         const f = asFailure(err);
         return say(f.status === 401 || f.status === 403 ? 'OnlyWorlds did not take this key.' : failureWords(f, 'world'));
       } finally {
         api.close();
       }
-      const want = addressWorld ?? this.writer.current().world;
-      if (want && isId(want) && meta.id !== want) {
-        return say(`This key opens the world “${meta.name}”, not the one in the address.`, button(`Open “${meta.name}” instead`, () => {
-          this.useKey(key, meta.id, kind);
-          this.go({ world: meta.id, map: null, element: null, type: null, at: null, measure: false });
-        }));
+      if (!me || !isWriter(me)) return finish(key, meta, me, kind, null);
+      pending = { key, meta, me, kind };
+      const person = needsOwnPin(me);
+      pinLabel.textContent = person ? PIN_PERSON_LABEL : PIN_OWNER_LABEL;
+      pinHint.textContent = person ? PIN_PERSON_HINT : PIN_OWNER_HINT;
+      pinBox.hidden = false;
+      say(null);
+      pinInput.focus();
+    };
+    const submitPin = async () => {
+      const p = pending;
+      if (!p || checking) return;
+      const pin = pinInput.value.trim();
+      pinInput.value = '';
+      if (!pin) {
+        if (needsOwnPin(p.me)) return say(PIN_PERSON_ASK_LINE);
+        return finish(p.key, p.meta, p.me, p.kind, null);
       }
-      this.useKey(key, meta.id, kind);
-      if (want === meta.id) void this.route();
-      else this.go({ world: meta.id, map: null, element: null, type: null, at: null, measure: false });
+      // A PIN refused once is never sent again: each wrong one counts on the account's wall.
+      if (refused.has(pin)) return say(PIN_WRONG_LINE);
+      checking = true;
+      say('Checking the PIN.');
+      try {
+        await new WriteClient({ key: p.key, pin: null, queue: new ReadQueue() }).checkPin(pin);
+      } catch (err) {
+        if (err instanceof OwApiError && err.status === 401) {
+          refused.add(pin);
+          return say(PIN_WRONG_LINE);
+        }
+        if (err instanceof OwApiError && err.status === 429 && err.param === 'API-Pin') return say(pinWallWords(err.retryAfter));
+        if (err instanceof LostAnswer) return say('The PIN check did not reach OnlyWorlds. Try again.');
+        return say(`OnlyWorlds could not check the PIN${err instanceof OwApiError ? ` (${err.status})` : ''}. Try again.`);
+      } finally {
+        checking = false;
+      }
+      finish(p.key, p.meta, p.me, p.kind, pin);
     };
     open.addEventListener('click', () => void submit());
     input.addEventListener('keydown', (e) => {
@@ -804,15 +905,23 @@ export class App {
       e.preventDefault();
       void submit();
     });
+    pinGo.addEventListener('click', () => void submitPin());
+    pinInput.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      void submitPin();
+    });
     return form;
   }
 
-  private useKey(key: string, world: string, kind: string): void {
+  private useKey(key: string, world: string, kind: string, me: OwMe | null = null, pin: string | null = null): void {
     if (this.world) this.release(this.world.api);
     this.world = null;
     this.key = key;
     this.keyWorld = world;
-    this.keyNote = kind === 'write' ? 'This is a write key. The mapper only reads, but a read key (ow_r_) is the safer one to paste.' : null;
+    this.keyMe = me;
+    this.keyPin = pin;
+    this.keyNote = kind === 'write' ? 'This is a write key: on a map you can edit, your changes save to the world. Keep it and its PIN private.' : null;
   }
 
   // ---- the world
@@ -864,10 +973,11 @@ export class App {
     // The rung: signed in, from the account's list (an account token cannot ask /me); a pasted key
     // asks /me; the public reads as the public.
     let rung: ReaderRung = 'public';
+    let me: OwMe | null = null;
     if (account) rung = rungOf(account);
     else if (reader === 'key') {
       try {
-        const me = await api.me();
+        me = this.keyMe ?? (await api.me());
         rung = me.role === 'owner' ? 'owner' : 'guest';
       } catch {
         rung = 'guest';
@@ -875,8 +985,14 @@ export class App {
     }
     const ws: WorldState = {
       id, reader, api, store: new WorldStore(), meta, rung, account, done: new Set(), pinCounts: null, countsNote: null, countRows: new Map(), readAt: null,
-      graphs: new GraphCache(), elements: new Map(), onWait: () => {},
+      graphs: new GraphCache(), elements: new Map(), onWait: () => {}, board: null, lists: new Map(),
     };
+    // A writer gets the board: a pasted key that writes as the owner, or as a co-builder whose own
+    // PIN was checked. Its writes go through a client of their own on the page's queue.
+    if (reader === 'key' && this.key && isWriter(me) && (!needsOwnPin(me) || this.keyPin)) {
+      const client = new WriteClient({ key: this.key, pin: this.keyPin, queue: api.sharedQueue, onWait });
+      ws.board = new Board(client, ws, { onWait, onMapMade: (row) => this.homeMaps.get(id)?.push(row) });
+    }
     // The Maps list the home read on the token is handed over: a press from the home reads it once.
     const held = reader === 'account' ? this.homeMaps.get(id) : undefined;
     if (held) {
@@ -1011,7 +1127,7 @@ export class App {
       this.keyNote && ws.reader === 'key' ? h('p', { class: 'note' }, this.keyNote) : null,
       status, countLine,
       h('section', { class: 'maps-part', 'aria-labelledby': 'maps-h' },
-        h('h2', { id: 'maps-h' }, 'Maps', mapsCount), h('p', { class: 'hint part-words' }, 'Drawn or pictured by someone.'), list),
+        h('h2', { id: 'maps-h' }, 'Maps', mapsCount), ws.board ? this.newMap(ws, gen) : null, h('p', { class: 'hint part-words' }, 'Drawn or pictured by someone.'), list),
       // The saved layouts first, under the count; then, a line of its own, the press that draws one now.
       h('section', { class: 'layouts-part', 'aria-labelledby': 'layouts-h' },
         h('h2', { id: 'layouts-h' }, 'Layouts', layoutsCount), h('p', { class: 'hint part-words' }, 'Worked out from the world’s links.'), layoutList, this.layoutOffer(ws)));
@@ -1084,6 +1200,69 @@ export class App {
       draw();
     };
     await run();
+  }
+
+  /**
+   * New map, for a writer, at the head of the Maps part: it opens in place (a name, Make the map,
+   * Cancel). The Map is made 2000 by 2000 with a minted id and key; its answer opens its page.
+   */
+  private newMap(ws: WorldState, gen: number): HTMLElement {
+    const board = ws.board!;
+    const box = h('div', { class: 'new-map' });
+    const closed = () => {
+      clear(box);
+      box.append(button(NEW_MAP, () => opened(), { class: 'new-map-open' }));
+    };
+    const opened = () => {
+      clear(box);
+      const input = h('input', { id: 'new-map-name', type: 'text', autocomplete: 'off', maxlength: '200' });
+      const msg = h('p', { class: 'error', role: 'alert' });
+      msg.hidden = true;
+      const make = h('button', { type: 'submit', class: 'make-map' }, MAKE_MAP);
+      const cancel = button('Cancel', () => {
+        closed();
+        (box.querySelector('.new-map-open') as HTMLElement | null)?.focus();
+      }, { class: 'quiet cancel-map' });
+      const form = h('form', { class: 'new-map-form' }, h('label', { for: 'new-map-name' }, 'Name'), h('div', { class: 'field' }, input, make, cancel), msg);
+      let busy = false;
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (busy) return;
+        const name = input.value.trim();
+        if (!name) {
+          msg.textContent = NAME_MAP_LINE;
+          msg.hidden = false;
+          input.focus();
+          return;
+        }
+        busy = true;
+        input.readOnly = true;
+        make.disabled = true;
+        cancel.disabled = true;
+        msg.className = 'progress';
+        msg.removeAttribute('role');
+        msg.textContent = 'Making the map.';
+        msg.hidden = false;
+        void board.makeMap(name, BOARD_SIZE).then((got) => {
+          busy = false;
+          if ('row' in got) {
+            // The page goes to the new Map, unless the person has gone elsewhere meanwhile.
+            if (gen === this.gen) this.go({ world: ws.id, map: got.row.id, element: null, type: null, at: null, measure: false });
+            return;
+          }
+          input.readOnly = false;
+          make.disabled = false;
+          cancel.disabled = false;
+          msg.className = 'error';
+          msg.setAttribute('role', 'alert');
+          msg.textContent = got.words;
+        });
+      });
+      box.append(form);
+      input.focus();
+    };
+    closed();
+    return box;
   }
 
   // ---- the world laid out by its links in 3D, here and unsaved
@@ -1543,6 +1722,37 @@ export class App {
     const mv = new MapView(host, this.page, reading, ground, { at: a.at, element, flat: a.view === 'flat' });
     this.map = mv;
     if (header) mv.setExtra(header);
+    // A board: a plan, on its own page (not an element's), for a writer.
+    const board = !element && reading.kind === 'plan' ? ws.board : null;
+    let panel: BoardPanel | null = null;
+    if (board) {
+      board.open();
+      const p = new BoardPanel({
+        board,
+        mapId,
+        counts: ws.meta.counts?.types as Record<string, unknown> | undefined,
+        held: ws.lists,
+        read: async (type) => {
+          const rows = await ws.api.all(type, undefined, undefined, undefined, signal);
+          ws.store.put(type, rows);
+          ws.lists.set(type, rows);
+          return rows;
+        },
+        failed: (err, type) => failureWords(asFailure(err), `${typeName(type).toLowerCase()} elements`),
+      });
+      panel = p;
+      p.attach(mv);
+      const off = board.on(() => {
+        if (gen !== this.gen) return;
+        derive();
+        p.render();
+      });
+      this.leaveBoard = () => {
+        off();
+        p.destroy();
+        board.leave();
+      };
+    }
 
     const steps: ReadStep[] = [
       { name: 'pins', state: 'waiting', calls: 0 },
@@ -1616,12 +1826,15 @@ export class App {
     const derive = () => {
       if (gen !== this.gen) return;
       try {
-        const slice = sliceFor(ws.store, mapId, ground?.id ?? null, {
+        const read = sliceFor(ws.store, mapId, ground?.id ?? null, {
           markersComplete: markerMaps.every((m) => ws.done.has(`markers@${m}`)),
           zonesComplete: steps[2].state === 'done',
         });
+        // The Pins a board is saving are drawn where they will be, over what was read.
+        const slice = board ? withDrafts(read, ws.store, board.drafts) : read;
         const scene: Scene = build({ slice, reading, ground, rung: ws.rung, complete, pictureSize, versionOf: (id) => ws.store.version(id) }, ws.graphs);
         mv.setScene(scene);
+        panel?.render();
         if (scene.complete && !countStarted && counted(reading.layout)) {
           countStarted = true;
           runCount(scene.placed).catch((err) => console.error(err));

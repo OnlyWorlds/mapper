@@ -124,7 +124,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     if (f >= 0) [fault] = faults.splice(f, 1);
     if (fault?.then === 'drop') return { abort: true };
     if (fault?.then === 'hang') return { hang: true };
-    if (fault && typeof fault.then === 'object') return fault.then;
+    if (fault?.then && typeof fault.then === 'object') return fault.then;
     if (fault && typeof fault.then === 'function') {
       const a = fault.then(entry);
       if (a) return a;

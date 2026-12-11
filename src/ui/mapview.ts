@@ -26,6 +26,27 @@ import { readTheme, Renderer, type Theme } from '../view/render';
 import type { Surface3D } from '../view/three3d';
 import { button, clear, h, isPhone, typeName } from './dom';
 import { makeModes, SLOP, type ModeHost, type ModeName } from './modes';
+import { clampMove, STAYS_LINE, TAKE_OFF } from '../core/board';
+import { PIN_R } from '../view/render';
+
+/**
+ * A board on this Map (a plan, for a writer): the view's side of it. The writes are the board's
+ * (work/board.ts); the view drags a Pin, offers Take off this map on its card, and hands Delete and
+ * Undo to it.
+ */
+export interface BoardHooks {
+  /** Pin ids (not item ids) with a write queued or in flight: drawn hollow, and they take no act. */
+  saving(): ReadonlySet<string>;
+  move(pinId: string, x: number, y: number): void;
+  takeOut(pinId: string): void;
+  undo(): void;
+  /** The list of the world's elements to place: in the side panel, a sheet on a phone. */
+  list: HTMLElement;
+  /** The board's lines under the map's bar: it saves as you go, Undo, the PIN, what was refused. */
+  bar: HTMLElement;
+  /** The list was opened or closed (its rows are read when it first opens). */
+  listShown?(open: boolean): void;
+}
 
 export interface MapViewHost {
   world: { id: string; name: string };
@@ -91,6 +112,14 @@ function load3d(limitMs: number): Promise<typeof import('../view/three3d')> {
   });
 }
 
+/** Focus in a field a person types in: their keys are their own (Backspace, Ctrl+Z). */
+function inTextField(el: Element | null): boolean {
+  if (!el) return false;
+  if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true;
+  if (el instanceof HTMLInputElement) return !['button', 'checkbox', 'radio', 'submit', 'reset', 'range', 'color', 'file', 'image'].includes(el.type);
+  return (el as HTMLElement).isContentEditable === true;
+}
+
 function firstItem(s: Scene, ids: ReadonlySet<string>): Item | undefined {
   for (const id of ids) {
     const it = s.byId.get(id);
@@ -149,6 +178,14 @@ export class MapView implements ModeHost {
   private lastMove = 0;
   private lastFrameAt = 0;
   private listOpen = false;
+  /** The board on this Map, for a writer; null for every other reader and kind. */
+  private board: BoardHooks | null = null;
+  private boardBtn: HTMLButtonElement | null = null;
+  boardOpen = false;
+  /** A Pin being dragged on the board: where it started, and where the pointer went down. */
+  private grabbed: { item: string; pin: string; from: { x: number; y: number }; down: [number, number] } | null = null;
+  /** Pin items drawn elsewhere for now (the one being dragged). */
+  private moves = new Map<string, [number, number]>();
   private status: MapStatus = { progress: null, long: null, wait: null, failure: null, drawing: null, notes: [], count: null };
   private els: {
     title: HTMLElement;
@@ -163,6 +200,7 @@ export class MapView implements ModeHost {
     tip: HTMLElement;
     readout: HTMLElement | null;
     lost: HTMLElement;
+    tools: HTMLElement;
   };
   /** Scenes handed to this view: a walk checks that a camera move derives nothing. */
   sceneCount = 0;
@@ -238,7 +276,8 @@ export class MapView implements ModeHost {
     this.viewBtn = reading.kind === 'layout3d' ? button('Flat', () => this.toggleView(), { class: 'view-toggle' }) : null;
     const extra = h('div', { class: 'extra' });
     const lines = h('div', { class: 'status', 'aria-live': 'polite' });
-    const head = h('div', { class: 'top' }, h('div', { class: 'bar' }, back, h('div', { class: 'titles' }, title, kind), h('div', { class: 'tools' }, this.viewBtn, listBtn, linesBtn)), extra, lines);
+    const tools = h('div', { class: 'tools' }, this.viewBtn, listBtn, linesBtn);
+    const head = h('div', { class: 'top' }, h('div', { class: 'bar' }, back, h('div', { class: 'titles' }, title, kind), tools), extra, lines);
     const card = h('section', { class: 'card', 'aria-label': 'Selected' });
     const list = h('section', { class: 'maplist', 'aria-label': 'What this map places', hidden: true });
     const panel = h('aside', { class: 'panel', id: 'panel', hidden: true }, card, list);
@@ -252,7 +291,7 @@ export class MapView implements ModeHost {
     // The 3D view's labels: text nodes over its canvas (the list view is what a screen reader reads).
     this.labelBox = h('div', { class: 'labels3d', 'aria-hidden': 'true', hidden: true });
     this.root = h('div', { class: 'mapview' }, this.canvas, this.labelBox, head, zoom, panel, tip, lost, readout);
-    this.els = { title, head, extra, lines, linesBtn, listBtn, panel, card, list, tip, readout, lost };
+    this.els = { title, head, extra, lines, linesBtn, listBtn, panel, card, list, tip, readout, lost, tools };
     parent.append(this.root);
     this.listen();
     this.resize();
@@ -527,6 +566,139 @@ export class MapView implements ModeHost {
       span.style.top = `${(l.rect[1] + l.rect[3]) / 2}px`;
       box.append(span);
     }
+  }
+
+  // ---- the board
+
+  /** A board on this Map: its bar under the map's bar, its list in the panel, the toggle in the tools. */
+  setBoard(hooks: BoardHooks): void {
+    this.board = hooks;
+    this.root.classList.add('board');
+    this.boardBtn = button('Add pins', () => this.toggleBoardList(), { class: 'board-toggle', 'aria-expanded': 'false', 'aria-controls': 'board-list' });
+    this.els.tools.prepend(this.boardBtn);
+    hooks.list.id = 'board-list';
+    hooks.list.hidden = true;
+    this.els.panel.append(hooks.list);
+    this.setExtra(hooks.bar);
+    // At a desk the list stands open beside the map; on a phone it is a sheet opened by Add pins.
+    if (!isPhone()) this.toggleBoardList(true);
+  }
+
+  toggleBoardList(open = !this.boardOpen): void {
+    if (!this.board) return;
+    this.boardOpen = open;
+    this.boardBtn?.setAttribute('aria-expanded', String(open));
+    this.board.list.hidden = !open;
+    this.board.listShown?.(open);
+    this.showPanel();
+  }
+
+  /** A board act: the camera is the person's now, so nothing refits it. */
+  boardActed(): void {
+    this.personMoved = true;
+    this.settled = true;
+  }
+
+  /** The Map point under a client point, or null before the camera. */
+  mapPointAt(cx: number, cy: number): [number, number] | null {
+    if (!this.camera) return null;
+    const r = this.canvas.getBoundingClientRect();
+    if (cx < r.left || cx > r.right || cy < r.top || cy > r.bottom) return null;
+    const [sx, sy] = this.local({ clientX: cx, clientY: cy });
+    return toMap(this.camera, this.view, sx, sy);
+  }
+
+  /** Whether a client point is over the map drawn, not over its bar, its card or its list. */
+  overMap(cx: number, cy: number): boolean {
+    const at = document.elementFromPoint(cx, cy);
+    return at === this.canvas;
+  }
+
+  /** The centre of the part of the map the bar and the panel leave free, in the Map's frame. */
+  freeCentre(): { x: number; y: number } | null {
+    if (!this.camera) return null;
+    const root = this.root.getBoundingClientRect();
+    const top = this.els.head.getBoundingClientRect().bottom - root.top;
+    let right = this.view.w;
+    let bottom = this.view.h;
+    if (!this.els.panel.hidden) {
+      const p = this.els.panel.getBoundingClientRect();
+      if (p.top - root.top > this.view.h * 0.3) bottom = p.top - root.top;
+      else right = p.left - root.left;
+    }
+    const [x, y] = toMap(this.camera, this.view, Math.max(0, right) / 2, (Math.max(0, top) + bottom) / 2);
+    return { x, y };
+  }
+
+  /** A Pin's drawn diameter in map units, at the camera now. */
+  pinStep(): number {
+    return this.camera ? (2 * PIN_R + 2) / this.camera.s : 10;
+  }
+
+  /** The board's state changed (a write queued or answered): the card and the drawing follow. */
+  boardChanged(): void {
+    this.renderCard();
+    this.invalidate();
+  }
+
+  grab(cx: number, cy: number, touch: boolean): string | null {
+    const s = this.scene;
+    if (!this.board || !s || !this.camera || this.is3d) return null;
+    const [sx, sy] = this.local({ clientX: cx, clientY: cy });
+    const id = this.pickAt(sx, sy, touch, false)[0];
+    const it = id ? s.byId.get(id) : undefined;
+    if (it?.kind !== 'pin' || it.source !== this.reading.id || this.board.saving().has(it.pin)) return null;
+    this.grabbed = { item: it.id, pin: it.pin, from: { x: it.x, y: it.y }, down: toMap(this.camera, this.view, sx, sy) };
+    return it.id;
+  }
+
+  /** Where the grabbed Pin would land with the pointer at a client point. */
+  private dragTarget(cx: number, cy: number): [number, number] | null {
+    const g = this.grabbed;
+    const s = this.scene;
+    if (!g || !s || !this.camera) return null;
+    const [sx, sy] = this.local({ clientX: cx, clientY: cy });
+    const [mx, my] = toMap(this.camera, this.view, sx, sy);
+    return clampMove(g.from, { x: g.from.x + mx - g.down[0], y: g.from.y + my - g.down[1] }, s.frame);
+  }
+
+  dragPin(id: string, cx: number, cy: number): void {
+    const to = this.dragTarget(cx, cy);
+    if (!to || this.grabbed?.item !== id) return;
+    this.els.tip.hidden = true;
+    this.moves = new Map([[id, to]]);
+    this.lastMove = performance.now();
+    this.invalidate();
+  }
+
+  dropPin(id: string, cx: number, cy: number): void {
+    const g = this.grabbed;
+    const to = this.dragTarget(cx, cy);
+    this.grabbed = null;
+    this.moves = new Map();
+    this.invalidate();
+    if (!g || g.item !== id || !to || !this.board) return;
+    // A drag that ends where it began sends nothing.
+    if (to[0] === g.from.x && to[1] === g.from.y) return;
+    this.boardActed();
+    this.board.move(g.pin, to[0], to[1]);
+  }
+
+  dragCancel(): void {
+    this.grabbed = null;
+    this.moves = new Map();
+    this.invalidate();
+  }
+
+  /** The selected Pin on this Map, if one is selected (its Pin id). */
+  selectedPin(): string | null {
+    const s = this.scene;
+    if (!s) return null;
+    for (const id of this.selection) {
+      const it = s.byId.get(id);
+      if (it?.kind === 'pin' && it.source === this.reading.id) return it.pin;
+    }
+    return null;
   }
 
   // ---- the scene and the camera
@@ -834,6 +1006,18 @@ export class MapView implements ModeHost {
     });
     on(window, 'keydown', (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !this.els.panel.hidden && document.activeElement !== this.canvas) this.clearSelection();
+      if (!this.board || inTextField(document.activeElement)) return;
+      if ((e.key === 'z' || e.key === 'Z') && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        this.board.undo();
+        return;
+      }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const pin = this.selectedPin();
+        if (!pin) return;
+        e.preventDefault();
+        this.board.takeOut(pin);
+      }
     });
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     on(mq, 'change', () => {
@@ -861,7 +1045,7 @@ export class MapView implements ModeHost {
       this.surface.resize(this.view, this.dpr, this.topInset());
       this.fit3d();
     }
-    if (this.camera && this.scene && !this.personMoved && !this.at && !this.focus) {
+    if (this.camera && this.scene && !this.personMoved && !this.at && !this.focus && !(this.board && this.settled)) {
       this.camera = this.fitCam(this.scene.frame.w, this.scene.frame.h);
     } else if (this.camera && before.w > 1) {
       // Keep the same area across the shorter side.
@@ -915,7 +1099,8 @@ export class MapView implements ModeHost {
       this.renderer.draw({ camera: { cx: 0, cy: 0, s: 1 }, view: this.view, dpr: this.dpr, selection: this.selection, hover: null, marked: this.marked, hidden: this.hidden, labels: [], pictures: this.pictures, theme: this.theme });
       return;
     }
-    this.renderer.draw({ camera: this.camera, view: this.view, dpr: this.dpr, selection: this.selection, hover: this.hover, marked: this.marked, hidden: this.hidden, labels: this.labels, pictures: this.pictures, theme: this.theme });
+    const saving = this.board ? new Set([...this.board.saving()].map((id) => `pin:${id}`)) : undefined;
+    this.renderer.draw({ camera: this.camera, view: this.view, dpr: this.dpr, selection: this.selection, hover: this.hover, marked: this.marked, hidden: this.hidden, labels: this.labels, pictures: this.pictures, theme: this.theme, saving, moved: this.moves });
     const moving = t - this.lastMove < 200 || this.pointers.size > 0;
     if (moving && this.lastFrameAt && t - this.lastFrameAt < 1000) this.stats.frames.push(t - this.lastFrameAt);
     if (moving) this.stats.draws.push(this.renderer.lastDrawMs);
@@ -1026,6 +1211,7 @@ export class MapView implements ModeHost {
       const lead = notAbove0 ? 'This map\'s written size is not above 0' : 'This map has no written size';
       if (s.frame.from === 'picture') line(`${lead}; it takes its picture's size.`);
       else if (s.frame.from === 'points') line(`${lead}; its frame is measured from its points.`);
+      else if (s.frame.from === 'plan') line(`${lead}; it is drawn at least 2,000 across, wider where its points reach.`);
       else if (s.frame.from === 'none' && notAbove0) line(`${lead}; it is drawn on a stand-in frame.`);
       if (this.reading.depth !== null && s.zMax !== null && s.zMax > this.reading.depth) line(`Some points stand higher than the map's depth of ${this.reading.depth}; they are drawn where written.`);
     }
@@ -1150,13 +1336,13 @@ export class MapView implements ModeHost {
     this.invalidate();
   }
 
-  private selectElement(el: string, centre = false): void {
+  selectElement(el: string, centre = false): void {
     const ids = this.scene?.byElement.get(el) ?? [];
     if (ids.length) this.select(ids, centre);
   }
 
   private showPanel(): void {
-    const open = this.selection.size > 0 || this.listOpen;
+    const open = this.selection.size > 0 || this.listOpen || this.boardOpen;
     this.els.panel.hidden = !open;
     this.root.classList.toggle('panel-open', open);
     if (this.clearPending) {
@@ -1287,6 +1473,15 @@ export class MapView implements ModeHost {
       }
     }
     if (!this.unsaved) for (const p of pins) block.append(h('p', { class: 'pos' }, p.z ? `At ${p.x}, ${p.y}, height ${p.z}` : `At ${p.x}, ${p.y}`));
+    const board = this.board;
+    if (board) {
+      for (const p of pins) {
+        if (p.source !== this.reading.id) continue;
+        const off = button(TAKE_OFF, () => board.takeOut(p.pin), { class: 'quiet danger take-off' });
+        off.disabled = board.saving().has(p.pin);
+        block.append(h('p', { class: 'take-off-row' }, off, ' ', h('span', { class: 'hint' }, STAYS_LINE)));
+      }
+    }
     for (const z of zones) block.append(h('p', { class: 'pos' }, z.shape === 'line' ? `A line of ${plural(z.points.length, 'point')}` : `An area of ${plural(z.points.length, 'point')}`, z.source !== this.reading.id ? " on the ground's map" : ''));
     if (info.hidden) block.append(h('p', { class: 'note' }, 'Marked hidden: its pin is drawn, its links are not.'));
     if (info.knownOf) block.append(h('p', { class: 'note' }, 'Known of: only its name is served to this reader, so it draws no links.'));

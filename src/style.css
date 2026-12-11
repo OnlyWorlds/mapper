@@ -274,3 +274,35 @@ button.signin:hover { border-color: var(--text); }
   .key-form .field input { flex-basis: 100%; }
   .row-thumb { width: 4.5rem; }
 }
+
+/* The board: a plan in a writer's hands. Its lines under the bar, its list in the panel (a sheet on
+   a phone), Take off this map in the card. */
+.board-bar p { margin: 0.15rem 0; }
+.board-bar .saves { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.5rem; }
+.board-bar .saves button.undo { min-height: 1.9rem; }
+.board-bar [hidden] { display: none; }
+.pin-ask { margin: 0.3rem 0; }
+.pin-ask label { font-size: 0.9rem; }
+.pin-ask .field input { flex: 1 1 8rem; }
+.new-map { margin: 0.3rem 0 0.5rem; }
+.new-map-form { margin: 0.2rem 0 0.4rem; max-width: 32rem; }
+.board-list:not([hidden]) { display: block; }
+.board-list[hidden] { display: none; }
+.card:not([hidden]) ~ .board-list:not([hidden]), .maplist:not([hidden]) ~ .board-list:not([hidden]) { border-top: 1px solid var(--border); margin-top: 0.6rem; padding-top: 0.4rem; }
+.board-pick { display: flex; align-items: center; gap: 0.5rem; margin: 0.3rem 0; }
+.board-pick select { flex: 1; min-width: 0; min-height: 2.25rem; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.3rem 0.4rem; }
+.board-list .field input { flex: 1; }
+.board-rows { max-height: 50vh; overflow: auto; }
+.board-row { cursor: grab; }
+.board-row.on-map { cursor: pointer; }
+.board-row[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.board-list-line:empty { display: none; }
+.place-row { margin: 0.4rem 0 0.2rem; }
+.drag-ghost { position: fixed; z-index: 10; pointer-events: none; background: var(--surface); border: 1px solid var(--accent); border-radius: 6px; padding: 0.15rem 0.5rem; font-size: 0.85rem; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); }
+button.quiet.danger:hover, button.quiet.danger:focus-visible { color: var(--error); }
+.take-off-row { margin: 0.4rem 0; }
+.take-off-row .hint { margin-left: 0.2rem; }
+@media (max-width: 640px) {
+  .board-rows { max-height: 28vh; }
+  .board-bar .saves span { font-size: 0.8rem; }
+}

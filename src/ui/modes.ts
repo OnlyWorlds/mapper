@@ -1,6 +1,6 @@
 // The pointer goes through one mode at a time. This version has one mode, look: a drag pans, a
-// press selects. The camera owns the wheel, the pinch and two fingers in every mode; a mode owns
-// only the single pointer's press and drag. The editor's modes join this table later.
+// press selects; on a board, a drag that starts on a Pin moves that Pin. The camera owns the wheel,
+// the pinch and two fingers in every mode; a mode owns only the single pointer's press and drag.
 export interface ModeHost {
   /** Pan the camera by screen pixels (a person's drag). */
   pan(dx: number, dy: number): void;
@@ -8,6 +8,17 @@ export interface ModeHost {
   press(sx: number, sy: number, touch: boolean): void;
   /** The person's camera gesture ended: the address may take the camera. */
   gestureEnded(): void;
+  /**
+   * On a board, the Pin a drag starting here would move (hit-tested at `down`; on touch the nearest
+   * one only), or null: the drag pans. Without a board, always null.
+   */
+  grab?(cx: number, cy: number, touch: boolean): string | null;
+  /** The grabbed Pin follows the pointer (client pixels), drawn where it would land. */
+  dragPin?(id: string, cx: number, cy: number): void;
+  /** The drag ended over this point: the Pin is moved there (a drag ending where it began sends nothing). */
+  dropPin?(id: string, cx: number, cy: number): void;
+  /** The drag was cut (a second finger, a cancel): the Pin goes back and nothing is sent. */
+  dragCancel?(id: string): void;
 }
 
 export interface Mode {
@@ -20,30 +31,37 @@ export interface Mode {
 /** How far a pointer moves, in CSS pixels, before a press becomes a drag. */
 export const SLOP = 6;
 
+const isTouch = (e: PointerEvent) => e.pointerType === 'touch' || e.pointerType === 'pen';
+
 function lookMode(): Mode {
-  let start: { x: number; y: number; lx: number; ly: number; dragging: boolean } | null = null;
+  let start: { x: number; y: number; lx: number; ly: number; dragging: boolean; grab: string | null; host: ModeHost } | null = null;
   return {
-    down(_h, e) {
-      start = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, dragging: false };
+    down(h, e) {
+      // Only the main button starts a drag of a Pin; a right or middle press pans as before.
+      const grab = e.button === 0 ? h.grab?.(e.clientX, e.clientY, isTouch(e)) ?? null : null;
+      start = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, dragging: false, grab, host: h };
     },
     move(h, e) {
       if (!start) return;
       if (!start.dragging && Math.hypot(e.clientX - start.x, e.clientY - start.y) > SLOP) start.dragging = true;
-      if (start.dragging) {
-        h.pan(e.clientX - start.lx, e.clientY - start.ly);
-        start.lx = e.clientX;
-        start.ly = e.clientY;
-      }
+      if (!start.dragging) return;
+      if (start.grab) h.dragPin?.(start.grab, e.clientX, e.clientY);
+      else h.pan(e.clientX - start.lx, e.clientY - start.ly);
+      start.lx = e.clientX;
+      start.ly = e.clientY;
     },
     up(h, e) {
       if (!start) return;
       const s = start;
       start = null;
-      if (s.dragging) h.gestureEnded();
-      else h.press(e.clientX, e.clientY, e.pointerType === 'touch' || e.pointerType === 'pen');
+      if (s.dragging && s.grab) h.dropPin?.(s.grab, e.clientX, e.clientY);
+      else if (s.dragging) h.gestureEnded();
+      else h.press(e.clientX, e.clientY, isTouch(e));
     },
-    cancel() {
+    cancel(h) {
+      const s = start;
       start = null;
+      if (s?.grab && s.dragging) (h ?? s.host).dragCancel?.(s.grab);
     },
   };
 }
