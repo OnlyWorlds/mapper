@@ -4,7 +4,8 @@
 // (and the element view at 360 by 640 too). Its section `signin` is walk/signin.mjs: Sign in with
 // OnlyWorlds and the home of worlds, played on the registered origin; its section `links3d` is
 // walk/links3d.mjs: the world laid out by its links in 3D, on played worlds of its own; its section
-// `look3d` is walk/look3d.mjs: the 3D view's icon look, its drawn widths read from the pixels.
+// `look3d` is walk/look3d.mjs: the 3D view's icon look, its drawn widths read from the pixels; its
+// section `board` is walk/board.mjs: a plan placed by hand, against keel's write rules played.
 //   npm run build && node walk/played.mjs [chromium|firefox]
 // Screenshots go to .scratch/shots/. Exits 1 on any failed check. MAPPER_DIST serves another build
 // (a control built from an older commit), MAPPER_PORT another port, SECTIONS=9,12 only those.
@@ -13,6 +14,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { GROUP_COLORS } from '@onlyworlds/sdk';
 import { colourStats, decodePng } from './png.mjs';
 import { serve } from './serve.mjs';
+import { boardWalk } from './board.mjs';
 import { links3dWalk } from './links3d.mjs';
 import { look3dWalk } from './look3d.mjs';
 import { signinWalk } from './signin.mjs';
@@ -1304,6 +1306,9 @@ for (const [vp, opts] of [
 
   // look3d. The 3D view's icon look on a played layout of its own (walk/look3d.mjs).
   await section('look3d', () => look3dWalk({ browser, which, vp, opts, check, base: site.url }));
+
+  // board. A plan placed by hand on a pasted write key and its PIN, against keel's write rules played (walk/board.mjs).
+  await section('board', () => boardWalk({ browser, which, vp, opts, check, base: site.url }));
 }
 
 clearTimeout(watchdog);

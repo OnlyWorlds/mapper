@@ -24,7 +24,7 @@ const elsewhere = (n, takeOut = false) => `${n} was changed somewhere else since
 const PICTURE = 'https://media.onlyworlds.com/worlds/moppetopia/maps/moppetopia.webp';
 
 const bid = (n) => `0196b0a2-0000-7000-8000-${String(n).padStart(12, '0')}`;
-const BW = bid(1); // a world with a PIN
+export const BW = bid(1); // a world with a PIN
 const BN = bid(2); // a world with none
 const PLAN = bid(10); // Harbour plan: 2000 by 2000, one Pin (Gus)
 const FAR = bid(11); // Far reach: a plan with no size, Pins at x 3500 and x -40
@@ -35,7 +35,7 @@ const NAMES = ['Ada', 'Ben', 'Cy', 'Dee', 'Eve', 'Fay', 'Gus', 'Hal', 'Ivo', 'Jo
 const GUS = C(6);
 const IVO = C(8);
 const JO = C(9);
-const KEYS = {
+export const KEYS = {
   OWN: 'ow_w_owner0000000000000000000000000001',
   OWN_N: 'ow_w_owner0000000000000000000000000002',
   READ: 'ow_r_owner0000000000000000000000000003',
@@ -43,10 +43,10 @@ const KEYS = {
   CONTRIB: 'ow_w_contrib000000000000000000000000005',
   SEAT: 'ow_w_seat00000000000000000000000000006',
 };
-const WORLD_PIN = '2468';
+export const WORLD_PIN = '2468';
 const CO_PIN = '1357';
 
-function makeKeel() {
+export function makeKeel() {
   return playedKeel({
     worlds: [
       {
@@ -80,6 +80,8 @@ function makeKeel() {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** A point dropped by a pointer lands within a few map units of where it was aimed (screen pixels round). */
+const near = (p, x, y, d = 4) => !!p && Math.abs(p.x - x) <= d && Math.abs(p.y - y) <= d;
 
 /**
  * The board's sections for one viewport. `check(label, ok, detail)` counts; `base` is the served
@@ -147,9 +149,14 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
   const screenOf = (page, x, y) => page.evaluate(([a, b]) => window.__mapper.pointOf(a, b, 0), [x, y]);
   /** A row of the list dragged with the mouse onto a point of the map. */
   async function dragRow(page, name, x, y) {
-    const row = page.locator('.board-row', { hasText: name }).first();
-    await row.scrollIntoViewIfNeeded();
-    const b = await row.boundingBox();
+    // The rows are drawn again on every change of the board: a row found a moment ago may be gone.
+    let b = null;
+    for (let i = 0; i < 5 && !b; i++) {
+      const row = page.locator('.board-row', { hasText: name }).first();
+      await row.scrollIntoViewIfNeeded().catch(() => {});
+      b = await row.boundingBox().catch(() => null);
+      if (!b) await sleep(100);
+    }
     const to = await screenOf(page, x, y);
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     await page.mouse.down();
@@ -267,7 +274,8 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
         await page.fill('#world-key', KEYS.OWN);
         await page.click('.key-form .open-key');
         await page.waitForSelector('#world-pin', { state: 'visible', timeout: 10_000 }).catch(() => {});
-        for (let i = 0; i < 10; i++) {
+        // Ten different wrong PINs hold the account's checks; the eleventh meets the hold.
+        for (let i = 0; i < 11; i++) {
           await page.fill('#world-pin', `10${i}0`);
           await page.click('.key-form .open-pin');
           await until(page, () => !/Checking/.test(document.querySelector('.key-form .error')?.textContent ?? ''), null, 5000);
@@ -321,12 +329,15 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       const spots = [[300, 1500], [600, 1500], [900, 1500], [300, 1200], [600, 1200]];
       const five = NAMES.slice(0, 5);
       let hollowSeen = false;
+      // The first create's answer comes late, so its saving look can be seen.
+      keel.fault({ on: (r) => r.m === 'POST', then: null, delayMs: 800 });
       for (let i = 0; i < 5; i++) {
         await dragRow(page, five[i], spots[i][0], spots[i][1]);
-        if (i === 0) hollowSeen = ((await board(page))?.saving.length ?? 0) > 0 || keelPinOf(keel, PLAN, C(0)) !== null;
+        if (i === 0) hollowSeen = ((await board(page))?.saving.length ?? 0) === 1 && (await pinsDrawn(page)).length === 2;
         await idle(page);
       }
       const landed = five.map((n, i) => keelPinOf(keel, PLAN, C(i)));
+      const cyAt = landed[2] ? { x: landed[2].x, y: landed[2].y } : null;
       const near = landed.every((r, i) => r && Math.abs(r.x - spots[i][0]) <= 4 && Math.abs(r.y - spots[i][1]) <= 4 && Number.isInteger(r.x) && Number.isInteger(r.y));
       check(L('five placed by drag: each a Pin in the world where it was dropped, whole numbers, named for its element'), near && landed.every((r, i) => r?.name === five[i] && r?.element_type === 'character'), JSON.stringify(landed.map((r) => r && [r.name, r.x, r.y])));
       check(L('a placed Pin is drawn hollow while it saves'), hollowSeen);
@@ -359,7 +370,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await page.click('.board-bar .undo');
       await idle(page);
       const cyBack = keelPinOf(keel, PLAN, C(2));
-      check(L('Undo of a move moves the Pin back in the world'), cyBack && cyBack.x === spots[2][0] && cyBack.y === spots[2][1], JSON.stringify(cyBack));
+      check(L('Undo of a move moves the Pin back in the world, to where it was'), cyBack && cyAt && cyBack.x === cyAt.x && cyBack.y === cyAt.y, JSON.stringify({ cyBack, cyAt }));
       // Take out by the card's press.
       await pressAt(page, ben.x, ben.y);
       await page.click('.card .take-off');
@@ -535,7 +546,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await dragPin(page, { x: drawnGus.x, y: drawnGus.y }, { x: 1300, y: 700 });
       await idle(page);
       const gus = keelPinOf(keel, PLAN, GUS);
-      check(L('the element page visited and the board returned to: drawn where it was moved, and the next move lands (no false 412)'), drawnGus.x === 1200 && drawnGus.y === 800 && gus.x === 1300 && gus.y === 700 && !(await board(page)).status, JSON.stringify({ drawnGus, gus, s: (await board(page)).status }));
+      check(L('the element page visited and the board returned to: drawn where it was moved, and the next move lands (no false 412)'), near(drawnGus, 1200, 800) && near(gus, 1300, 700) && !(await board(page)).status, JSON.stringify({ drawnGus, gus, s: (await board(page)).status }));
       // A taken-out Pin stays out after its element's page is read again.
       await pressAt(page, 1300, 700);
       await page.click('.card .take-off');
@@ -578,7 +589,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await openMap(page, PLAN);
       const g = (await pinsDrawn(page))[0];
       const gus = keelPinOf(keel, PLAN, GUS);
-      check(L('Back with a write in flight: the write is not stopped, and the board opened again draws it landed, solid'), during.saving.length === 1 && gus.x === 700 && gus.y === 400 && g.x === 700 && g.y === 400 && (await board(page)).saving.length === 0 && !(await board(page)).status, JSON.stringify({ during: during.saving, gus: [gus.x, gus.y], g }));
+      check(L('Back with a write in flight: the write is not stopped, and the board opened again draws it landed, solid'), during.saving.length === 1 && near(gus, 700, 400) && g.x === gus.x && g.y === gus.y && (await board(page)).saving.length === 0 && !(await board(page)).status, JSON.stringify({ during: during.saving, gus: [gus.x, gus.y], g }));
       await ctx.close();
     });
 

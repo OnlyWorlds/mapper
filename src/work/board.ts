@@ -544,7 +544,7 @@ export class Board {
     }
     this.w.store.put('pin', [row]);
     if (landedIf(row)) return;
-    this.undo.dropPin(pinId);
+    // Not landed: Undo keeps its entries, and refuses them unsent if the read shows another hand's seq.
     this.say(NOT_CONFIRMED_LINE);
   }
 
