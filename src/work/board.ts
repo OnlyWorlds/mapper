@@ -1303,7 +1303,7 @@ export class Board {
       else if ('lost' in got) {
         this.busy.add(id);
         this.unsettled.push({ pin: id, name: said, notDone: 'made', unsettled: true, drop: () => this.busy.delete(id), run: async () => settle(await this.settleCreate('relation', a, null)) });
-        this.say(`The save of ${said} was not confirmed, and OnlyWorlds could not be reached to check. Press Try again to check.`, true);
+        this.say(`The save of the Relation ${n} was not confirmed, and OnlyWorlds could not be reached to check. Press Try again to check.`, true);
       } else this.say(this.trouble(got.refused, said, 'made'));
     };
     this.enqueue({ pin: id, name: said, notDone: 'made', drop: () => this.busy.delete(id), run: async () => settle(await this.create('relation', a)) });
