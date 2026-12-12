@@ -1628,6 +1628,7 @@ export class App {
     const status: MapStatus = { progress: null, long: null, wait: null, failure: null, drawing: null, notes, count: null, about };
     const push = () => {
       status.progress = progressLine(steps);
+      status.read = { pins: steps[0].state === 'done', zones: steps[2].state === 'done', stopped: steps.some((st) => st.state === 'failed') };
       if (gen === this.gen) mv.setStatus({ ...status });
     };
     ws.onWait = (l) => {

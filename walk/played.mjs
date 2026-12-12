@@ -1085,6 +1085,71 @@ for (const [vp, opts] of [
     check(`${vp} Try again completes the map`, (await mapper(() => window.__mapper.scene.counts.zones)) > 0 && (await page.locator('.status .failure').count()) === 0);
   });
 
+  // A read held on a 429 while the List is open: until every read has landed no row says it cannot be
+  // seen and the count line says it is partial; once the read goes on, the rows and the counts mend.
+  await section('readwait', async () => {
+    faults.push({ match: `/marker/?limit=1000&map=${M_LAYOUT}`, answer: json(429, { error: { code: 'rate_limited', message: 'Too many requests.' } }, { 'RateLimit-Reset': '4' }) });
+    await page.goto(`${site.url}/?world=${M}&map=${M_LAYOUT}&view=flat`);
+    await page.waitForSelector('.status .wait');
+    await page.click('.tools button:text-is("List")');
+    await page.waitForSelector('.list-rows .row-name');
+    const read = () => page.evaluate(() => {
+      const names = [...document.querySelectorAll('.list-rows .row-name')].map((e) => e.textContent);
+      return { waiting: !!document.querySelector('.status .wait'), complete: window.__mapper.scene?.complete ?? null, counts: document.querySelector('.status .counts')?.textContent ?? null, rows: names.length, notYet: names.filter((n) => n === 'Not read yet').length, unseen: names.filter((n) => n === 'An element this reader cannot see').length };
+    });
+    const during = await read();
+    check(`${vp} while a read waits on a 429, every unread row says "Not read yet", none "cannot see"`, during.waiting && during.complete === false && during.rows > 0 && during.notYet === during.rows && during.unseen === 0, JSON.stringify(during));
+    check(`${vp} while a read waits on a 429, the count line says it is partial, never 0 zones or 0 link lines`, during.waiting && /^\d[\d,]* pins? (so far )?· zones and links still being read$/.test(during.counts ?? '') && !/\b0 (zones|link lines)\b/.test(during.counts ?? ''), String(during.counts));
+    await snap('read-wait');
+    await complete();
+    await page.waitForTimeout(300);
+    const after = await read();
+    const counts = await mapper(() => window.__mapper.scene.counts);
+    check(`${vp} once the read goes on after the wait, the rows mend: named, none "Not read yet"`, !after.waiting && after.complete && after.rows === during.rows && after.notYet === 0 && after.unseen === 0, JSON.stringify(after));
+    check(`${vp} once the read goes on after the wait, the count line counts everything`, after.counts === `${counts.pins} pins · ${counts.zones} zones · ${counts.elements} elements · ${counts.lines} link lines` && counts.zones > 0 && counts.lines > 0, String(after.counts));
+  });
+
+  // A pressed Pin's name in the 3D view never runs under the card (nor any name under it, or under
+  // the zoom column): on a phone turned on its side, upright, and a desk window as narrow, pressed
+  // at Pins across the view, the card closed between presses.
+  await section('nameclear', async () => {
+    const sizes = phone ? [[844, 390], [390, 844]] : [[844, 390]];
+    for (const [w, h] of sizes) {
+      const tag = `${w}x${h}${phone ? ' touch' : ''}`;
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto(`${site.url}/?world=${M}&map=${M_LAYOUT}`);
+      await complete();
+      await page.waitForFunction(() => window.__mapper.view3d?.state === 'on', null, { timeout: 20_000 });
+      await page.waitForTimeout(600);
+      const under = () => page.evaluate(() => {
+        const boxes = [document.querySelector('.panel'), document.querySelector('.zoom')].filter((e) => e && !e.hidden).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+        const cut = (r) => boxes.some((b) => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top);
+        const spans = [...document.querySelectorAll('.labels3d .label3d')];
+        const lit = spans.filter((s) => s.classList.contains('on')).map((s) => { const r = s.getBoundingClientRect(); return { text: s.textContent, left: Math.round(r.left), right: Math.round(r.right), cut: cut(r), out: r.left < 0 || r.right > innerWidth }; });
+        return { names: spans.length, under: spans.filter((s) => cut(s.getBoundingClientRect())).map((s) => s.textContent), lit, card: !document.querySelector('.card')?.hidden };
+      });
+      const seen = [];
+      for (const q of [0.45, 0.55, 0.65, 0.75, 0.85]) {
+        const pts = await page.evaluate(() => {
+          const top = document.querySelector('.mapview .top')?.getBoundingClientRect().bottom ?? 0;
+          return window.__mapper.pins().map((p) => ({ id: p.id, at: window.__mapper.screenOf(p.id) })).filter((p) => p.at && p.at.x > 30 && p.at.x < innerWidth - 30 && p.at.y > top + 30 && p.at.y < innerHeight - 30).sort((a, b) => a.at.x - b.at.x);
+        });
+        if (!pts.length) break;
+        const p = pts[Math.min(pts.length - 1, Math.floor(q * pts.length))];
+        await press(p.at.x, p.at.y);
+        await page.waitForTimeout(900);
+        const u = await under();
+        if (u.card) seen.push({ at: Math.round(p.at.x), ...u });
+        if (await page.locator('.card .close').count()) await page.click('.card .close');
+        await page.waitForTimeout(500);
+      }
+      const bad = seen.filter((s) => s.under.length || s.lit.some((l) => l.cut || l.out));
+      check(`${vp} ${tag}: in 3D no name runs under the card or the zoom column after a press, the pressed Pin's own name drawn whole beside it (${seen.length} presses, ${seen.filter((s) => s.lit.length).length} with the pressed name drawn)`, seen.length >= 3 && seen.filter((s) => s.lit.length).length >= 3 && bad.length === 0, JSON.stringify(bad.length ? bad : seen).slice(0, 600));
+      await snap(`nameclear-${w}`);
+    }
+    await page.setViewportSize(opts.viewport);
+  });
+
   // 8. A stranger's text stays text; a picture on http is not drawn.
   await section('8', async () => {
     await page.goto(`${site.url}/?world=${H}`);

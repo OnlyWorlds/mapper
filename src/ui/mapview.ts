@@ -20,7 +20,7 @@ import { placeLabels, type Placed } from '../core/labels';
 import { byName } from '../core/rows';
 import type { Scene } from '../core/scene';
 import type { ElementInfo, Item, ItemKind, LabelItem, LineItem, PinItem, Row, ZoneItem } from '../core/types';
-import { countsLine, elementsLine, outLine, plural } from '../core/words';
+import { countsLine, elementsLine, NOT_READ_YET, NOT_SEEN, outLine, partialCountsLine, plural, type ReadSoFar } from '../core/words';
 import { Picture } from '../view/picture';
 import { readTheme, Renderer, type Theme } from '../view/render';
 import type { Surface3D } from '../view/three3d';
@@ -51,6 +51,8 @@ export interface MapStatus {
   count: { text: string; cls: string; retry?: () => void } | null;
   /** How the picture was made, for a person who asks: said under the List, never over the map. */
   about?: string[];
+  /** How far the Map's reads have come, for the count line while they have not all landed. */
+  read?: ReadSoFar;
 }
 
 interface Stats {
@@ -958,9 +960,28 @@ export class MapView implements ModeHost {
       } else [sx, sy] = toScreen(this.camera!, this.view, a.x, a.y);
       cands.push({ anchor: a.id, text: (it as LabelItem).text, sx, sy, gap });
     }
+    // A selected Pin's name is placed first, so a pressed Pin keeps its name beside it whatever outranks it.
+    if (this.selection.size) cands.sort((a, b) => Number(this.selection.has(b.anchor)) - Number(this.selection.has(a.anchor)));
     const max = Math.min(40, Math.max(8, Math.floor((this.view.w * this.view.h) / 24000)));
-    this.labels = placeLabels(cands, (t) => this.renderer.measure(t, this.theme), { w: this.view.w, h: this.view.h, max, font: 12, gap: 8 });
+    this.labels = placeLabels(cands, (t) => this.renderer.measure(t, this.theme), { w: this.view.w, h: this.view.h, max, font: 12, gap: 8, avoid: this.overBoxes() });
     this.invalidate();
+  }
+
+  /**
+   * The page's boxes over the map that a name must not run under: the open card, sheet or List, and
+   * the zoom column. A pressed Pin is kept clear of them by the camera; its name, by its side.
+   */
+  private overBoxes(): number[][] {
+    const root = this.root.getBoundingClientRect();
+    const out: number[][] = [];
+    const add = (el: HTMLElement | null) => {
+      if (!el || el.hidden) return;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) out.push([r.left - root.left, r.top - root.top, r.right - root.left, r.bottom - root.top]);
+    };
+    add(this.els.panel);
+    add(this.root.querySelector<HTMLElement>('.zoom'));
+    return out;
   }
 
   /** How many device pixels wide a picture is shown now: at the camera, or across the view before one. */
@@ -996,7 +1017,8 @@ export class MapView implements ModeHost {
     clear(box);
     const line = (text: string, cls = '') => box.append(h('p', { class: cls }, text));
     const s = this.scene;
-    if (s) line(this.unsaved ? elementsLine(s.counts) : countsLine(s.counts), 'counts');
+    // Until every read has landed the count line says it is partial: a Zone or a link not read yet is not none.
+    if (s) line(this.unsaved ? elementsLine(s.counts) : s.complete ? countsLine(s.counts) : partialCountsLine(s.counts, this.status.read ?? { pins: false, zones: false, stopped: false }), 'counts');
     if (this.line3d) {
       const l = this.line3d;
       if (l.retry) box.append(h('p', { class: `${l.cls} line3d`, role: 'alert' }, l.text + ' ', button(l.retry, () => this.retry3d(l.how === 'reload'), { class: 'retry' })));
@@ -1098,7 +1120,15 @@ export class MapView implements ModeHost {
       return n ?? 'A pin that places nothing';
     }
     const info = this.host.infoOf(element);
-    return info.name ?? 'An element this reader cannot see';
+    return info.name ?? this.unnamed();
+  }
+
+  /**
+   * An element with no name read: "Not read yet" while the Map's reads have not all landed (its body
+   * may be in a read still to come), and "cannot see" only once they have and it was not served.
+   */
+  private unnamed(): string {
+    return this.unsaved || this.scene?.complete ? NOT_SEEN : NOT_READ_YET;
   }
 
   itemWords(id: string): string {
@@ -1175,6 +1205,8 @@ export class MapView implements ModeHost {
     const open = this.selection.size > 0 || this.listOpen;
     this.els.panel.hidden = !open;
     this.root.classList.toggle('panel-open', open);
+    // The names are placed again around the card as it now stands (opened, closed, or grown).
+    this.scheduleRest(0);
     if (this.clearPending) {
       this.clearPending = false;
       this.keepClear();
@@ -1265,7 +1297,7 @@ export class MapView implements ModeHost {
         name?.focus({ preventScroll: true });
       }, { class: 'details' });
       card.append(h('div', { class: 'peek-bar' },
-        h('h2', { class: 'peek-name' }, info.name ?? 'An element this reader cannot see', h('span', { class: 'type' }, ` · ${typeName(type)}`)),
+        h('h2', { class: 'peek-name' }, info.name ?? this.unnamed(), h('span', { class: 'type' }, ` · ${typeName(type)}`)),
         details,
         button('Close', () => this.closeCard(), { class: 'close' })));
       this.showPanel();
@@ -1298,7 +1330,7 @@ export class MapView implements ModeHost {
     const pins = mine.filter((i): i is PinItem => i.kind === 'pin');
     const zones = mine.filter((i): i is ZoneItem => i.kind === 'zone');
     const type = info.type ?? pins[0]?.elementType ?? (zones.length ? 'zone' : null);
-    const name = h('h2', { class: 'el-name' }, info.name ?? 'An element this reader cannot see');
+    const name = h('h2', { class: 'el-name' }, info.name ?? this.unnamed());
     const block = h('div', { class: 'block' }, name, h('p', { class: 'type' }, typeName(type)));
     if (info.name && type) {
       try {
@@ -1375,7 +1407,7 @@ export class MapView implements ModeHost {
       const info = this.host.infoOf(el);
       const type = info.type ?? (first.kind === 'pin' ? first.elementType : 'zone');
       const where = first.kind === 'pin' ? `${first.x}, ${first.y}` : first.shape === 'line' ? 'a line' : 'an area';
-      return { el, name: info.name ?? 'An element this reader cannot see', type, where: this.unsaved ? null : where };
+      return { el, name: info.name ?? this.unnamed(), type, where: this.unsaved ? null : where };
     });
     rows.sort((a, b) => byName(a.name, b.name));
     // How the picture was made first, so it is in reach however many rows follow.

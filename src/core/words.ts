@@ -50,7 +50,30 @@ export function countsLine(c: Scene['counts']): string {
   return [plural(c.pins, 'pin'), plural(c.zones, 'zone'), plural(c.elements, 'element'), plural(c.lines, 'link line')].join(' · ');
 }
 
-/** An unsaved picture has no Pins or Zones of its own: its elements and link lines only. */
+/** How far a Map's reads have come: its Pins all read, its Zones all read, a read stopped by a failure. */
+export interface ReadSoFar {
+  pins: boolean;
+  zones: boolean;
+  stopped: boolean;
+}
+
+/** The element's name until its body is read, and once every read has landed and it was not served. */
+export const NOT_READ_YET = 'Not read yet';
+export const NOT_SEEN = 'An element this reader cannot see';
+
+/**
+ * The count line while a Map's reads have not all landed: only what is counted whole is said as a
+ * count, and the rest is said as still being read (or not read yet, when a failure stopped the read).
+ * Zones come with their own read; elements are known once Pins and Zones are; link lines only at the end.
+ */
+export function partialCountsLine(c: Scene['counts'], so: ReadSoFar): string {
+  const rest = so.stopped ? 'not read yet' : 'still being read';
+  if (!so.pins) return `${plural(c.pins, 'pin')} so far · zones and links ${rest}`;
+  if (!so.zones) return `${plural(c.pins, 'pin')} · zones and links ${rest}`;
+  return [plural(c.pins, 'pin'), plural(c.zones, 'zone'), plural(c.elements, 'element'), `links ${rest}`].join(' · ');
+}
+
+/** An unsaved layout has no Pins or Zones of its own: its elements and link lines only. */
 export function elementsLine(c: Scene['counts']): string {
   return [plural(c.elements, 'element'), plural(c.lines, 'link line')].join(' · ');
 }

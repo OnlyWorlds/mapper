@@ -1,6 +1,7 @@
 // Labels where they fit: the candidates in the list's order (most linked first, ties by name),
-// placed greedily in screen space, at most `max`, none over another, chosen again only when the
-// camera rests.
+// placed greedily in screen space, at most `max`, none over another and none under the page's own
+// boxes over the map (the card or the List, the zoom column), chosen again when the camera rests
+// and when those boxes open, close or change size.
 import type { PlacedLabel } from './hit';
 
 export interface LabelCandidate {
@@ -21,6 +22,11 @@ export interface PlaceOptions {
   font: number;
   /** The gap between the point and the text. */
   gap: number;
+  /**
+   * Boxes over the map, [x0, y0, x1, y1] in the same CSS pixels: a name never runs under one. A name
+   * whose right side would reach one sits on its point's left; when neither side is clear it is left out.
+   */
+  avoid?: readonly (readonly number[])[];
 }
 
 export interface Placed extends PlacedLabel {
@@ -46,6 +52,7 @@ export function placeLabels(cands: readonly LabelCandidate[], measure: (text: st
     for (const [rect, side] of [[right, 'right'], [left, 'left']] as const) {
       if (rect[0] < 0 || rect[2] > o.w || rect[1] < 0 || rect[3] > o.h) continue;
       if (out.some((p) => overlaps(p.rect, rect))) continue;
+      if (o.avoid?.some((b) => overlaps(b, rect))) continue;
       out.push({ anchor: c.anchor, text: c.text, rect, side });
       break;
     }
