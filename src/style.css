@@ -337,8 +337,20 @@ button.signin:hover { border-color: var(--text); }
 button.quiet.danger:hover, button.quiet.danger:focus-visible { color: var(--error); }
 .take-off-row { margin: 0.4rem 0; }
 .take-off-row .hint { margin-left: 0.2rem; }
+/* Sketches (page memory only) and a line between two elements. */
+.board-bar .saves button.new-sketch { min-height: 1.9rem; }
+.sketch-ask { position: absolute; z-index: 6; }
+.sketch-ask input { font: inherit; width: 13rem; min-height: 2.1rem; padding: 0.25rem 0.45rem; border: 1px dashed var(--accent); border-radius: 6px; background: var(--surface); color: inherit; }
+.type-rows, .link-targets { max-height: 40vh; overflow: auto; }
+.type-filter, .link-filter, .offer-filter, .relation-name { flex: 1; min-width: 0; }
+.link-box h4.offer-head { font-size: 0.85rem; margin: 0.6rem 0 0.2rem; color: var(--muted); font-weight: 600; }
+.offer-row { margin: 0 0 0.25rem; }
+.offer-row .mark { margin: 0.1rem 0 0.2rem 0.5rem; font-size: 0.85rem; color: var(--muted); }
+.offer.linked { opacity: 0.75; }
+.board-made:empty { display: none; }
 @media (max-width: 640px) {
   .board-rows { max-height: 28vh; }
+  .type-rows, .link-targets { max-height: 24vh; }
   .board-bar .saves span { font-size: 0.8rem; }
 }
 

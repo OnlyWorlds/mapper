@@ -14,11 +14,13 @@
 // or a Try again. The first Pin write that meets a world's PIN is held, drawn as saving, with the
 // queue behind it, until the PIN is typed and checked once by `/me`; then the same act is sent
 // again. New map is never held: its 401 wrote nothing, so its form asks for the PIN in place.
-import { OwApiError, OwPreconditionFailedError, OwProposedError } from '@onlyworlds/sdk';
+import { fieldLabel, OwApiError, OwPreconditionFailedError, OwProposedError } from '@onlyworlds/sdk';
 import {
+  clampDrop, holderGoneWords, LINK_PROPOSAL_LINE, madeGoneWords, madeMapGoneWords, madeNotPlacedWords, notMadeWords, oldGoneWords, otherGoneWords, relationMadeWords, sketchesDroppedWords, staysWords, tooManyLinksWords, type Sketch,
   elementGoneWords, elsewhereWords, goneWords, KEY_NOT_MADE_LINE, KEY_REFUSED_LINE, keyWords, leftWords, MAP_LOST_LINE, MAP_NEEDS_PIN_LINE, mapGoneWords, NO_NAME, NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PAGE_ERROR_LINE,
   PIN_ASK_LINE, PIN_CANCELLED_LINE, PIN_PERSON_ASK_LINE, PIN_REQUIRED_LINE, PIN_WRONG_LINE, pinWallWords, PROPOSAL_LINE, refusalWords, SIGN_IN_AGAIN_LINE, undoAllowed, UndoStack, type NotDone, type UndoEntry,
 } from '../core/board';
+import { holdsLink, type Offer, type RelationPlan } from '../core/link';
 import { linkId, str } from '../core/rows';
 import { seqOf, type WorldStore } from '../core/store';
 import type { Row } from '../core/types';
@@ -31,6 +33,8 @@ export interface BoardWorld {
   /** The element page's cache, by `type:id` and `:id`. */
   elements: Map<string, unknown>;
   meta: { counts?: { types?: Record<string, unknown> } | null };
+  /** The elements list's rows, by type, as read: an element made here joins it, one gone leaves it. */
+  lists?: Map<string, Row[]>;
 }
 
 export interface BoardOptions {
@@ -168,6 +172,21 @@ export class Board {
   private endedLine: string | null = null;
   /** The act on the wire waits for its key to be made: an end now drops it unsent, and counts it. */
   private preparing = false;
+  /** Sketches by Map: page memory only, never sent and never stored. Kept with the world's state. */
+  readonly sketches = new Map<string, Sketch[]>();
+  /** The note beside the first sketch has been said in this world. */
+  sketchNoteSaid = false;
+  /** A promote's element not yet answered, by id: its Pin draws its name meanwhile. */
+  readonly draftBodies = new Map<string, Row>();
+  /** Links being written, by `holder:field`: drawn hollow between the two until they land. */
+  readonly linkDrafts = new Map<string, { holder: string; other: string }>();
+  /** Maps the board knows are gone (a refusal named them): a promote there sends nothing. */
+  readonly mapsGone = new Set<string>();
+  /** A promote's element made but not placed: its words, and where Place it puts it (none after a sign-out or a Map gone). */
+  madeLine: { words: string; place: { mapId: string; el: { id: string; type: string; name: string }; x: number; y: number } | null } | null = null;
+  private madeShown = false;
+  /** The open board page reads its Map's Pins again (an element left the world and keel cleared Pins that named it). */
+  rereadPins: (() => void) | null = null;
 
   constructor(
     readonly client: WriteClient,
@@ -211,6 +230,11 @@ export class Board {
     return this.running || this.queue.length > 0 || this.held !== null || this.unsettled.length > 0;
   }
 
+  /** Leaving the world would lose something: a write not confirmed, or a sketch (kept in page memory only). */
+  get holdsOnLeave(): boolean {
+    return this.unconfirmed || this.sketchCount() > 0;
+  }
+
   /** What is unconfirmed now, by kind: the leave dialog says each. */
   pending(): Pending {
     const held = this.held ? 1 + this.queue.filter((a) => !a.unsettled).length : 0;
@@ -237,6 +261,8 @@ export class Board {
       if (!a.unsettled) dropped++;
       this.dropOrKeep(a, 'pin');
     }
+    // Leaving the world leaves its sketches (the dialog said so).
+    this.sketches.clear();
     // Said where the board is drawn again (a Leave that lands back on this world); kept creates keep Try again.
     if (dropped) this.say(leftWords(dropped), this.unsettled.length > 0);
     this.changed();
@@ -257,6 +283,11 @@ export class Board {
     return this.off === null && this.endedLine === null;
   }
 
+  /** Whether the board takes acts now (its presses are on). */
+  get takesActs(): boolean {
+    return this.open_;
+  }
+
   /** The seq the store holds for a Pin now: what a person acting on it now has seen. */
   seen(pinId: string): number | null {
     return seqOf(this.w.store.get(pinId));
@@ -267,6 +298,12 @@ export class Board {
     this.opening++;
     this.undo.clear();
     if (this.statusShown) this.say(null);
+    if (this.madeShown) this.madeLine = null;
+  }
+
+  /** The made-but-not-placed line was drawn: the next opening need not keep it. */
+  madeSeen(): void {
+    if (this.madeLine) this.madeShown = true;
   }
 
   /** The board's page was left: Undo is emptied; a word not yet seen stays for the next opening. */
@@ -749,11 +786,11 @@ export class Board {
     const pinId = e.pin;
     const own = this.ownSeq.get(pinId);
     const now = this.w.store.get(pinId);
-    const notDone: NotDone = e.act === 'place' ? 'taken off' : 'undone';
+    const notDone: NotDone = e.act === 'place' || e.act === 'promote' ? 'taken off' : 'undone';
     if (!now || !undoAllowed(seqOf(now), own)) {
       // Someone wrote since (or it is gone): refused without sending, said as a 412 is.
       this.undo.dropPin(pinId);
-      this.say(now ? elsewhereWords(e.name, notDone) : goneWords(e.name));
+      this.say(now ? elsewhereWords(e.name, notDone) : e.act === 'link' ? holderGoneWords(e.name, true) : goneWords(e.name));
       this.changed();
       return false;
     }
@@ -761,6 +798,9 @@ export class Board {
     const was = own ?? null;
     this.busy.add(pinId);
     this.say(null);
+    if (e.act === 'link' && e.link) return this.undoLink(e, was), true;
+    // A promote's undo takes back its Pin only: the element stays in the world, and is said to.
+    const after = e.act === 'promote' ? () => this.say(staysWords(e.name)) : undefined;
     if (e.act === 'move' && e.from) {
       const back = e.from;
       this.drafts.set(pinId, { ...now, x: back.x, y: back.y });
@@ -779,7 +819,7 @@ export class Board {
       name: e.name,
       notDone: 'taken off',
       drop: () => this.done(pinId),
-      run: () => this.guard(pinId, () => this.deletePin(pinId, was, e.name, 'taken off', () => undefined)),
+      run: () => this.guard(pinId, () => this.deletePin(pinId, was, e.name, 'taken off', () => undefined, after)),
     });
     return true;
   }
@@ -788,10 +828,10 @@ export class Board {
    * At send time: the seq seen at the act, refused without sending when the store moved past it
    * (another hand wrote since, and a read brought it in). Answers the seq to send, or null (said).
    */
-  private sendable(pinId: string, was: number | null, name: string, notDone: NotDone): number | null {
+  private sendable(pinId: string, was: number | null, name: string, notDone: NotDone, gone: (name: string) => string = goneWords): number | null {
     const row = this.w.store.get(pinId);
     if (!row) {
-      this.say(goneWords(name));
+      this.say(gone(name));
       return null;
     }
     const now = seqOf(row);
@@ -831,12 +871,13 @@ export class Board {
   }
 
   /** A delete tied to the seq seen at the act. 204 (the Pin gone, or gone already) takes it out. */
-  private async deletePin(pinId: string, was: number | null, name: string, notDone: NotDone, onRefused: () => void): Promise<void> {
+  private async deletePin(pinId: string, was: number | null, name: string, notDone: NotDone, onRefused: () => void, onDone?: () => void): Promise<void> {
     const ifMatch = this.sendable(pinId, was, name, notDone);
     if (ifMatch === null) return;
     try {
       await this.client.delete('pin', pinId, ifMatch);
       this.pinGone(pinId);
+      onDone?.();
     } catch (e) {
       if (e instanceof OwPreconditionFailedError) {
         if (e.current) this.w.store.put('pin', [e.current as Row]);
@@ -848,7 +889,7 @@ export class Board {
         return this.say(goneWords(name));
       }
       // Gone when read: the take out landed. Still there: it did not.
-      if (e instanceof LostAnswer || isGateway(e)) return this.settleLost(pinId, name, () => false, true);
+      if (e instanceof LostAnswer || isGateway(e)) return this.settleLost(pinId, name, () => false, true, onDone);
       onRefused();
       this.say(this.trouble(e, name, notDone));
     }
@@ -859,7 +900,7 @@ export class Board {
    * the act landed (a move's x and y as sent; a take out answered 404 or 410), it counts as landed.
    * "The map shows what OnlyWorlds has now" is said only when that read came back.
    */
-  private async settleLost(pinId: string, name: string, landedIf: (row: Row) => boolean, deleting = false): Promise<void> {
+  private async settleLost(pinId: string, name: string, landedIf: (row: Row) => boolean, deleting = false, onDeleted?: () => void): Promise<void> {
     let row: Row;
     try {
       row = await this.client.get('pin', pinId);
@@ -867,6 +908,7 @@ export class Board {
       if (isApi(e, 404) || isApi(e, 410)) {
         this.pinGone(pinId, isApi(e, 410) ? goneSeq(e) : null);
         if (!deleting) this.say(goneWords(name));
+        else onDeleted?.();
         return;
       }
       return this.say(NOT_CONFIRMED_UNREAD_LINE);
@@ -875,6 +917,397 @@ export class Board {
     if (landedIf(row)) return;
     // Not landed: Undo keeps its entries, and refuses them unsent if the read shows another hand's seq.
     this.say(NOT_CONFIRMED_LINE);
+  }
+
+  // ---- sketches: page memory only, never sent, never stored
+
+  /** This Map's sketches (a copy). */
+  sketchesOn(mapId: string): Sketch[] {
+    return [...(this.sketches.get(mapId) ?? [])];
+  }
+
+  /** Every sketch in this world. */
+  sketchCount(): number {
+    let n = 0;
+    for (const l of this.sketches.values()) n += l.length;
+    return n;
+  }
+
+  /** A sketch made at a point of the frame (rounded and clamped already). An empty name makes nothing. */
+  addSketch(mapId: string, name: string, x: number, y: number): Sketch | null {
+    const n = name.trim();
+    if (!n || !this.open_ || this.mapsGone.has(mapId)) return null;
+    const s: Sketch = { id: crypto.randomUUID(), name: n, x, y };
+    this.sketches.set(mapId, [...(this.sketches.get(mapId) ?? []), s]);
+    this.changed();
+    return s;
+  }
+
+  /** A sketch moved (no write). */
+  moveSketch(mapId: string, id: string, x: number, y: number): void {
+    const s = this.sketches.get(mapId)?.find((k) => k.id === id);
+    if (!s) return;
+    s.x = x;
+    s.y = y;
+    this.changed();
+  }
+
+  /** A sketch deleted (no write, no undo). */
+  deleteSketch(mapId: string, id: string): void {
+    const l = this.sketches.get(mapId);
+    if (!l) return;
+    this.sketches.set(mapId, l.filter((k) => k.id !== id));
+    this.changed();
+  }
+
+  /** This Map's sketches dropped, said once with why. Answers how many. */
+  dropSketches(mapId: string, why: 'board' | 'gone' | 'writer'): number {
+    const n = this.sketches.get(mapId)?.length ?? 0;
+    this.sketches.delete(mapId);
+    if (n) {
+      this.say(sketchesDroppedWords(n, why));
+      this.changed();
+    }
+    return n;
+  }
+
+  /** The board learned its Map is gone: no promote there sends anything, and its sketches go. */
+  mapGone(mapId: string): number {
+    this.mapsGone.add(mapId);
+    const n = this.sketches.get(mapId)?.length ?? 0;
+    this.sketches.delete(mapId);
+    return n;
+  }
+
+  // ---- a sketch made an element, then placed (two writes, the second only once the first landed)
+
+  /**
+   * Make it an element: the element first (`create(type, { id, name })`), then, once it has landed,
+   * its Pin at the sketch's place (B4's body), each with its id and key minted now. The disc wears the
+   * saving look until both landed. Answers whether the act was taken.
+   */
+  promote(mapId: string, sketchId: string, type: string, frame: { w: number; h: number }): boolean {
+    if (!this.open_) return false;
+    const sketch = this.sketches.get(mapId)?.find((k) => k.id === sketchId);
+    if (!sketch) return false;
+    if (this.mapsGone.has(mapId)) {
+      this.dropSketches(mapId, 'gone');
+      return false;
+    }
+    const name = sketch.name;
+    const [x, y] = clampDrop(sketch.x, sketch.y, frame);
+    const elId = crypto.randomUUID();
+    const pinId = crypto.randomUUID();
+    const a1: CreateAttempt = { id: elId, key: crypto.randomUUID(), body: { id: elId, name } };
+    const a2: CreateAttempt = { id: pinId, key: crypto.randomUUID(), body: { id: pinId, name, map: mapId, element_type: type, element_id: elId, x, y } };
+    const opening = this.opening;
+    const el = { id: elId, type, name };
+    this.sketches.set(mapId, (this.sketches.get(mapId) ?? []).filter((k) => k.id !== sketchId));
+    this.drafts.set(pinId, { ...a2.body, id: pinId, type: 'pin' });
+    this.draftBodies.set(elId, { id: elId, type, name });
+    this.busy.add(elId);
+    this.busy.add(pinId);
+    this.say(null);
+    /** Nothing was made: the sketch comes back where it was, with its name. */
+    const backToSketch = () => {
+      this.drafts.delete(pinId);
+      this.draftBodies.delete(elId);
+      this.busy.delete(pinId);
+      this.busy.delete(elId);
+      this.sketches.set(mapId, [...(this.sketches.get(mapId) ?? []), sketch]);
+    };
+    /** The element is in the world and not on this map: the disc leaves, the line says so. */
+    const madeNotPlaced = (words: string, place: boolean) => {
+      this.done(pinId);
+      this.madeLine = { words, place: place ? { mapId, el, x, y } : null };
+      this.madeShown = false;
+    };
+
+    const settle2 = (got: CreateResult): void => {
+      if ('row' in got) {
+        this.count(mapId, 1);
+        // The half act is never on Undo; the whole one is, and its undo takes back the Pin only.
+        this.landed(pinId, got.row, { act: 'promote', pin: pinId, name }, opening);
+        this.done(pinId);
+      } else if ('gone' in got) {
+        this.w.store.remove(pinId, got.gone);
+        this.done(pinId);
+        this.say(goneWords(name));
+      } else if ('lost' in got) {
+        // Stage 1's unsettled create: drawn saving, settled at the next act or a Try again, never sent twice.
+        this.unsettled.push({ pin: pinId, name, notDone: 'saved', unsettled: true, drop: () => this.done(pinId), run: async () => settle2(await this.settleCreate('pin', a2, null)) });
+        this.say(`The save of ${name} was not confirmed, and OnlyWorlds could not be reached to check. It stays drawn as saving until it is: press Try again.`, true);
+      } else {
+        const e = got.refused;
+        if ((e instanceof OwApiError && e.code === 'invalid_link' && e.param === 'map') || isApi(e, 404) || isApi(e, 410)) {
+          const n = this.mapGone(mapId);
+          madeNotPlaced(madeMapGoneWords(name), false);
+          if (n) this.say(sketchesDroppedWords(n, 'gone'));
+          return;
+        }
+        // The PIN holds the act (thrown); a key not taken is forgotten. The line is the promote's own.
+        this.trouble(e, name, 'saved');
+        madeNotPlaced(madeNotPlacedWords(name), true);
+      }
+    };
+    const step2: Act = {
+      pin: pinId,
+      name,
+      notDone: 'saved',
+      // Dropped unsent after the element landed: a sign-out can place nothing; anything else offers Place it.
+      drop: () => madeNotPlaced(madeNotPlacedWords(name, this.endedLine !== null), this.endedLine === null),
+      run: async () => settle2(await this.create('pin', a2)),
+    };
+
+    const settle1 = (got: CreateResult): void => {
+      if ('row' in got) {
+        this.elementMade(type, got.row);
+        const seq = seqOf(got.row);
+        if (seq !== null) this.ownSeq.set(elId, seq);
+        this.draftBodies.delete(elId);
+        this.busy.delete(elId);
+        if (this.mapsGone.has(mapId)) return madeNotPlaced(madeMapGoneWords(name), false);
+        // Step 2 is queued only now, next in line.
+        this.queue.unshift(step2);
+      } else if ('gone' in got) {
+        backToSketch();
+        this.say(madeGoneWords(name));
+      } else if ('lost' in got) {
+        this.unsettled.push({ pin: elId, name, notDone: 'made', unsettled: true, drop: () => (this.done(pinId), this.done(elId), this.draftBodies.delete(elId)), run: async () => settle1(await this.settleCreate(type, a1, null)) });
+        this.say(`The save of ${name} was not confirmed, and OnlyWorlds could not be reached to check. It stays drawn as saving until it is: press Try again.`, true);
+      } else {
+        const e = got.refused;
+        // trouble() throws for the PIN: the act is held, the disc saving. A plain refusal makes nothing.
+        const plain = e instanceof OwApiError && e.status >= 400 && e.status < 500 && ![401, 403, 429].includes(e.status);
+        const words = plain ? notMadeWords(name) : this.trouble(e, name, 'made');
+        backToSketch();
+        this.say(words);
+      }
+    };
+    this.enqueue({
+      pin: elId,
+      name,
+      notDone: 'made',
+      // Dropped unsent (a PIN not given, no key made): nothing was written, it is a sketch again.
+      drop: () => backToSketch(),
+      run: async () => settle1(await this.create(type, a1)),
+    });
+    return true;
+  }
+
+  /** Place it: a promote's element made but not placed, placed at the sketch's old place (its own act). */
+  placeMade(): string {
+    const m = this.madeLine;
+    if (!m?.place) return '';
+    this.madeLine = null;
+    return this.place(m.place.mapId, m.place.el, m.place.x, m.place.y);
+  }
+
+  /** An element made here: the store, the elements list and the world's counts learn it. */
+  private elementMade(type: string, row: Row): void {
+    this.w.store.put(type, [row]);
+    const list = this.w.lists?.get(type);
+    if (list && !list.some((r) => r.id === row.id)) list.push(row);
+    const types = this.w.meta.counts?.types;
+    if (types && typeof types[type] === 'number') types[type] = (types[type] as number) + 1;
+  }
+
+  /**
+   * An element keel says is gone (`invalid_link` naming it, a 404 or 410 on it): out of the store, the
+   * element page's cache and the elements list (never the Pin counts), and the open Map's Pins are read
+   * again, since keel cleared every Pin that named it. No retry meets the same refusal.
+   */
+  private elementGone(id: string, seq: number | null = null): void {
+    const type = this.w.store.typeOf(id);
+    this.w.store.remove(id, seq);
+    for (const k of [...this.w.elements.keys()]) if (k.endsWith(`:${id}`)) this.w.elements.delete(k);
+    if (type) {
+      const list = this.w.lists?.get(type);
+      if (list) {
+        const i = list.findIndex((r) => r.id === id);
+        if (i >= 0) list.splice(i, 1);
+      }
+    }
+    this.undo.dropPin(id);
+    this.ownSeq.delete(id);
+    this.rereadPins?.();
+  }
+
+  // ---- a line between two elements
+
+  /** An element's name as the store has it, for the words. */
+  private nameOf(id: string): string {
+    return str(this.w.store.get(id), 'name') ?? NO_NAME;
+  }
+
+  /**
+   * A link chosen from the offer: written on the element that holds the field, tied to the seq the
+   * store has for it now (the choice). A holder with a write queued or in flight takes no act (checked
+   * again here), and an offer already linked does nothing. Answers whether the act was taken.
+   */
+  link(o: Pick<Offer, 'holder' | 'other' | 'field' | 'kind'>): boolean {
+    if (!this.open_ || this.busy.has(o.holder.id)) return false;
+    const row = this.w.store.get(o.holder.id);
+    if (!row || holdsLink(row, o.field, o.kind, o.other.id)) return false;
+    const holder = o.holder.id;
+    const was = seqOf(row);
+    const old = o.kind === 'single_link' ? linkId(row[o.field]) : null;
+    const name = o.holder.name;
+    const opening = this.opening;
+    const key = `${holder}:${o.field}`;
+    const entry: UndoEntry = { act: 'link', pin: holder, name, link: { type: o.holder.type, field: o.field, kind: o.kind, other: o.other.id, otherName: o.other.name, old } };
+    this.busy.add(holder);
+    this.linkDrafts.set(key, { holder, other: o.other.id });
+    this.say(null);
+    const end = () => {
+      this.busy.delete(holder);
+      this.linkDrafts.delete(key);
+    };
+    this.enqueue({
+      pin: holder,
+      name,
+      notDone: 'linked',
+      drop: end,
+      run: async () => {
+        let held = false;
+        try {
+          await this.writeLink(entry, was, false, (got) => this.linkLanded(holder, o.holder.type, got, entry, opening));
+        } catch (e) {
+          held = e instanceof PinNeeded;
+          throw e;
+        } finally {
+          if (!held) end();
+        }
+      },
+    });
+    return true;
+  }
+
+  private linkLanded(holder: string, type: string, row: Row, entry: UndoEntry | null, opening: number): void {
+    for (const k of [...this.w.elements.keys()]) if (k.endsWith(`:${holder}`)) this.w.elements.delete(k);
+    this.w.store.put(type, [row]);
+    const seq = seqOf(row);
+    if (seq !== null) this.ownSeq.set(holder, seq);
+    if (entry && opening === this.opening) this.undo.push(entry);
+  }
+
+  /**
+   * A link's write or its undo's, on the holder, If-Match on `was`: a single link set (or put back), a
+   * list's add (or remove) through the links route. Its refusals each say what did not happen.
+   */
+  private async writeLink(e: UndoEntry, was: number | null, undoing: boolean, onLanded: (row: Row) => void): Promise<void> {
+    const l = e.link!;
+    const holder = e.pin;
+    const notDone: NotDone = undoing ? 'undone' : 'linked';
+    const ifMatch = this.sendable(holder, was, e.name, notDone, (n) => holderGoneWords(n, undoing));
+    if (ifMatch === null) return;
+    const value = undoing ? l.old : l.other;
+    try {
+      const row = l.kind === 'single_link'
+        ? await this.client.patch(l.type, holder, { [l.field]: value }, ifMatch)
+        : await this.client.editLinks(l.type, holder, l.field, undoing ? { remove: [l.other] } : { add: [l.other] }, ifMatch);
+      onLanded(row);
+    } catch (err) {
+      if (err instanceof OwPreconditionFailedError) {
+        if (err.current) this.w.store.put(l.type, [err.current as Row]);
+        this.undo.dropPin(holder);
+        return this.say(elsewhereWords(e.name, notDone));
+      }
+      if (err instanceof OwApiError && err.code === 'invalid_link') {
+        // The element the write names is gone: the other end, or (an undo) the single link's old value.
+        const gone = undoing ? l.old : l.other;
+        if (undoing) this.undo.dropPin(holder);
+        if (gone) {
+          const goneName = this.w.store.has(gone) ? this.nameOf(gone) : undoing ? NO_NAME : l.otherName;
+          this.elementGone(gone);
+          return this.say(undoing ? oldGoneWords(goneName, e.name, fieldLabel(l.field).toLowerCase()) : otherGoneWords(goneName));
+        }
+        return this.say(otherGoneWords(l.otherName));
+      }
+      if (isApi(err, 404) || isApi(err, 410)) {
+        this.elementGone(holder, isApi(err, 410) ? goneSeq(err) : null);
+        return this.say(holderGoneWords(e.name, undoing));
+      }
+      if (err instanceof OwApiError && err.isElementTooManyLinks) return this.say(tooManyLinksWords(e.name));
+      if (err instanceof OwProposedError || isApi(err, 202)) return this.say(LINK_PROPOSAL_LINE);
+      if (err instanceof LostAnswer || isGateway(err)) return this.settleLink(e, undoing, onLanded);
+      if (undoing) this.undo.dropPin(holder);
+      this.say(this.trouble(err, e.name, notDone));
+    }
+  }
+
+  /** A link write whose answer was lost: one read of the holder; it landed when its field reads as sent. */
+  private async settleLink(e: UndoEntry, undoing: boolean, onLanded: (row: Row) => void): Promise<void> {
+    const l = e.link!;
+    let row: Row;
+    try {
+      row = await this.client.get(l.type, e.pin);
+    } catch (err) {
+      if (isApi(err, 404) || isApi(err, 410)) {
+        this.elementGone(e.pin, isApi(err, 410) ? goneSeq(err) : null);
+        return this.say(holderGoneWords(e.name, undoing));
+      }
+      return this.say(NOT_CONFIRMED_UNREAD_LINE);
+    }
+    const holds = holdsLink(row, l.field, l.kind, l.other);
+    const landed = undoing ? (l.kind === 'single_link' ? linkId(row[l.field]) === l.old : !holds) : holds;
+    if (landed) return onLanded(row);
+    this.w.store.put(l.type, [row]);
+    this.say(NOT_CONFIRMED_LINE);
+  }
+
+  /** Undo of a link, by `ownSeq` of the holder (checked by the caller): a single link put back, a list's id removed. */
+  private undoLink(e: UndoEntry, was: number | null): void {
+    const holder = e.pin;
+    const opening = this.opening;
+    this.enqueue({
+      pin: holder,
+      name: e.name,
+      notDone: 'undone',
+      drop: () => this.busy.delete(holder),
+      run: async () => {
+        let held = false;
+        try {
+          await this.writeLink(e, was, true, (row) => this.linkLanded(holder, e.link!.type, row, null, opening));
+        } catch (err) {
+          held = err instanceof PinNeeded;
+          throw err;
+        } finally {
+          if (!held) this.busy.delete(holder);
+        }
+      },
+    });
+  }
+
+  // ---- a Relation, when no field fits
+
+  /**
+   * Make a Relation between two elements no field joins: one Relation, its id and key minted now, each
+   * element in its type's list (one type twice, both in that list). Not placed, and no undo here.
+   */
+  makeRelation(name: string, plan: RelationPlan): boolean {
+    if (!this.open_) return false;
+    const n = name.trim();
+    if (!n) return false;
+    const id = crypto.randomUUID();
+    const a: CreateAttempt = { id, key: crypto.randomUUID(), body: { id, name: n, ...plan.lists } };
+    const said = `The Relation ${n}`;
+    this.busy.add(id);
+    this.say(null);
+    const settle = (got: CreateResult): void => {
+      this.busy.delete(id);
+      if ('row' in got) {
+        this.elementMade('relation', got.row);
+        this.say(relationMadeWords(n));
+      } else if ('gone' in got) this.say(madeGoneWords(said));
+      else if ('lost' in got) {
+        this.busy.add(id);
+        this.unsettled.push({ pin: id, name: said, notDone: 'made', unsettled: true, drop: () => this.busy.delete(id), run: async () => settle(await this.settleCreate('relation', a, null)) });
+        this.say(`The save of ${said} was not confirmed, and OnlyWorlds could not be reached to check. Press Try again to check.`, true);
+      } else this.say(this.trouble(got.refused, said, 'made'));
+    };
+    this.enqueue({ pin: id, name: said, notDone: 'made', drop: () => this.busy.delete(id), run: async () => settle(await this.create('relation', a)) });
+    return true;
   }
 
   // ---- a Map

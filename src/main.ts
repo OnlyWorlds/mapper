@@ -74,6 +74,11 @@ Object.defineProperty(window, '__mapper', {
       const s = app.map?.scene;
       return s ? s.items.flatMap((i) => (i.kind === 'pin' ? [{ id: i.id, element: i.element, style: i.style, x: i.x, y: i.y, z: i.z }] : [])) : [];
     },
+    /** The open Map's link lines: their two elements, their links, the phrase a board draws. */
+    lines() {
+      const s = app.map?.scene;
+      return s ? s.items.flatMap((i) => (i.kind === 'line' ? [{ a: i.a, b: i.b, edges: i.edges.map((e) => ({ ...e })), phrase: i.phrase ? { ...i.phrase } : null }] : [])) : [];
+    },
     /** The open Map's picture items: where each sits in the Map's frame. */
     pictures() {
       const s = app.map?.scene;

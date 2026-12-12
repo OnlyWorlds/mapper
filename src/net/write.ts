@@ -255,6 +255,11 @@ export class WriteClient {
   delete(type: string, id: string, ifMatch: number): Promise<void> {
     return this.run((c) => c.delete(type, id, { ifMatch }));
   }
+
+  /** A list's atomic add or remove on keel (`POST /{type}/{id}/links/{field}`), tied to a seq like a patch. */
+  editLinks(type: string, id: string, field: string, edit: { add?: string[]; remove?: string[] }, ifMatch: number): Promise<Row> {
+    return this.run((c) => c.editLinks(type, id, field, edit, { ifMatch })) as unknown as Promise<Row>;
+  }
 }
 
 export type { OwElement };

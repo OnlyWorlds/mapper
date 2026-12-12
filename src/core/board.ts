@@ -110,12 +110,18 @@ export function placeSpot(centre: { x: number; y: number }, taken: readonly { x:
 
 /** One act that landed, for Undo. */
 export interface UndoEntry {
-  act: 'place' | 'move';
+  act: 'place' | 'move' | 'promote' | 'link';
+  /**
+   * The id of the row the act wrote, and its undo writes: a Pin's for a place, a move or a promote
+   * (whose undo takes back the Pin only), the holding element's for a link.
+   */
   pin: string;
   /** The element's name when the act landed, for the press's words. */
   name: string;
   /** A move's place before it. */
   from?: { x: number; y: number };
+  /** A link: the holder's type, the field, its kind, the element it named, and a single link's value before. */
+  link?: { type: string; field: string; kind: 'single_link' | 'multi_link'; other: string; otherName: string; old: string | null };
 }
 
 /** The acts that landed since the board opened, newest last, at most UNDO_MAX. */
@@ -165,7 +171,7 @@ export function undoAllowed(storeSeq: number | null, ownSeq: number | undefined)
  * The slice with the Pins being saved drawn over it: a Pin placed is added, a Pin moved is drawn
  * where it was moved, by id; the bodies of the elements they place join when the store holds them.
  */
-export function withDrafts(slice: Slice, store: WorldStore, drafts: ReadonlyMap<string, Row>): Slice {
+export function withDrafts(slice: Slice, store: WorldStore, drafts: ReadonlyMap<string, Row>, draftBodies: ReadonlyMap<string, Row> = new Map()): Slice {
   if (!drafts.size) return slice;
   const mine = [...drafts.values()].filter((r) => r.map === slice.mapId);
   if (!mine.length) return slice;
@@ -179,7 +185,8 @@ export function withDrafts(slice: Slice, store: WorldStore, drafts: ReadonlyMap<
     const e = typeof d.element_id === 'string' ? d.element_id : null;
     if (!e) continue;
     pinned.add(e);
-    const b = store.get(e);
+    // A promote's element not yet answered: its body as it will be (an id, a type, a name), so its Pin draws its name.
+    const b = store.get(e) ?? draftBodies.get(e);
     if (b && !have.has(e) && !['map', 'pin', 'marker'].includes(store.typeOf(e) ?? '')) {
       bodies.push(b);
       have.add(e);
@@ -252,9 +259,10 @@ export function droppedWords(n: number, why: 'signed-out' | 'ended'): string {
 }
 
 /** What leaving would do, as the board stands: one sentence per kind of change still unconfirmed. */
-export function leaveWords(p: { inFlight: boolean; forPin: number; queued: number; unsettled: number }): string {
+export function leaveWords(p: { inFlight: boolean; forPin: number; queued: number; unsettled: number; sketches?: number }): string {
   const some = (n: number) => (n === 1 ? 'A change' : `${n} changes`);
   const out: string[] = [];
+  if (p.sketches) out.push(sketchesLeaveWords(p.sketches));
   if (p.inFlight) out.push('A change is still saving: it finishes on its own.');
   if (p.forPin) out.push(`${some(p.forPin)} waiting for the PIN ${p.forPin === 1 ? 'is' : 'are'} not saved if you leave.`);
   if (p.queued) out.push(`${some(p.queued)} waiting to be sent ${p.queued === 1 ? 'is' : 'are'} not saved if you leave.`);
@@ -286,7 +294,7 @@ export function stayDelta(shownDepth: number, nowDepth: number): number | null {
 }
 
 /** What an act did not do, in the words of its refusal: a move or a place "was not saved", a take out "was not taken off". */
-export type NotDone = 'saved' | 'taken off' | 'undone' | 'made';
+export type NotDone = 'saved' | 'taken off' | 'undone' | 'made' | 'linked';
 
 /** A Pin changed elsewhere since this page read it (a 412, or refused unsent): nothing was written. */
 export function elsewhereWords(name: string, notDone: NotDone = 'saved'): string {
@@ -310,7 +318,8 @@ export function elementGoneWords(name: string): string {
 }
 
 /** The Undo press: "Undo moving Ada", "Undo placing Ada". */
-export function undoWords(e: Pick<UndoEntry, 'act' | 'name'>): string {
+export function undoWords(e: Pick<UndoEntry, 'act' | 'name' | 'link'>): string {
+  if (e.act === 'link') return `Undo linking ${e.name} and ${e.link?.otherName ?? NO_NAME}`;
   return `Undo ${e.act === 'move' ? 'moving' : 'placing'} ${e.name}`;
 }
 
@@ -345,3 +354,107 @@ export function pinWallWords(seconds: number | null, afterWrite = true): string 
   const wait = seconds && seconds > 0 ? (seconds >= 120 ? `${Math.ceil(seconds / 60)} minutes` : `${seconds} s`) : 'a while';
   return `OnlyWorlds is holding PIN checks on this account after too many wrong PINs.${afterWrite ? ' Nothing was saved.' : ''} Try again in ${wait}.`;
 }
+
+// ---- sketches: drawn on a board, kept in page memory only, never sent
+
+/** A sketch: a name at a point of a board, never sent to a server and never stored. */
+export interface Sketch {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+}
+
+export const NEW_SKETCH = 'New sketch';
+export const DELETE_SKETCH = 'Delete sketch';
+export const MAKE_ELEMENT = 'Make it an element';
+export const LINK_TO = 'Link to…';
+export const SWAP = 'Swap';
+export const MAKE_RELATION = 'Make a Relation';
+export const PLACE_IT = 'Place it';
+/** Said once, beside the first sketch on a board. */
+export const SKETCH_NOTE = 'Sketches are kept until you leave this world. Make one an element to keep it.';
+/** The name field of a sketch being made. */
+export const SKETCH_NAME_LABEL = 'Name the sketch';
+
+const sketchesWere = (n: number) => (n === 1 ? '1 sketch was dropped' : `${n} sketches were dropped`);
+
+/** Sketches dropped, said once: the Map is no longer a board, it is gone, or the person no longer builds this world. */
+export function sketchesDroppedWords(n: number, why: 'board' | 'gone' | 'writer' | 'signed-out' | 'ended'): string {
+  switch (why) {
+    case 'board':
+      return `${sketchesWere(n)}: this map now has a picture or a layout.`;
+    case 'gone':
+      return `${sketchesWere(n)}: this map is no longer in the world.`;
+    case 'writer':
+      return `${sketchesWere(n)}: you can no longer change this world.`;
+    case 'signed-out':
+      return `${sketchesWere(n)}: you signed out.`;
+    case 'ended':
+      return `${sketchesWere(n)}: the sign-in ended.`;
+  }
+}
+
+/** The leave dialog's line for sketches. */
+export function sketchesLeaveWords(n: number): string {
+  return n === 1 ? 'A sketch is not kept: it goes when you leave.' : `${n} sketches are not kept: they go when you leave.`;
+}
+
+// ---- a promote's words (a sketch made an element, then placed)
+
+/** Step 1 refused (a 4xx): nothing was made, the sketch stays. */
+export function notMadeWords(name: string): string {
+  return `${name} was not made: OnlyWorlds did not accept it. It stays a sketch.`;
+}
+
+/** Step 2 refused or dropped after step 1 landed: the element is in the world, not on this map. */
+export function madeNotPlacedWords(name: string, signedOut = false): string {
+  return signedOut
+    ? `${name} was made, but not placed on this map. Sign in again to place it.`
+    : `${name} was made, but not placed on this map. It can also be placed later from the elements list.`;
+}
+
+/** Step 2 refused because the Map is gone. */
+export function madeMapGoneWords(name: string): string {
+  return `${name} was made, but this map is no longer in the world.`;
+}
+
+/** Undo of a promote took back the Pin only. */
+export function staysWords(name: string): string {
+  return `${name} stays in the world. Take it out of the world in Atlas.`;
+}
+
+/** A promote whose element landed and was taken out of the world since, before its Pin was sent. */
+export function madeGoneWords(name: string): string {
+  return `${name} was made, and has since been taken out of the world.`;
+}
+
+// ---- a link's words
+
+/** `invalid_link` on a link write: the other end is gone. */
+export function otherGoneWords(other: string): string {
+  return `${other} is no longer in the world, so the link was not made.`;
+}
+
+/** 404 or 410 on the element that holds the field. */
+export function holderGoneWords(name: string, undoing = false): string {
+  return `${name} is no longer in the world, so the link was not ${undoing ? 'undone' : 'made'}.`;
+}
+
+/** 422, too many links on the holder. */
+export function tooManyLinksWords(name: string): string {
+  return `${name} holds as many links as OnlyWorlds allows. Link from the other element instead, or remove one in Atlas.`;
+}
+
+/** Undo of a single link whose old value was deleted since. */
+export function oldGoneWords(old: string, holder: string, label: string): string {
+  return `${old} is no longer in the world, so ${holder}’s ${label} stays as it is.`;
+}
+
+/** A Relation made (it is not placed, and has no undo here). */
+export function relationMadeWords(name: string): string {
+  return `The Relation ${name} was made. Relations are not drawn on this map. Take it out of the world in Atlas.`;
+}
+
+/** A link write taken as a proposal (not expected for a writer). */
+export const LINK_PROPOSAL_LINE = 'OnlyWorlds took this as a proposal for the world’s owner to review. The link is not made yet.';

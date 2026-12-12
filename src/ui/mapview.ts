@@ -26,7 +26,7 @@ import { readTheme, Renderer, type Theme } from '../view/render';
 import type { Surface3D } from '../view/three3d';
 import { button, clear, h, isPhone, typeName } from './dom';
 import { makeModes, SLOP, type ModeHost, type ModeName } from './modes';
-import { clampMove, ELEMENTS_TOGGLE, STAYS_LINE, TAKE_OFF } from '../core/board';
+import { clampDrop, clampMove, ELEMENTS_TOGGLE, SKETCH_NAME_LABEL, STAYS_LINE, TAKE_OFF, type Sketch } from '../core/board';
 import { PIN_R } from '../view/render';
 
 /**
@@ -49,6 +49,18 @@ export interface BoardHooks {
   bar: HTMLElement;
   /** The list was opened or closed (its rows are read when it first opens). */
   listShown?(open: boolean): void;
+  /** This Map's sketches now: drawn, picked, dragged; none without a board. */
+  sketches?(): readonly Sketch[];
+  /** A sketch made at a point of the frame (rounded and clamped), with this name. */
+  makeSketch?(name: string, x: number, y: number): void;
+  moveSketch?(id: string, x: number, y: number): void;
+  deleteSketch?(id: string): void;
+  /** The card's part for a sketch: Make it an element, Delete sketch. */
+  sketchCard?(id: string): HTMLElement | null;
+  /** The card's part for a Pin's element on a board: Link to… and its offer. */
+  linkCard?(pinId: string, el: string): HTMLElement | null;
+  /** Links being written: the two elements of each, drawn hollow between their Pins. */
+  pendingLinks?(): readonly { holder: string; other: string }[];
 }
 
 export interface MapViewHost {
@@ -198,6 +210,12 @@ export class MapView implements ModeHost {
   private grabbed: { item: string; pin: string; from: { x: number; y: number }; down: [number, number]; seen: number | null } | null = null;
   /** Pin items drawn elsewhere for now (the one being dragged). */
   private moves = new Map<string, [number, number]>();
+  /** The sketch selected (a sketch is no scene item: the board keeps it in page memory). */
+  sketchSelected: string | null = null;
+  /** A sketch being dragged: where it started, where the pointer went down, where it is drawn now. */
+  private sketchGrab: { id: string; from: { x: number; y: number }; down: [number, number]; at: [number, number] | null } | null = null;
+  /** The name field of a sketch being made, open at a point of the frame. */
+  private sketchAsk: HTMLElement | null = null;
   private status: MapStatus = { progress: null, long: null, wait: null, failure: null, drawing: null, notes: [], count: null };
   private els: {
     title: HTMLElement;
@@ -592,8 +610,118 @@ export class MapView implements ModeHost {
     hooks.list.hidden = true;
     this.els.panel.append(hooks.list);
     this.setExtra(hooks.bar);
+    // A board shows its links: a link made from it is drawn as it lands.
+    if (!this.linesOn && this.els.linesBtn) this.toggleLines();
     // At a desk the list stands open beside the map; on a phone it is a sheet opened by Elements.
     if (!isPhone()) this.toggleBoardList(true);
+  }
+
+  // ---- sketches (the board's, in page memory)
+
+  private sketchList(): readonly Sketch[] {
+    return this.board?.sketches?.() ?? [];
+  }
+
+  /** The sketch nearest a screen point within the pick radius, or null. */
+  private sketchAt(sx: number, sy: number, touch: boolean): Sketch | null {
+    if (!this.camera || this.is3d) return null;
+    const r = touch ? 14 : 8;
+    let best: Sketch | null = null;
+    let bd = Infinity;
+    for (const k of this.sketchList()) {
+      const [px, py] = toScreen(this.camera, this.view, k.x, k.y);
+      const d = Math.hypot(px - sx, py - sy);
+      if (d <= r && d < bd) {
+        best = k;
+        bd = d;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * The sketch a press takes, or null: one within the pick radius, unless a Pin's disc is as near or
+   * nearer (a press on a Pin still takes the Pin, as it always did; a label over a sketch does not hide it).
+   */
+  private sketchOver(ids: readonly string[], sx: number, sy: number, touch: boolean): Sketch | null {
+    const k = this.sketchAt(sx, sy, touch);
+    if (!k || !this.camera || !this.scene) return k;
+    const [kx, ky] = toScreen(this.camera, this.view, k.x, k.y);
+    const dk = Math.hypot(kx - sx, ky - sy);
+    for (const id of ids) {
+      const it = this.scene.byId.get(id);
+      if (it?.kind !== 'pin') continue;
+      const [px, py] = toScreen(this.camera, this.view, it.x, it.y);
+      if (Math.hypot(px - sx, py - sy) <= dk) return null;
+    }
+    return k;
+  }
+
+  /** A double-click on empty canvas (no Pin, label or line under it; a Zone counts as empty) asks a sketch's name there. */
+  private dblAt(e: MouseEvent): void {
+    if (!this.board?.makeSketch || !this.camera || !this.scene || this.is3d) return;
+    const [sx, sy] = this.local(e);
+    if (this.sketchAt(sx, sy, false)) return;
+    const under = this.pickAt(sx, sy, false, true).filter((id) => this.scene?.byId.get(id)?.kind !== 'zone');
+    if (under.length) return;
+    const [x, y] = toMap(this.camera, this.view, sx, sy);
+    const [cx, cy] = clampDrop(x, y, this.scene.frame);
+    this.askSketchName(cx, cy);
+  }
+
+  /**
+   * The name field of a new sketch, at a point of the frame: Enter makes it; Escape, leaving the field
+   * or an empty name makes nothing.
+   */
+  askSketchName(x: number, y: number): void {
+    if (!this.board?.makeSketch || !this.camera) return;
+    this.closeSketchAsk();
+    this.boardActed();
+    const input = h('input', { id: 'sketch-name', type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-label': SKETCH_NAME_LABEL, placeholder: SKETCH_NAME_LABEL });
+    const box = h('div', { class: 'sketch-ask' }, input);
+    const [px, py] = toScreen(this.camera, this.view, x, y);
+    box.style.left = `${Math.max(4, Math.min(this.view.w - 220, px + 10))}px`;
+    box.style.top = `${Math.max(4, Math.min(this.view.h - 44, py - 16))}px`;
+    let done = false;
+    const finish = (make: boolean) => {
+      if (done) return;
+      done = true;
+      const name = input.value.trim();
+      this.closeSketchAsk();
+      if (make && name) this.board?.makeSketch?.(name, x, y);
+      this.canvas.focus({ preventScroll: true });
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        finish(false);
+      }
+    });
+    input.addEventListener('blur', () => finish(false));
+    this.sketchAsk = box;
+    this.root.append(box);
+    input.focus({ preventScroll: true });
+  }
+
+  private closeSketchAsk(): void {
+    const b = this.sketchAsk;
+    this.sketchAsk = null;
+    b?.remove();
+  }
+
+  /** A sketch selected by a press (its card shows Make it an element and Delete sketch). */
+  selectSketch(id: string | null): void {
+    this.sketchSelected = id;
+    if (id) {
+      this.selection.clear();
+      this.many = [];
+    }
+    this.renderCard();
+    this.invalidate();
   }
 
   toggleBoardList(open = !this.boardOpen): void {
@@ -659,6 +787,12 @@ export class MapView implements ModeHost {
     const [sx, sy] = this.local({ clientX: cx, clientY: cy });
     const id = this.pickAt(sx, sy, touch, false)[0];
     const it = id ? s.byId.get(id) : undefined;
+    // A sketch is taken only where no Pin's disc is nearer: a press on a Pin still moves the Pin (nothing of stage 1 changes).
+    const k = this.sketchOver(this.pickAt(sx, sy, touch, true), sx, sy, touch);
+    if (k) {
+      this.sketchGrab = { id: k.id, from: { x: k.x, y: k.y }, down: toMap(this.camera, this.view, sx, sy), at: null };
+      return `sketch:${k.id}`;
+    }
     if (it?.kind !== 'pin' || it.source !== this.reading.id || this.board.saving().has(it.pin)) return null;
     // The seq is taken now, at the grab: a read landing mid-drag must not become the one sent.
     this.grabbed = { item: it.id, pin: it.pin, from: { x: it.x, y: it.y }, down: toMap(this.camera, this.view, sx, sy), seen: this.board.seen(it.pin) };
@@ -675,7 +809,25 @@ export class MapView implements ModeHost {
     return clampMove(g.from, { x: g.from.x + mx - g.down[0], y: g.from.y + my - g.down[1] }, s.frame);
   }
 
+  /** Where the grabbed sketch would be with the pointer at a client point: clamped to the frame (B3). */
+  private sketchTarget(cx: number, cy: number): [number, number] | null {
+    const g = this.sketchGrab;
+    const s = this.scene;
+    if (!g || !s || !this.camera) return null;
+    const [sx, sy] = this.local({ clientX: cx, clientY: cy });
+    const [mx, my] = toMap(this.camera, this.view, sx, sy);
+    return clampDrop(g.from.x + mx - g.down[0], g.from.y + my - g.down[1], s.frame);
+  }
+
   dragPin(id: string, cx: number, cy: number): void {
+    if (id.startsWith('sketch:')) {
+      const at = this.sketchTarget(cx, cy);
+      if (this.sketchGrab && at) this.sketchGrab.at = at;
+      this.els.tip.hidden = true;
+      this.lastMove = performance.now();
+      this.invalidate();
+      return;
+    }
     const to = this.dragTarget(cx, cy);
     if (!to || this.grabbed?.item !== id) return;
     this.els.tip.hidden = true;
@@ -685,6 +837,17 @@ export class MapView implements ModeHost {
   }
 
   dropPin(id: string, cx: number, cy: number): void {
+    if (id.startsWith('sketch:')) {
+      const g = this.sketchGrab;
+      const at = this.sketchTarget(cx, cy);
+      this.sketchGrab = null;
+      if (g && at && (at[0] !== g.from.x || at[1] !== g.from.y)) {
+        this.boardActed();
+        this.board?.moveSketch?.(g.id, at[0], at[1]);
+      }
+      this.invalidate();
+      return;
+    }
     const g = this.grabbed;
     const to = this.dragTarget(cx, cy);
     this.grabbed = null;
@@ -698,6 +861,7 @@ export class MapView implements ModeHost {
   }
 
   dragCancel(): void {
+    this.sketchGrab = null;
     this.grabbed = null;
     this.moves = new Map();
     this.invalidate();
@@ -881,6 +1045,9 @@ export class MapView implements ModeHost {
   press(cx: number, cy: number, touch: boolean): void {
     const [sx, sy] = this.local({ clientX: cx, clientY: cy });
     const ids = this.pickAt(sx, sy, touch, touch);
+    const k = this.sketchOver(touch ? ids : this.pickAt(sx, sy, touch, true), sx, sy, touch);
+    if (k) return this.selectSketch(k.id);
+    this.sketchSelected = null;
     this.many = ids.length > 1 ? ids : [];
     this.selection = new Set(ids);
     this.peek = false;
@@ -985,6 +1152,7 @@ export class MapView implements ModeHost {
         this.invalidate();
       }
     });
+    on(c, 'dblclick', (e: MouseEvent) => this.dblAt(e));
     on(c, 'wheel', (e: WheelEvent) => {
       if (!this.camera) return;
       e.preventDefault();
@@ -1027,6 +1195,13 @@ export class MapView implements ModeHost {
         return;
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (this.sketchSelected) {
+          e.preventDefault();
+          const id = this.sketchSelected;
+          this.selectSketch(null);
+          this.board.deleteSketch?.(id);
+          return;
+        }
         const pins = this.selectedPins();
         if (!pins.length) return;
         e.preventDefault();
@@ -1114,7 +1289,10 @@ export class MapView implements ModeHost {
       return;
     }
     const saving = this.board ? new Set([...this.board.saving()].map((id) => `pin:${id}`)) : undefined;
-    this.renderer.draw({ camera: this.camera, view: this.view, dpr: this.dpr, selection: this.selection, hover: this.hover, marked: this.marked, hidden: this.hidden, labels: this.labels, pictures: this.pictures, theme: this.theme, saving, moved: this.moves });
+    const g = this.sketchGrab;
+    const sketches = this.sketchList().map((k) => (g?.at && g.id === k.id ? { ...k, x: g.at[0], y: g.at[1] } : k));
+    const pending = this.pendingLines();
+    this.renderer.draw({ camera: this.camera, view: this.view, dpr: this.dpr, selection: this.selection, hover: this.hover, marked: this.marked, hidden: this.hidden, labels: this.labels, pictures: this.pictures, theme: this.theme, saving, moved: this.moves, sketches, sketchSelected: this.sketchSelected, pending });
     const moving = t - this.lastMove < 200 || this.pointers.size > 0;
     if (moving && this.lastFrameAt && t - this.lastFrameAt < 1000) this.stats.frames.push(t - this.lastFrameAt);
     if (moving) this.stats.draws.push(this.renderer.lastDrawMs);
@@ -1123,6 +1301,21 @@ export class MapView implements ModeHost {
     if (this.stats.frames.length > 2000) this.stats.frames.splice(0, 1000);
     if (this.stats.draws.length > 2000) this.stats.draws.splice(0, 1000);
     this.renderReadout();
+  }
+
+  /** Links being written, between the first Pins of their two elements on this Map. */
+  private pendingLines(): { ax: number; ay: number; bx: number; by: number }[] {
+    const s = this.scene;
+    const list = this.board?.pendingLinks?.() ?? [];
+    if (!s || !list.length) return [];
+    const pinOf = (el: string) => (s.byElement.get(el) ?? []).map((id) => s.byId.get(id)).find((it): it is PinItem => it?.kind === 'pin');
+    const out: { ax: number; ay: number; bx: number; by: number }[] = [];
+    for (const l of list) {
+      const a = pinOf(l.holder);
+      const b = pinOf(l.other);
+      if (a && b) out.push({ ax: a.x, ay: a.y, bx: b.x, by: b.y });
+    }
+    return out;
   }
 
   /** The camera rested: the view pass chooses the labels again. */
@@ -1349,6 +1542,7 @@ export class MapView implements ModeHost {
   clearSelection(): void {
     const hadFocus = this.els.panel.contains(document.activeElement);
     this.selection.clear();
+    this.sketchSelected = null;
     this.many = [];
     this.peek = false;
     this.holdClear = false;
@@ -1402,7 +1596,7 @@ export class MapView implements ModeHost {
   }
 
   private showPanel(): void {
-    const open = this.selection.size > 0 || this.listOpen || this.boardOpen;
+    const open = this.selection.size > 0 || !!this.sketchSelected || this.listOpen || this.boardOpen;
     this.els.panel.hidden = !open;
     this.root.classList.toggle('panel-open', open);
     // The names are placed again around the card as it now stands (opened, closed, or grown).
@@ -1470,8 +1664,21 @@ export class MapView implements ModeHost {
     for (const d of this.waymarks) d();
     this.waymarks = [];
     const card = this.els.card;
+    // A field or press the board draws again keeps the keyboard (its `data-keep` names it).
+    const keep = card.contains(document.activeElement) ? (document.activeElement as HTMLElement).getAttribute('data-keep') : null;
     clear(card);
     const s = this.scene;
+    const sketchCard = this.sketchSelected ? this.board?.sketchCard?.(this.sketchSelected) ?? null : null;
+    if (this.sketchSelected && !sketchCard) this.sketchSelected = null;
+    if (sketchCard) {
+      card.classList.remove('peek');
+      this.root.classList.remove('peeking');
+      card.hidden = false;
+      card.append(h('div', { class: 'card-bar' }, button('Close', () => this.selectSketch(null), { class: 'close' })), sketchCard);
+      if (keep) card.querySelector<HTMLElement>(`[data-keep="${CSS.escape(keep)}"]`)?.focus({ preventScroll: true });
+      this.showPanel();
+      return;
+    }
     const peeking = this.peek && !!s && this.selection.size > 0;
     card.classList.toggle('peek', peeking);
     this.root.classList.toggle('peeking', peeking);
@@ -1516,6 +1723,7 @@ export class MapView implements ModeHost {
     const elements = [...new Set(items.filter((i) => i.kind === 'pin' || i.kind === 'zone').map((i) => i.element ?? `none:${i.id}`))];
     for (const el of elements) card.append(this.elementBlock(el, items));
     for (const line of items.filter((i): i is LineItem => i.kind === 'line')) card.append(this.lineBlock(line));
+    if (keep) card.querySelector<HTMLElement>(`[data-keep="${CSS.escape(keep)}"]`)?.focus({ preventScroll: true });
     this.showPanel();
   }
 
@@ -1555,6 +1763,10 @@ export class MapView implements ModeHost {
         off.disabled = board.saving().has(p.pin);
         block.append(h('p', { class: 'take-off-row' }, off, ' ', h('span', { class: 'hint' }, STAYS_LINE)));
       }
+      // Link to… once per element, from its first Pin on this Map.
+      const first = pins.find((p) => p.source === this.reading.id);
+      const link = first ? board.linkCard?.(first.pin, el) : null;
+      if (link) block.append(link);
     }
     for (const z of zones) block.append(h('p', { class: 'pos' }, z.shape === 'line' ? `A line of ${plural(z.points.length, 'point')}` : `An area of ${plural(z.points.length, 'point')}`, z.source !== this.reading.id ? " on the ground's map" : ''));
     if (info.hidden) block.append(h('p', { class: 'note' }, 'Marked hidden: its pin is drawn, its links are not.'));
@@ -1724,6 +1936,7 @@ export class MapView implements ModeHost {
     this.stop3d();
     cancelAnimationFrame(this.frameReq);
     clearTimeout(this.restTimer);
+    this.closeSketchAsk();
     for (const d of this.disposers) d();
     for (const d of this.waymarks) d();
     for (const p of this.pictures.values()) p.close();

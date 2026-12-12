@@ -5,7 +5,10 @@
 // Place puts it at the middle of the map. The list reads one type at a time, on demand, through the
 // page's queue; an element already on this map says "On this map" and its press selects its Pin.
 import { ELEMENT_TYPES } from '@onlyworlds/sdk';
-import { clampDrop, EMPTY_BOARD_LINE, EMPTY_BOARD_TOUCH_LINE, NO_NAME, ON_THIS_MAP, PLACE, placeSpot, SAVES_LINE, undoWords } from '../core/board';
+import {
+  clampDrop, DELETE_SKETCH, EMPTY_BOARD_LINE, EMPTY_BOARD_TOUCH_LINE, LINK_TO, MAKE_ELEMENT, MAKE_RELATION, NEW_SKETCH, NO_NAME, ON_THIS_MAP, PLACE, PLACE_IT, placeSpot, SAVES_LINE, SKETCH_NOTE, SWAP, undoWords, type Sketch,
+} from '../core/board';
+import { linkTargets, offerSheet, PROPOSED_WORDS, relationName, type End, type Offer } from '../core/link';
 import { str } from '../core/rows';
 import type { Row } from '../core/types';
 import type { Board } from '../work/board';
@@ -15,6 +18,8 @@ import { SLOP } from './modes';
 
 /** The types a board places: every element type but Pin and Marker, in the standard's order. */
 export const PLACEABLE = (ELEMENT_TYPES as readonly string[]).filter((t) => t !== 'pin' && t !== 'marker');
+/** The types a sketch can be made: what the board places, less Map (a map inside a map is a later stage). */
+export const PROMOTABLE = PLACEABLE.filter((t) => t !== 'map');
 /** At most this many rows are drawn at once; the filter finds the rest. */
 const ROWS_SHOWN = 200;
 
@@ -38,6 +43,8 @@ export interface BoardPanelOptions {
   held: Map<string, Row[]>;
   /** Words for a failed read of a type. */
   failed: (err: unknown, type: string) => string;
+  /** The store's row of an element now (a link's offer reads its marks from it). */
+  rowOf?: (id: string) => Row | undefined;
 }
 
 export class BoardPanel implements BoardHooks {
@@ -67,6 +74,15 @@ export class BoardPanel implements BoardHooks {
   private ghost: HTMLElement | null = null;
   private dragged = false;
   private destroyed = false;
+  private sketchBtn: HTMLButtonElement;
+  private sketchNote: HTMLElement;
+  /** This page of the board said the note beside the first sketch (it is said once in a world). */
+  private notedHere = false;
+  private madeBox: HTMLElement;
+  /** Make it an element's filter, per sketch card drawn. */
+  private typeFilter = '';
+  /** Link to…: the element it started from, the other end once chosen, the filters, Swap, the Relation's name. */
+  private linking: { el: string; other: string | null; filter: string; offerFilter: string; swapped: boolean; relation: string | null } | null = null;
 
   constructor(private readonly o: BoardPanelOptions) {
     // The first type with elements in it, else Character.
@@ -121,7 +137,12 @@ export class BoardPanel implements BoardHooks {
       h('label', { for: 'board-pin' }, ''),
       h('div', { class: 'field' }, this.askInput, this.askSave, button('Cancel', () => this.o.board.cancelPin(), { class: 'quiet pin-cancel' })),
       this.askError);
-    this.bar = h('div', { class: 'board-bar' }, this.savesLine, this.emptyLine, this.ask, this.statusLine);
+    this.sketchBtn = button(NEW_SKETCH, () => this.newSketch(), { class: 'new-sketch' });
+    this.sketchNote = h('p', { class: 'sketch-note note' }, SKETCH_NOTE);
+    this.madeBox = h('p', { class: 'board-made failure', role: 'alert' });
+    // New sketch stands on the saves line, beside Undo: the bar keeps its height, so the board's camera fits as before.
+    this.savesLine.append(' ', this.sketchBtn);
+    this.bar = h('div', { class: 'board-bar' }, this.savesLine, this.sketchNote, this.emptyLine, this.ask, this.statusLine, this.madeBox);
     this.rowsBox.addEventListener('keydown', (e) => this.rowKeys(e));
     this.render();
   }
@@ -167,6 +188,228 @@ export class BoardPanel implements BoardHooks {
 
   listShown(open: boolean): void {
     if (open && !this.o.held.has(this.type) && this.reading !== this.type) void this.load();
+  }
+
+  // ---- sketches
+
+  sketches(): readonly Sketch[] {
+    return this.o.board.sketchesOn(this.o.mapId);
+  }
+
+  makeSketch(name: string, x: number, y: number): void {
+    this.o.board.addSketch(this.o.mapId, name, x, y);
+  }
+
+  moveSketch(id: string, x: number, y: number): void {
+    this.o.board.moveSketch(this.o.mapId, id, x, y);
+  }
+
+  deleteSketch(id: string): void {
+    this.o.board.deleteSketch(this.o.mapId, id);
+  }
+
+  /** New sketch: its name asked at the middle of the free map, stepped clear of the Pins and sketches there (B4's Place). */
+  private newSketch(): void {
+    const v = this.view;
+    const s = v?.scene;
+    if (!v || !s) return;
+    const centre = v.freeCentre();
+    if (!centre) return;
+    const taken = [...s.items.flatMap((i) => (i.kind === 'pin' ? [{ x: i.x, y: i.y }] : [])), ...this.sketches()];
+    const [x, y] = placeSpot(centre, taken, s.frame, v.pinStep());
+    v.askSketchName(x, y);
+  }
+
+  /** A sketch's card: its name, Make it an element (the types, with a filter, the name kept), Delete sketch. */
+  sketchCard(id: string): HTMLElement | null {
+    const k = this.sketches().find((x) => x.id === id);
+    if (!k) return null;
+    const b = this.o.board;
+    const block = h('div', { class: 'block sketch-card' }, h('h2', {}, k.name), h('p', { class: 'type' }, 'Sketch, not saved'));
+    const filter = h('input', { type: 'search', class: 'type-filter', autocomplete: 'off', spellcheck: 'false', placeholder: 'Filter types', 'aria-label': 'Filter types', 'data-keep': 'type-filter' });
+    filter.value = this.typeFilter;
+    filter.addEventListener('input', () => {
+      this.typeFilter = filter.value;
+      this.view?.boardChanged();
+    });
+    const want = this.typeFilter.trim().toLowerCase();
+    const types = PROMOTABLE.filter((t) => !want || typeName(t).toLowerCase().includes(want));
+    const ul = h('ul', { class: 'rows type-rows', 'aria-label': MAKE_ELEMENT });
+    for (const t of types) {
+      const press = button(typeName(t), () => {
+        const s = this.view?.scene;
+        if (!s) return;
+        this.view?.boardActed();
+        if (b.promote(this.o.mapId, id, t, s.frame)) {
+          this.typeFilter = '';
+          this.view?.selectSketch(null);
+        }
+      }, { class: 'row type-row', 'data-type': t, 'data-keep': `type-${t}` });
+      press.disabled = !b.takesActs;
+      ul.append(h('li', {}, press));
+    }
+    block.append(h('h3', {}, MAKE_ELEMENT), h('div', { class: 'field' }, filter));
+    if (!b.takesActs && b.off) block.append(h('p', { class: 'note' }, b.off));
+    if (!types.length) block.append(h('p', { class: 'note' }, `No type has “${this.typeFilter.trim()}” in its name.`));
+    block.append(ul);
+    const del = button(DELETE_SKETCH, () => {
+      this.view?.selectSketch(null);
+      this.deleteSketch(id);
+    }, { class: 'quiet danger delete-sketch' });
+    block.append(h('p', { class: 'take-off-row' }, del, ' ', h('span', { class: 'hint' }, 'Nothing was saved, so nothing is taken out of the world.')));
+    return block;
+  }
+
+  // ---- a line between two elements
+
+  pendingLinks(): readonly { holder: string; other: string }[] {
+    return [...this.o.board.linkDrafts.values()];
+  }
+
+  /** An element at one end: its body held, its type the body's lowercased (as the scene reads it). */
+  private endOf(el: string): End | null {
+    const s = this.view?.scene;
+    const row = this.o.rowOf?.(el);
+    if (!s || !row) return null;
+    const pin = (s.byElement.get(el) ?? []).map((id) => s.byId.get(id)).find((it) => it?.kind === 'pin');
+    const type = pin?.kind === 'pin' ? pin.elementType : null;
+    if (!type || !PLACEABLE.includes(type)) return null;
+    return { id: el, type, name: str(row, 'name') ?? NO_NAME };
+  }
+
+  /** The other elements on this Map a line may reach: every Pin of the start's own element left out, each element once. */
+  private targets(start: string): End[] {
+    const s = this.view?.scene;
+    if (!s) return [];
+    // Elements with a Pin on this Map (a Zone's element is not offered: a line runs between Pins).
+    const pinned = [...s.byElement].filter(([, ids]) => ids.some((id) => id.startsWith('pin:'))).map(([el]) => el);
+    return linkTargets(start, pinned, (el) => this.endOf(el));
+  }
+
+  /** The card's Link to… for a Pin's element, and once opened, its list and then its offer. */
+  linkCard(_pinId: string, el: string): HTMLElement | null {
+    const b = this.o.board;
+    const start = this.endOf(el);
+    if (!start) return null;
+    const box = h('div', { class: 'link-box' });
+    const l = this.linking?.el === el ? this.linking : null;
+    if (!l) {
+      const open = button(LINK_TO, () => {
+        this.linking = { el, other: null, filter: '', offerFilter: '', swapped: false, relation: null };
+        this.view?.boardChanged();
+      }, { class: 'link-to', 'data-keep': 'link-to' });
+      open.disabled = !b.takesActs;
+      box.append(h('p', {}, open));
+      return box;
+    }
+    const cancel = button('Cancel', () => {
+      this.linking = null;
+      this.view?.boardChanged();
+    }, { class: 'quiet link-cancel', 'data-keep': 'link-cancel' });
+    const other = l.other ? this.endOf(l.other) : null;
+    if (!other) {
+      l.other = null;
+      box.append(h('h3', {}, `Link ${start.name} to`));
+      const filter = h('input', { type: 'search', class: 'link-filter', autocomplete: 'off', spellcheck: 'false', placeholder: 'Filter by name', 'aria-label': 'Filter by name', 'data-keep': 'link-filter' });
+      filter.value = l.filter;
+      filter.addEventListener('input', () => {
+        l.filter = filter.value;
+        this.view?.boardChanged();
+      });
+      const want = l.filter.trim().toLowerCase();
+      const all = this.targets(el);
+      const shown = all.filter((t) => !want || t.name.toLowerCase().includes(want));
+      const ul = h('ul', { class: 'rows link-targets', 'aria-label': `Link ${start.name} to` });
+      for (const t of shown) {
+        const press = button('', () => {
+          l.other = t.id;
+          this.view?.boardChanged();
+        }, { class: 'row link-target', 'data-el': t.id, 'data-keep': `target-${t.id}` });
+        press.append(h('span', { class: 'row-name' }, t.name), h('span', { class: 'row-meta' }, typeName(t.type)));
+        ul.append(h('li', {}, press));
+      }
+      box.append(h('div', { class: 'field' }, filter));
+      if (!all.length) box.append(h('p', { class: 'note' }, 'No other element on this map can be linked.'));
+      else if (!shown.length) box.append(h('p', { class: 'note' }, `No element on this map has “${l.filter.trim()}” in its name.`));
+      box.append(ul, h('p', {}, cancel));
+      return box;
+    }
+    const sheet = offerSheet({ start, other, swapped: l.swapped, rowOf: (id) => this.o.rowOf?.(id), nameOf: (id) => str(this.o.rowOf?.(id), 'name'), busy: (id) => b.busy.has(id) });
+    box.append(h('h3', {}, `Link ${start.name} and ${other.name}`));
+    if (sheet.none) {
+      box.append(h('p', { class: 'note link-none' }, sheet.none.words));
+      const plan = sheet.none.relation;
+      if (plan) {
+        if (l.relation === null) l.relation = relationName(start, other);
+        const name = h('input', { type: 'text', class: 'relation-name', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'The Relation’s name', 'data-keep': 'relation-name' });
+        name.value = l.relation;
+        name.addEventListener('input', () => (l.relation = name.value));
+        const make = button(MAKE_RELATION, () => {
+          const n = (l.relation ?? '').trim();
+          if (!n) return;
+          this.view?.boardActed();
+          if (b.makeRelation(n, plan)) {
+            this.linking = null;
+            this.view?.boardChanged();
+          }
+        }, { class: 'make-relation', 'data-keep': 'make-relation' });
+        make.disabled = !b.takesActs;
+        box.append(h('div', { class: 'field' }, h('label', {}, 'Name ', name)), h('p', {}, make));
+      }
+      box.append(h('p', {}, cancel));
+      return box;
+    }
+    if (sheet.swap) {
+      box.append(h('p', {}, button(SWAP, () => {
+        l.swapped = !l.swapped;
+        this.view?.boardChanged();
+      }, { class: 'quiet swap', 'data-keep': 'swap' })));
+    }
+    if (sheet.filter) {
+      const f = h('input', { type: 'search', class: 'offer-filter', autocomplete: 'off', spellcheck: 'false', placeholder: 'Filter links', 'aria-label': 'Filter links', 'data-keep': 'offer-filter' });
+      f.value = l.offerFilter;
+      f.addEventListener('input', () => {
+        l.offerFilter = f.value;
+        this.view?.boardChanged();
+      });
+      box.append(h('div', { class: 'field' }, f));
+    }
+    const want = sheet.filter ? l.offerFilter.trim().toLowerCase() : '';
+    for (const g of sheet.groups) {
+      const offers = g.offers.filter((o) => !want || o.text.toLowerCase().includes(want) || o.field.replace(/_/g, ' ').includes(want));
+      if (!offers.length) continue;
+      const ul = h('ul', { class: 'rows offers' });
+      for (const o of offers) ul.append(h('li', {}, this.offerRow(o)));
+      box.append(h('h4', { class: 'offer-head' }, g.head), ul);
+    }
+    box.append(h('p', {}, cancel));
+    return box;
+  }
+
+  /** One offer: its words, its marks, and the choice (off while its holder saves; doing nothing when already linked). */
+  private offerRow(o: Offer): HTMLElement {
+    const b = this.o.board;
+    const descId = `offer-d-${o.holder.id}-${o.field}`;
+    const press = button('', () => {
+      if (o.linked) return;
+      // Checked again at the choice: the holder may have begun saving since the offer was drawn.
+      if (b.busy.has(o.holder.id)) return this.view?.boardChanged();
+      this.view?.boardActed();
+      if (b.link(o)) {
+        this.linking = null;
+        this.view?.boardChanged();
+      }
+    }, { class: `row offer${o.linked ? ' linked' : ''}`, 'data-field': o.field, 'data-holder': o.holder.id, 'data-keep': `offer-${o.holder.id}-${o.field}`, 'aria-describedby': o.description ? descId : undefined, title: o.description ?? undefined });
+    press.append(h('span', { class: 'row-name' }, o.text));
+    if (o.linked) press.append(h('span', { class: 'row-meta' }, 'Already linked'));
+    press.disabled = !!o.busy || !b.takesActs;
+    const marks: (HTMLElement | null)[] = [
+      o.description ? h('span', { id: descId, class: 'hidden-desc', hidden: true }, o.description) : null,
+      o.replaces ? h('p', { class: 'mark replaces' }, o.replaces) : null,
+      o.proposed ? h('p', { class: 'mark proposed' }, PROPOSED_WORDS) : null,
+      o.busy ? h('p', { class: 'mark busy' }, o.busy) : null,
+    ];
+    return h('div', { class: 'offer-row' }, press, ...marks);
   }
 
   // ---- the list
@@ -345,6 +588,25 @@ export class BoardPanel implements BoardHooks {
   /** Everything the board's state says, drawn again (the typed PIN and the focus are kept). */
   render(): void {
     const b = this.o.board;
+    // The note beside the first sketch: said once in a world, kept on this page while sketches stand.
+    const sketched = this.sketches().length > 0;
+    if (sketched && !b.sketchNoteSaid) {
+      b.sketchNoteSaid = true;
+      this.notedHere = true;
+    }
+    this.sketchNote.hidden = !(this.notedHere && sketched);
+    this.sketchBtn.disabled = !b.takesActs;
+    const made = b.madeLine;
+    clear(this.madeBox);
+    this.madeBox.hidden = !made;
+    if (made) {
+      this.madeBox.append(h('span', {}, made.words));
+      if (made.place) this.madeBox.append(' ', button(PLACE_IT, () => {
+        this.view?.boardActed();
+        b.placeMade();
+      }, { class: 'place-it' }));
+      if (this.view) b.madeSeen();
+    }
     const top = b.undoTop;
     this.undoBtn.hidden = !top;
     this.undoBtn.textContent = top ? undoWords(top) : 'Undo';

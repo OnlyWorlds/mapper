@@ -64,6 +64,12 @@ export interface ViewPass {
   saving?: ReadonlySet<string>;
   /** Pin items drawn somewhere else for now (a Pin being dragged), in the Map's frame. */
   moved?: ReadonlyMap<string, readonly [number, number]>;
+  /** A board's sketches, in the Map's frame: a dashed rim, no fill, the name beside it (never the saving look). */
+  sketches?: readonly { id: string; name: string; x: number; y: number }[];
+  /** The sketch selected, ringed as a selected Pin is. */
+  sketchSelected?: string | null;
+  /** Links being written, in the Map's frame: drawn hollow between their two Pins until they land. */
+  pending?: readonly { ax: number; ay: number; bx: number; by: number }[];
 }
 
 export const PIN_R = 4.5;
@@ -285,6 +291,73 @@ export class Renderer {
       ctx.lineWidth = width;
       ctx.stroke();
     };
+    // A board's lines say their first link, at the end that phrase reads from, a quarter of the way along.
+    if (!v.hidden.has('line')) {
+      ctx.font = `11px ${theme.font}`;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+      ctx.lineJoin = 'round';
+      for (const it of scene.items) {
+        if (it.kind !== 'line' || !it.phrase) continue;
+        const [ax, ay] = screen(it.ax, it.ay);
+        const [bx, by] = screen(it.bx, it.by);
+        if (Math.hypot(bx - ax, by - ay) < 60) continue;
+        const [fx, fy, tx, ty] = it.phrase.at === 'a' ? [ax, ay, bx, by] : [bx, by, ax, ay];
+        const px0 = fx + (tx - fx) * 0.3;
+        const py0 = fy + (ty - fy) * 0.3;
+        if (px0 < -40 || py0 < -20 || px0 > view.w + 40 || py0 > view.h + 20) continue;
+        ctx.strokeStyle = theme.halo;
+        ctx.lineWidth = 3;
+        ctx.strokeText(it.phrase.text, px0, py0);
+        ctx.fillStyle = theme.label;
+        ctx.fillText(it.phrase.text, px0, py0);
+      }
+    }
+    // Links being written: hollow, as a Pin being saved is (dashed is a sketch's alone).
+    if (v.pending?.length && !v.hidden.has('line')) {
+      for (const l of v.pending) {
+        const [ax, ay] = screen(l.ax, l.ay);
+        const [bx, by] = screen(l.bx, l.by);
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.strokeStyle = theme.accent;
+        ctx.lineWidth = 3.5;
+        ctx.stroke();
+        ctx.strokeStyle = theme.frame;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    }
+    // Sketches: a dashed rim and no fill, the name beside it.
+    if (v.sketches?.length) {
+      ctx.font = `12px ${theme.font}`;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      for (const k of v.sketches) {
+        const [sx, sy] = screen(k.x, k.y);
+        if (sx < -200 || sy < -20 || sx > view.w + 20 || sy > view.h + 20) continue;
+        ctx.beginPath();
+        ctx.arc(sx, sy, PIN_R + 1, 0, Math.PI * 2);
+        ctx.setLineDash([2.5, 2]);
+        ctx.strokeStyle = theme.label;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (v.sketchSelected === k.id) {
+          ctx.beginPath();
+          ctx.arc(sx, sy, 8.5, 0, Math.PI * 2);
+          ctx.strokeStyle = theme.accent;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+        }
+        ctx.strokeStyle = theme.halo;
+        ctx.lineWidth = 3;
+        ctx.strokeText(k.name, sx + 10, sy);
+        ctx.fillStyle = v.sketchSelected === k.id ? theme.accent : theme.label;
+        ctx.fillText(k.name, sx + 10, sy);
+      }
+    }
     for (const id of v.marked) ring(scene.byId.get(id), theme.accent, 11, 2);
     for (const id of v.selection) ring(scene.byId.get(id), theme.accent, 7.5, 2.5);
     if (v.hover && !v.selection.has(v.hover)) ring(scene.byId.get(v.hover), theme.hover, 7.5, 2.5);

@@ -30,7 +30,7 @@ import { Api, asFailure, ENDED_LINE, failureWords, ReadFailure, ReadQueue } from
 import { LostAnswer, WriteClient } from './net/write';
 import { Minter } from './work/mint';
 import { revokeAfter, revokeLeaving, type Ending } from './work/ending';
-import { BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk } from './core/board';
+import { sketchesDroppedWords, BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk } from './core/board';
 import { Board, type CreateAttempt, type MapResult } from './work/board';
 import { openHolds } from './net/holds';
 import { button, clear, h, isPhone, typeName } from './ui/dom';
@@ -168,6 +168,8 @@ export class App {
   private leaving = false;
   /** Stops the watch on the key's end. */
   private expiry: (() => void) | null = null;
+  /** Sketches dropped by the last sign-out or end of a sign-in, said with its line. */
+  private sketchesDropped = 0;
   /** Leaving a board's page: its view stops listening and Undo is emptied (its writes go on). */
   private leaveBoard: (() => void) | null = null;
   /**
@@ -214,20 +216,23 @@ export class App {
     });
     // A write not yet answered: the page asks before it is left (the write itself is never stopped).
     window.addEventListener('beforeunload', (e) => {
-      if (this.leaveAnswered || !this.world?.board?.unconfirmed) return;
+      if (this.leaveAnswered || !this.world?.board?.holdsOnLeave) return;
       e.preventDefault();
       e.returnValue = '';
     });
   }
 
   /** The open map's board, for the walks: never the key or the PIN. */
-  boardState(): { on: boolean; saving: string[]; queued: boolean; undo: string | null; canUndo: boolean; status: string | null; ask: string | null; askError: string | null; listOpen: boolean } | null {
+  boardState(): { on: boolean; saving: string[]; queued: boolean; undo: string | null; canUndo: boolean; status: string | null; ask: string | null; askError: string | null; listOpen: boolean; sketches: { id: string; name: string; x: number; y: number }[]; sketchCount: number; made: string | null; linking: number; unsettled: number } | null {
     const b = this.world?.board;
     const mv = this.map;
     if (!b || !mv) return null;
     const on = !!mv.root.classList.contains('board');
     const top = b.undoTop;
-    return { on, saving: [...b.busy], queued: b.unconfirmed, undo: top ? undoWords(top) : null, canUndo: b.canUndo, status: b.status, ask: b.ask?.text ?? null, askError: b.ask?.error ?? null, listOpen: mv.boardOpen };
+    return {
+      on, saving: [...b.busy], queued: b.unconfirmed, undo: top ? undoWords(top) : null, canUndo: b.canUndo, status: b.status, ask: b.ask?.text ?? null, askError: b.ask?.error ?? null, listOpen: mv.boardOpen,
+      sketches: b.sketchesOn(mv.reading.id), sketchCount: b.sketchCount(), made: b.madeLine?.words ?? null, linking: b.linkDrafts.size, unsettled: b.pending().unsettled,
+    };
   }
 
   /** Signed in or not, for the walks: never the token. */
@@ -257,7 +262,7 @@ export class App {
   /** Going to this world (null: the home, which keeps the world's state) leaves a world whose board has anything unconfirmed. */
   private leavesBoard(world: string | null): boolean {
     const ws = this.world;
-    return !!ws?.board?.unconfirmed && !!world && world !== ws.id;
+    return !!ws?.board?.holdsOnLeave && !!world && world !== ws.id;
   }
 
   /**
@@ -267,7 +272,7 @@ export class App {
    */
   private askLeave(): Promise<boolean> {
     const board = this.world?.board;
-    if (!board?.unconfirmed) return Promise.resolve(true);
+    if (!board?.holdsOnLeave) return Promise.resolve(true);
     if (this.asking) return this.asking;
     this.asking = new Promise<boolean>((done) => {
       const d = h('dialog', { class: 'leave-dialog', 'aria-labelledby': 'leave-words' });
@@ -282,7 +287,7 @@ export class App {
         done(leave);
       };
       const stay = button('Stay', () => end(false), { class: 'leave-stay' });
-      d.append(h('p', { id: 'leave-words' }, leaveWords(board.pending())), h('p', { class: 'leave-presses' }, stay, ' ', button('Leave', () => end(true), { class: 'leave-go' })));
+      d.append(h('p', { id: 'leave-words' }, leaveWords({ ...board.pending(), sketches: board.sketchCount() })), h('p', { class: 'leave-presses' }, stay, ' ', button('Leave', () => end(true), { class: 'leave-go' })));
       d.addEventListener('cancel', (e) => {
         e.preventDefault();
         end(false);
@@ -394,6 +399,8 @@ export class App {
     const s = this.session;
     let dropped = 0;
     const boards = [...this.boards];
+    // The sketches of this sign-in's worlds go with it (the world read on the token is forgotten below).
+    this.sketchesDropped = boards.reduce((n, b) => n + b.sketchCount(), 0);
     for (const b of boards) dropped += b.end(line);
     this.boards.clear();
     const minter = this.minter;
@@ -428,7 +435,7 @@ export class App {
     const e = this.dropSession();
     // The token works no more: its keys cannot be revoked with it, and nothing is minted after.
     e?.minter?.close();
-    this.notice = e?.dropped ? `${line} ${droppedWords(e.dropped, 'ended')}` : line;
+    this.notice = this.withSketches(e?.dropped ? `${line} ${droppedWords(e.dropped, 'ended')}` : line, 'ended');
     if (!a.world) void this.route();
     else if (onTokenPage) this.go(HOME);
   }
@@ -444,9 +451,16 @@ export class App {
     const e = this.dropSession();
     if (!e) return;
     void revokeAfter(e);
-    this.notice = e.dropped ? `${KEY_END_LINE} ${droppedWords(e.dropped, 'ended')}` : KEY_END_LINE;
+    this.notice = this.withSketches(e.dropped ? `${KEY_END_LINE} ${droppedWords(e.dropped, 'ended')}` : KEY_END_LINE, 'ended');
     if (!a.world) void this.route();
     else if (onTokenPage) this.go(HOME);
+  }
+
+  /** A sign-in's line, with the sketches it dropped said after it. */
+  private withSketches(line: string, why: 'signed-out' | 'ended'): string {
+    const n = this.sketchesDropped;
+    this.sketchesDropped = 0;
+    return n ? `${line} ${sketchesDroppedWords(n, why)}` : line;
   }
 
   /** The page is leaving: its token is revoked as it goes, then its keys by their ids. */
@@ -495,7 +509,7 @@ export class App {
     this.says('Signing out…');
     const out = await revokeAfter(e);
     const line = out.token === 'revoked' ? SIGNED_OUT_LINE : UNCONFIRMED_LINE;
-    this.notice = e.dropped ? `${droppedWords(e.dropped, 'signed-out')} ${line}` : line;
+    this.notice = this.withSketches(e.dropped ? `${droppedWords(e.dropped, 'signed-out')} ${line}` : line, 'signed-out');
     if (this.writer.current().world) this.go(HOME);
     else void this.route();
   }
@@ -2116,6 +2130,9 @@ export class App {
       if (!ok || gen !== this.gen) return;
       if (ws.store.typeOf(mapId) !== 'map') {
         s.line('This world has no map with this id that this reader can see.', 'error');
+        // A board's sketches on a Map it no longer finds go, said once.
+        const gone = ws.board?.mapGone(mapId) ?? 0;
+        if (gone) s.box.append(h('p', { class: 'note' }, sketchesDroppedWords(gone, 'gone')));
         const said = h('p', { class: 'said', role: 'status' });
         said.hidden = true;
         const signIn = ws.reader === 'public' ? this.signInButton(said) : null;
@@ -2145,7 +2162,17 @@ export class App {
     }
     if (reading.pictureRefused) notes.push('This map names a picture that is not on a secure (https) address, so it is not drawn.');
     if (!element && reading.kind === 'plan' && ws.board?.off) notes.push(ws.board.off);
-    if (ws.reader !== 'public') notes.push('Elements marked hidden are drawn as pins without links, as the OnlyWorlds graph rules have it.');
+    // A Map that is no longer a plan (a picture or a layout added elsewhere) drops the board's sketches on it, said once.
+    if (reading.kind !== 'plan' && ws.board) {
+      const n = ws.board.sketchesOn(mapId).length;
+      if (n) {
+        ws.board.sketches.delete(mapId);
+        notes.push(sketchesDroppedWords(n, 'board'));
+      }
+    }
+    // A board draws its links for a keeper, hidden ends included; any other page draws them as a reader's.
+    const boardPage = !element && reading.kind === 'plan' && !!ws.board && (!ws.board.off || ws.board.sketchesOn(mapId).length > 0);
+    if (ws.reader !== 'public' && !boardPage) notes.push('Elements marked hidden are drawn as pins without links, as the OnlyWorlds graph rules have it.');
 
     let pictureSize: { w: number; h: number } | null = null;
     const host = {
@@ -2169,8 +2196,9 @@ export class App {
     this.map = mv;
     if (header) mv.setExtra(header);
     // A board: a plan, on its own page (not an element's), for a writer.
-    // Its tools off (a sign-in whose account has no PIN): read as any reader's, with the line that says why.
-    const board = !element && reading.kind === 'plan' && !ws.board?.off ? ws.board : null;
+    // Its tools off (a sign-in whose account has no PIN): read as any reader's, with the line that says why;
+    // sketches drawn before the tools went off stay drawn, with their presses off.
+    const board = boardPage ? ws.board : null;
     let panel: BoardPanel | null = null;
     if (board) {
       board.open();
@@ -2186,6 +2214,7 @@ export class App {
           return rows;
         },
         failed: (err, type) => failureWords(asFailure(err), `${typeName(type).toLowerCase()} elements`),
+        rowOf: (id) => ws.store.get(id),
       });
       panel = p;
       p.attach(mv);
@@ -2194,9 +2223,18 @@ export class App {
         derive();
         p.render();
       });
+      // An element keel says is gone: this Map's Pins are read again (keel cleared the Pins that named it).
+      board.rereadPins = () => {
+        void ws.api.all('pin', { map: mapId }, undefined, undefined, signal).then((rows) => {
+          if (gen !== this.gen) return;
+          ws.store.put('pin', rows);
+          derive();
+        }, () => undefined);
+      };
       this.leaveBoard = () => {
         off();
         p.destroy();
+        board.rereadPins = null;
         board.leave();
       };
     }
@@ -2276,8 +2314,9 @@ export class App {
           zonesComplete: steps[2].state === 'done',
         });
         // The Pins a board is saving are drawn where they will be, over what was read.
-        const slice = board ? withDrafts(read, ws.store, board.drafts) : read;
-        const scene: Scene = build({ slice, reading, ground, rung: ws.rung, complete, pictureSize, versionOf: (id) => ws.store.version(id) }, ws.graphs);
+        const slice = board ? withDrafts(read, ws.store, board.drafts, board.draftBodies) : read;
+        const keeper = board ? (ws.rung === 'owner' ? 'owner' : 'co-builder') : null;
+        const scene: Scene = build({ slice, reading, ground, rung: ws.rung, complete, pictureSize, versionOf: (id) => ws.store.version(id), keeper }, ws.graphs);
         mv.setScene(scene);
         panel?.render();
         if (scene.complete && !countStarted && counted(reading.layout)) {

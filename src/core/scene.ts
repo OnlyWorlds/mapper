@@ -5,6 +5,7 @@
 import { degreeOf, groupOf, mapSpace, worldGraph, type ElementType, type OwLensReader, type OwMapSpace, type OwWorldGraph } from '@onlyworlds/sdk';
 import { BOARD_SIZE } from './board';
 import { Grid } from './hit';
+import { linePhrase, type End } from './link';
 import type { MapReading } from './kinds';
 import { cp, byName, str } from './rows';
 import type { Slice } from './slice';
@@ -38,6 +39,11 @@ export interface BuildInput {
   pictureSize: { w: number; h: number } | null;
   /** A row's version in the store (moves when its body changes): what the kept graph is checked against. */
   versionOf: (id: string) => number;
+  /**
+   * A board's writer, who keeps the world (the owner, or a co-builder): the graph brings back hidden and
+   * proposed ends, so a link to one stays drawn once it lands, and each line carries its phrase.
+   */
+  keeper?: 'owner' | 'co-builder' | null;
 }
 
 export interface Frame {
@@ -93,15 +99,17 @@ export class GraphCache {
   hits = 0;
   misses = 0;
 
-  get(mapId: string, bodies: readonly Row[], rung: ReaderRung, versionOf: (id: string) => number) {
-    const sig = graphSig(rung, bodies, versionOf);
+  get(mapId: string, bodies: readonly Row[], rung: ReaderRung, versionOf: (id: string) => number, keeper: 'owner' | 'co-builder' | null = null) {
+    const sig = `${keeper ?? ''}|${graphSig(rung, bodies, versionOf)}`;
     const k = this.kept.get(mapId);
     if (k && k.sig === sig) {
       this.hits++;
       return k;
     }
     this.misses++;
-    const graph = worldGraph({ elements: bodies }, readerFor(rung, bodies));
+    const graph = keeper
+      ? worldGraph({ elements: bodies }, { rung: keeper }, { hidden: true, proposed: true })
+      : worldGraph({ elements: bodies }, readerFor(rung, bodies));
     const degree = degreeOf(graph);
     const v = { sig, graph, degree };
     this.kept.set(mapId, v);
@@ -276,10 +284,18 @@ export function build(input: BuildInput, cache: GraphCache): Scene {
     pins.push(pinItem(p, type ? type.toLowerCase() : null));
   }
 
-  const { graph, degree } = cache.get(slice.mapId, slice.bodies, input.rung, input.versionOf);
+  const { graph, degree } = cache.get(slice.mapId, slice.bodies, input.rung, input.versionOf, input.keeper ?? null);
   const pinOf = new Map<string, PinItem>();
   for (const p of pins) if (p.element && !pinOf.has(p.element)) pinOf.set(p.element, p);
   const lines = lineItems(graph.edges, pinOf);
+  // On a board each line says its first link (core/link.ts), at the end that phrase reads from.
+  if (input.keeper) {
+    const end = (id: string, pin: PinItem): End => ({ id, type: pin.elementType ?? '', name: str(bodyOf.get(id), 'name') ?? '' });
+    for (const l of lines) {
+      const ph = linePhrase(end(l.a, pinOf.get(l.a)!), end(l.b, pinOf.get(l.b)!), l.edges);
+      if (ph) l.phrase = ph;
+    }
+  }
   items.push(...lines);
   items.push(...pins);
 

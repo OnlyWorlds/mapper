@@ -71,6 +71,8 @@ export interface LineItem extends ItemBase {
   az: number;
   bz: number;
   edges: LineEdge[];
+  /** On a board: the phrase of its first link, standing at end `a` or `b` (core/link.ts `linePhrase`). */
+  phrase?: { text: string; at: 'a' | 'b' };
 }
 
 export interface LabelItem extends ItemBase {
