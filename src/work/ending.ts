@@ -21,6 +21,17 @@ export interface Revoked {
   token: RevokeOutcome;
 }
 
+/**
+ * A page that leaves: each key by its id, then the token, all sent in this one task, keepalive, none
+ * awaited (a page going away cannot wait). The keys go first: a key's revoke signs in with the token, so
+ * after the token's it is a 401 and the key stays; and a revoked token's live keys pass to another live
+ * tab of the mapper signed in as this person, where they would stay live.
+ */
+export function revokeLeaving(s: Pick<SignedIn, 'token' | 'tokenId'>, keys: readonly { world: string; id: string }[], opts: { fetchImpl?: typeof fetch } = {}): void {
+  for (const k of keys) void revokeKey(s, k.world, k.id, { fetchImpl: opts.fetchImpl });
+  void revokeToken(s, { fetchImpl: opts.fetchImpl });
+}
+
 /** The waits, then the keys by id, then the token. Answers what each revoke did. */
 export async function revokeAfter(e: Ending, opts: { limitMs?: number; fetchImpl?: typeof fetch } = {}): Promise<Revoked> {
   const limit = opts.limitMs ?? TIME_LIMIT_MS;

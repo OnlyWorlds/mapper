@@ -166,6 +166,8 @@ export class Board {
   private pumping: Promise<void> | null = null;
   /** The sign-in ended (or was signed out): every act after is refused, with this line. */
   private endedLine: string | null = null;
+  /** The act on the wire waits for its key to be made: an end now drops it unsent, and counts it. */
+  private preparing = false;
 
   constructor(
     readonly client: WriteClient,
@@ -327,11 +329,14 @@ export class Board {
         try {
           // A sign-in's key is made at the first act (one mint per world at a time); a pasted key is held already.
           if (!this.client.ready) {
+            this.preparing = true;
             try {
               await this.client.prepare();
             } catch (e) {
               this.noKey(act, e);
               continue;
+            } finally {
+              this.preparing = false;
             }
           }
           // A signed-in co-builder's own PIN, asked before the first Pin write (New map asks in its form).
@@ -532,6 +537,9 @@ export class Board {
       if (!a.unsettled) dropped++;
       a.drop('key', line);
     }
+    // The act whose key is being made is never sent now (the client ends below): it counts too, and is
+    // dropped when its mint answers.
+    if (this.preparing && this.current && !this.current.unsettled) dropped++;
     this.client.end();
     this.say(line);
     this.changed();

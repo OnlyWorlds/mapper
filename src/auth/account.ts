@@ -2,7 +2,7 @@
 // (one per world the person places pins in, made at their first change there; work/mint.ts). The
 // mapper removes them when it is done with them: on Sign out and at the key's end (ten minutes before
 // the token's own), each key by its id, then the token; when the page is left, and when a page comes
-// back from the back/forward cache, the token at once, then each key.
+// back from the back/forward cache, the same order, each sent at once and none awaited.
 import { BASE_URL } from '../net/api';
 
 export interface SignedIn {
@@ -75,12 +75,46 @@ export async function revokeToken(s: Pick<SignedIn, 'token' | 'tokenId'>, opts: 
   }
 }
 
+/** How often the key's end is read against the wall clock, besides its timer. */
+export const KEY_END_CHECK_MS = 60_000;
+
 /**
- * The key's end, armed: `fire` runs at `keyEndAt` (at once when that is past). Answers the timer, for
- * its clearTimeout when the sign-in ends sooner.
+ * The key's end, watched: `fire` runs once, at `keyEndAt`. A timer alone can come late (a machine that
+ * sleeps stops some browsers' timer clocks, and the key would then outlive its token), so the wall
+ * clock is read again when the page is shown, focused or back online, and every minute; past the end,
+ * it fires at once. Answers the stop, for a sign-in that ends sooner.
  */
-export function armKeyEnd(s: Pick<SignedIn, 'expiresAt' | 'signedInAt'>, fire: () => void, now: number = Date.now()): ReturnType<typeof setTimeout> {
-  return setTimeout(fire, Math.min(2 ** 31 - 1, keyEndAt(s, now) - now));
+export function watchKeyEnd(s: Pick<SignedIn, 'expiresAt' | 'signedInAt'>, fire: () => void, opts: { now?: () => number; win?: EventTarget | null; doc?: (EventTarget & { visibilityState?: string }) | null } = {}): () => void {
+  const now = opts.now ?? Date.now;
+  const end = keyEndAt(s, now());
+  const win = opts.win === undefined ? globalThis.window ?? null : opts.win;
+  const doc = opts.doc === undefined ? globalThis.document ?? null : opts.doc;
+  let done = false;
+  const check = () => {
+    if (now() >= end) go();
+  };
+  const onShow = () => {
+    if (doc?.visibilityState !== 'hidden') check();
+  };
+  const stop = () => {
+    done = true;
+    clearTimeout(timer);
+    clearInterval(every);
+    doc?.removeEventListener('visibilitychange', onShow);
+    win?.removeEventListener('focus', check);
+    win?.removeEventListener('online', check);
+  };
+  function go() {
+    if (done) return;
+    stop();
+    fire();
+  }
+  const timer = setTimeout(go, Math.min(2 ** 31 - 1, Math.max(0, end - now())));
+  const every = setInterval(check, KEY_END_CHECK_MS);
+  doc?.addEventListener('visibilitychange', onShow);
+  win?.addEventListener('focus', check);
+  win?.addEventListener('online', check);
+  return stop;
 }
 
 /**

@@ -7,7 +7,7 @@ import { WorldStore } from '../core/store';
 import { ReadQueue } from '../net/api';
 import { WriteClient } from '../net/write';
 import { Board, type BoardOptions } from './board';
-import { revokeAfter } from './ending';
+import { revokeAfter, revokeLeaving } from './ending';
 import { Minter } from './mint';
 
 const W = '0195e200-0000-7000-8000-000000000001';
@@ -20,7 +20,7 @@ const CO_PIN = '1357';
 
 type Who = 'own' | 'co' | 'nopin';
 
-function setup({ who = 'own' as Who, worldPin = null as string | null, opts = {} as BoardOptions } = {}) {
+function setup({ who = 'own' as Who, worldPin = null as string | null, opts = {} as BoardOptions, onEnded = null as ((b: Board) => void) | null } = {}) {
   const keel = playedKeel({
     worlds: [{
       id: W, name: 'Signed world', pin: worldPin, owner: 'own',
@@ -32,7 +32,8 @@ function setup({ who = 'own' as Who, worldPin = null as string | null, opts = {}
   const t = keel.newToken(who);
   const fetch = keelFetch(keel);
   const ended = vi.fn();
-  const minter = new Minter({ session: { token: t.token }, onEnded: ended, fetch, timeoutMs: 2000 });
+  let made: Board | null = null;
+  const minter = new Minter({ session: { token: t.token }, onEnded: () => (ended(), onEnded && made && onEnded(made)), fetch, timeoutMs: 2000 });
   const q = new ReadQueue();
   const client = new WriteClient({ key: { key: () => minter.key(W, q), forget: (id) => minter.forget(W, id) }, pin: null, queue: q, baseUrl: BASE, fetch, timeoutMs: 2000 });
   const store = new WorldStore();
@@ -42,6 +43,7 @@ function setup({ who = 'own' as Who, worldPin = null as string | null, opts = {}
   const person = who !== 'own';
   const onOff = vi.fn();
   const board = new Board(client, world, { pin: null, person, askFirst: person, onOff, ...opts });
+  made = board;
   board.open();
   const idle = async () => {
     for (let i = 0; i < 400 && board.unconfirmed && !board.ask; i++) await new Promise((r) => setTimeout(r, 5));
@@ -184,6 +186,44 @@ describe('the key keel no longer takes', () => {
   });
 });
 
+describe('a page that leaves', () => {
+  it('sends each key’s revoke by its id first, then the token’s, all in one task, keepalive', () => {
+    const sent: string[] = [];
+    const f = ((url: string, init: RequestInit) => {
+      sent.push(`${init.method} ${url.replace(BASE, '')} keepalive=${init.keepalive}`);
+      return new Promise<Response>(() => {});
+    }) as unknown as typeof fetch;
+    revokeLeaving({ token: 'ow_a_t', tokenId: 'tok-9' }, [{ world: W, id: 'key-1' }, { world: W, id: 'key-2' }], { fetchImpl: f });
+    // Nothing awaited: every request is on its way before the call returns.
+    expect(sent).toEqual([
+      `DELETE /account/worlds/${W}/keys/key-1 keepalive=true`,
+      `DELETE /account/worlds/${W}/keys/key-2 keepalive=true`,
+      'DELETE /account/tokens/tok-9 keepalive=true',
+    ]);
+  });
+
+  it('two tabs signed in: keys first leaves no key live; the token first would hand them to the other tab', async () => {
+    for (const keysFirst of [true, false]) {
+      const { keel, t, board, idle } = setup();
+      const other = keel.newToken('own');
+      board.place(MAP, el(ADA, 'Ada'), 100, 100);
+      await idle();
+      const fetch = keelFetch(keel);
+      const keys = keel.minted.map((k) => ({ world: k.world, id: k.id }));
+      if (keysFirst) revokeLeaving({ token: t.token, tokenId: t.id }, keys, { fetchImpl: fetch });
+      else {
+        // The order before this round, for the comparison.
+        await fetch(`${BASE}/account/tokens/${t.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${t.token}` } });
+        for (const k of keys) await fetch(`${BASE}/account/worlds/${k.world}/keys/${k.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${t.token}` } });
+      }
+      await new Promise((r) => setTimeout(r, 20));
+      const live = keel.liveKeys();
+      if (keysFirst) expect(live).toHaveLength(0);
+      else expect(live.map((k) => k.token)).toEqual([other.token]);
+    }
+  });
+});
+
 describe('the sign-in’s end, and sign-out’s order', () => {
   it('end: every act not sent is dropped, the write in flight finishes, and nothing more is sent on the key', async () => {
     const { keel, board, client } = setup();
@@ -223,16 +263,29 @@ describe('the sign-in’s end, and sign-out’s order', () => {
     expect(keel.tokens.get(t.token)?.revoked).toBe(true);
   });
 
-  it('sign-out with a mint in flight: the mint lands, then its key is revoked by its id before the token', async () => {
+  it('sign-out with a mint in flight: the act waiting for its key is dropped and counted; the mint lands, then its key is revoked by its id before the token', async () => {
     const { keel, t, minter, board } = setup();
     keel.fault({ on: (r) => r.m === 'POST' && r.path.endsWith('/keys'), then: null, delayMs: 150 });
     board.place(MAP, el(ADA, 'Ada'), 100, 100);
     await new Promise((r) => setTimeout(r, 40));
-    expect(board.end(SIGN_IN_AGAIN_LINE)).toBe(0);
-    const out = await revokeAfter({ s: { token: t.token, tokenId: t.id }, minter, boards: [board], dropped: 0 }, { fetchImpl: keelFetch(keel) });
+    expect(board.end(SIGN_IN_AGAIN_LINE)).toBe(1);
+    const out = await revokeAfter({ s: { token: t.token, tokenId: t.id }, minter, boards: [board], dropped: 1 }, { fetchImpl: keelFetch(keel) });
+    expect(board.busy.size).toBe(0);
     expect(out.keys.map((k) => k.out)).toEqual(['revoked']);
     expect(pinPosts(keel)).toHaveLength(0);
     expect(keel.liveKeys()).toHaveLength(0);
+  });
+
+  it('a token ended at the mint, the page ending the board then: the act waiting for its key counts as dropped', async () => {
+    let counted = -1;
+    // The page's answer to the 401, as the app's endSession gives it: the board ended at once.
+    const { keel, t, board, idle } = setup({ onEnded: (b) => (counted = b.end(SIGN_IN_AGAIN_LINE)) });
+    keel.endToken(t.token);
+    board.place(MAP, el(ADA, 'Ada'), 100, 100);
+    await idle();
+    expect(counted).toBe(1);
+    expect(board.busy.size).toBe(0);
+    expect(pinPosts(keel)).toHaveLength(0);
   });
 
   it('a token ended mid-board (a 401 at the mint): the page is told once, and the act is dropped', async () => {

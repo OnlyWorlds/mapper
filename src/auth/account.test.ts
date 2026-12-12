@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { armKeyEnd, KEY_END_BEFORE_MS, keyEndAt, revokeKey, TOKEN_HOURS_MS } from './account';
+import { KEY_END_BEFORE_MS, KEY_END_CHECK_MS, keyEndAt, revokeKey, TOKEN_HOURS_MS, watchKeyEnd } from './account';
 
 const H = 3600_000;
 const T0 = Date.parse('2026-12-12T10:00:00Z');
@@ -25,30 +25,85 @@ describe('the key’s end', () => {
     expect(keyEndAt({ expiresAt: new Date(T0 + 5 * 60_000).toISOString(), signedInAt: T0 }, T0)).toBe(T0);
   });
 
+  /** A page's document and window, as far as the watch listens: visibility, focus, online. */
+  const pageLike = () => {
+    const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' as string });
+    const win = new EventTarget();
+    return { doc, win };
+  };
+  const watch = (s: { expiresAt: string | null; signedInAt: number }, fire: () => void) => {
+    const { doc, win } = pageLike();
+    return { stop: watchKeyEnd(s, fire, { doc, win }), doc, win };
+  };
+
   it('fires on a fake clock at its time, with expiresAt set', () => {
     vi.useFakeTimers({ now: T0 });
     const fire = vi.fn();
-    armKeyEnd({ expiresAt: new Date(T0 + 6 * H).toISOString(), signedInAt: T0 }, fire);
+    watch({ expiresAt: new Date(T0 + 6 * H).toISOString(), signedInAt: T0 }, fire);
     vi.advanceTimersByTime(6 * H - 10 * 60_000 - 1);
     expect(fire).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
+    expect(fire).toHaveBeenCalledTimes(1);
+    // Once only: neither its minute nor a later focus fires it again.
+    vi.advanceTimersByTime(5 * KEY_END_CHECK_MS);
     expect(fire).toHaveBeenCalledTimes(1);
   });
 
   it('fires on a fake clock at its time, with expiresAt null', () => {
     vi.useFakeTimers({ now: T0 });
     const fire = vi.fn();
-    armKeyEnd({ expiresAt: null, signedInAt: T0 }, fire);
+    watch({ expiresAt: null, signedInAt: T0 }, fire);
     vi.advanceTimersByTime(5 * H + 49 * 60_000);
     expect(fire).not.toHaveBeenCalled();
     vi.advanceTimersByTime(60_000);
     expect(fire).toHaveBeenCalledTimes(1);
   });
 
-  it('is cleared by its timer', () => {
+  it('a timer come late (a machine asleep): the page shown again past the end fires it at once', () => {
     vi.useFakeTimers({ now: T0 });
     const fire = vi.fn();
-    clearTimeout(armKeyEnd({ expiresAt: null, signedInAt: T0 }, fire));
+    const { doc } = watch({ expiresAt: new Date(T0 + 6 * H).toISOString(), signedInAt: T0 }, fire);
+    // The wall clock jumps to 5 h 55 min while the timers stand still (none of them ran in the sleep).
+    vi.setSystemTime(T0 + 5 * H + 55 * 60_000);
+    expect(fire).not.toHaveBeenCalled();
+    doc.visibilityState = 'hidden';
+    doc.dispatchEvent(new Event('visibilitychange'));
+    expect(fire).not.toHaveBeenCalled();
+    doc.visibilityState = 'visible';
+    doc.dispatchEvent(new Event('visibilitychange'));
+    expect(fire).toHaveBeenCalledTimes(1);
+  });
+
+  it('a timer come late: focus, back online, or the next minute fires it at once', () => {
+    for (const how of ['focus', 'online', 'minute'] as const) {
+      vi.useFakeTimers({ now: T0 });
+      const fire = vi.fn();
+      const { win } = watch({ expiresAt: null, signedInAt: T0 }, fire);
+      vi.setSystemTime(T0 + 5 * H + 51 * 60_000);
+      if (how === 'minute') vi.advanceTimersByTime(KEY_END_CHECK_MS);
+      else win.dispatchEvent(new Event(how));
+      expect(fire, how).toHaveBeenCalledTimes(1);
+      vi.useRealTimers();
+    }
+  });
+
+  it('before the end, a focus or a minute fires nothing', () => {
+    vi.useFakeTimers({ now: T0 });
+    const fire = vi.fn();
+    const { win } = watch({ expiresAt: null, signedInAt: T0 }, fire);
+    vi.setSystemTime(T0 + 5 * H);
+    win.dispatchEvent(new Event('focus'));
+    vi.advanceTimersByTime(KEY_END_CHECK_MS);
+    expect(fire).not.toHaveBeenCalled();
+  });
+
+  it('is stopped by its stop: no timer, no minute, no listener fires it', () => {
+    vi.useFakeTimers({ now: T0 });
+    const fire = vi.fn();
+    const { stop, win } = watch({ expiresAt: null, signedInAt: T0 }, fire);
+    stop();
+    vi.setSystemTime(T0 + 7 * H);
+    win.dispatchEvent(new Event('focus'));
     vi.advanceTimersByTime(7 * H);
     expect(fire).not.toHaveBeenCalled();
   });

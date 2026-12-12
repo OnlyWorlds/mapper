@@ -6,7 +6,7 @@
 // world is read as the public reads it.
 import { detectKeyKind, ELEMENT_TYPES, OwApiError, type OwAccountWorld, type OwMe, type OwWorldMeta } from '@onlyworlds/sdk';
 import { mountWaymark } from '@onlyworlds/sdk/waymark';
-import { armKeyEnd, revokeKey, revokeToken, type SignedIn } from './auth/account';
+import { revokeToken, watchKeyEnd, type SignedIn } from './auth/account';
 import { beginSignIn, canSignIn, resumeFrom, signInCallbackLine, type SignInOutcome } from './auth/signin';
 import { AddressWriter, backPlace, type Address, type EntryState } from './core/address';
 import { DEMOS } from './core/demos';
@@ -29,7 +29,7 @@ import { plural, progressLine, type ReadStep } from './core/words';
 import { Api, asFailure, ENDED_LINE, failureWords, ReadFailure, ReadQueue } from './net/api';
 import { LostAnswer, WriteClient } from './net/write';
 import { Minter } from './work/mint';
-import { revokeAfter, type Ending } from './work/ending';
+import { revokeAfter, revokeLeaving, type Ending } from './work/ending';
 import { BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk } from './core/board';
 import { Board, type CreateAttempt, type MapResult } from './work/board';
 import { openHolds } from './net/holds';
@@ -166,7 +166,8 @@ export class App {
   private exchanging = false;
   /** The page has started to leave: a token that arrives now is revoked on arrival. */
   private leaving = false;
-  private expiry: ReturnType<typeof setTimeout> | null = null;
+  /** Stops the watch on the key's end. */
+  private expiry: (() => void) | null = null;
   /** Leaving a board's page: its view stops listening and Undo is emptied (its writes go on). */
   private leaveBoard: (() => void) | null = null;
   /**
@@ -380,7 +381,7 @@ export class App {
     this.minter = new Minter({ session: s, onEnded: () => this.endSession(ENDED_LINE) });
     // The key's end: a minted key outlives its token on keel, so ten minutes before the token's own end
     // (or six hours from the sign-in, where keel named none) the key is revoked by its id, then the token.
-    this.expiry = armKeyEnd(s, () => this.keyEnd());
+    this.expiry = watchKeyEnd(s, () => this.keyEnd());
   }
 
   /**
@@ -400,7 +401,7 @@ export class App {
     for (const api of this.onToken) api.close();
     this.onToken.clear();
     if (this.world?.reader === 'account') this.world = null;
-    if (this.expiry) clearTimeout(this.expiry);
+    this.expiry?.();
     this.expiry = null;
     this.session = null;
     this.mine = null;
@@ -448,23 +449,20 @@ export class App {
     else if (onTokenPage) this.go(HOME);
   }
 
-  /** The page is leaving: its token is revoked as it goes, and its keys by their ids. */
+  /** The page is leaving: its keys are revoked by their ids as it goes, then its token. */
   pageHidden(): void {
     this.leaving = true;
     this.revokeNow();
   }
 
   /**
-   * A page that leaves revokes its token at once, keepalive, nothing awaited, then each key this
-   * sign-in made by its id. Nothing here can wait for one to land before the next, so the token goes
-   * first, as it always has: a key whose own revoke arrives after it goes with the token on keel,
-   * unless another live tab of the mapper holds a token of this person's, which then takes it.
+   * A page that leaves revokes each key this sign-in made by its id, then its token: all sent at once,
+   * keepalive, nothing awaited, in that order. The keys go first because a key's revoke signs in with
+   * the token (after the token's revoke it is a 401 and the key stays), and a revoked token's live keys
+   * pass to another live tab of the mapper signed in as this person, where they would stay live.
    */
   private revokeNow(): void {
-    const s = this.session;
-    if (!s) return;
-    void revokeToken(s);
-    for (const k of this.minter?.held() ?? []) void revokeKey(s, k.world, k.id);
+    if (this.session) revokeLeaving(this.session, this.minter?.held() ?? []);
   }
 
   /** The page is shown again. Back from the back/forward cache it holds a token it revoked, so it signs out. */
@@ -1218,7 +1216,8 @@ export class App {
       const client = new WriteClient({ key: { key: () => minter.key(id, q), forget: (kid) => minter.forget(id, kid) }, pin: null, queue: q, onWait: (n) => ws.onWait(n ? waitWords('account', n) : null) });
       ws.board = new Board(client, ws, {
         onMapMade: (row) => this.homeMaps.get(id)?.push(row),
-        refused: this.refusedFor(`signin:${id}`),
+        // A co-builder's PIN is their account's, the same in every world; an owner's is the world's.
+        refused: this.refusedFor(person ? 'signin:person' : `signin:${id}`),
         pin: null,
         person,
         askFirst: person,

@@ -224,8 +224,11 @@ export const PAGE_ERROR_LINE = 'This change was not saved. Open the map again an
 export const MAP_LOST_LINE = 'The map was not confirmed.';
 /** New map pressed while a Pin act waits for the PIN: the Map waits behind it. */
 export const MAP_BEHIND_PIN_LINE = 'A change on a map is waiting for the PIN.';
-/** A sign-in's key could not be made: the account has no PIN of its own, and a member's write key waits for one. */
-export const PIN_REQUIRED_LINE = 'Set a PIN on your OnlyWorlds account to save maps in worlds you help build.';
+/**
+ * A sign-in's key could not be made: the account has no PIN of its own, and a member's write key waits
+ * for one. The sign-in keeps the tools off, so once the PIN is set, a new sign-in brings them back.
+ */
+export const PIN_REQUIRED_LINE = 'Set a PIN on your OnlyWorlds account to save maps in worlds you help build. Once it is set, sign out here and sign in again.';
 /** A change dropped because the sign-in ended or was signed out. */
 export const SIGN_IN_AGAIN_LINE = 'Sign in again to keep placing.';
 /** The PIN asked, but the sign-in's key for this world could not be made first. */

@@ -3,8 +3,9 @@
 // a time: acts that meet a mint in flight wait for it. A mint whose answer is lost may have made a key
 // all the same, so the key it made is asked for by its Idempotency-Key (`madeWorldKey`), revoked by
 // the id keel names, and the mint is sent again under a new key (the same key sent again would make a
-// key the lookup cannot find). A key that lands after the lookup answered "none" is swept with the
-// token at sign-out. A 4xx made nothing. A 409 `pin_required` is the account with no PIN of its own (a
+// key the lookup cannot find). A key that lands after the lookup answered "none" goes with the token
+// when the token is revoked and no other tab of the mapper is signed in as this person; with one, it
+// passes to that tab's token and stays live until that one is revoked. A 4xx made nothing. A 409 `pin_required` is the account with no PIN of its own (a
 // member's write key waits for one). The mint goes through the world's queue, one request at a time
 // with its reads and writes, on a fetch of its own that no page signal stops.
 import { OwApiError, OwV2Client } from '@onlyworlds/sdk';
@@ -135,7 +136,7 @@ export class Minter {
     throw new MintFailed('lost');
   }
 
-  /** A lost mint's key, found by its Idempotency-Key and revoked by its id; none found, it is swept with the token. */
+  /** A lost mint's key, found by its Idempotency-Key and revoked by its id; one not found goes as a late key does (the head). */
   private async sweep(world: string, idempotencyKey: string, queue: ReadQueue): Promise<void> {
     let row;
     try {
@@ -146,6 +147,6 @@ export class Minter {
     }
     if (!row || row.revoked) return;
     const out = await queue.run(() => revokeKey(this.#o.session, world, row.id, { fetchImpl: this.#o.fetch }));
-    if (out !== 'revoked') console.warn('[mapper] a key a lost mint made was not revoked; it goes with the sign-in');
+    if (out !== 'revoked') console.warn('[mapper] a key a lost mint made was not revoked; it goes with the token when that is revoked, unless another tab of the mapper is signed in');
   }
 }

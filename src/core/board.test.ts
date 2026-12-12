@@ -64,7 +64,8 @@ describe('a sign-in’s words', () => {
     expect(refusalWords('Ada', 'taken off', 'role')).toBe('Ada was not taken off: OnlyWorlds did not let this sign-in save it. Your role in this world may have changed.');
     expect(refusalWords('Ada', 'undone', 'ended')).toBe('Ada was not undone: the sign-in ended first. Sign in again to keep placing.');
   });
-  it('the account with no PIN, in the contract’s words', () => expect(PIN_REQUIRED_LINE).toBe('Set a PIN on your OnlyWorlds account to save maps in worlds you help build.'));
+  it('the account with no PIN, in the contract’s words, and the one thing that brings the tools back', () =>
+    expect(PIN_REQUIRED_LINE).toBe('Set a PIN on your OnlyWorlds account to save maps in worlds you help build. Once it is set, sign out here and sign in again.'));
 });
 
 describe('where a Pin lands', () => {
