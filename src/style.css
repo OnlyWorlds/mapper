@@ -306,3 +306,9 @@ button.quiet.danger:hover, button.quiet.danger:focus-visible { color: var(--erro
   .board-rows { max-height: 28vh; }
   .board-bar .saves span { font-size: 0.8rem; }
 }
+
+/* Leaving a world whose board is still saving: the page's own dialog, Stay first. */
+.leave-dialog { max-width: 28rem; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem 1rem; }
+.leave-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+.leave-presses { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.8rem; }
+.board-status .board-retry[hidden] { display: none; }

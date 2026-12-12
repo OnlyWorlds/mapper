@@ -18,8 +18,12 @@ const PIN_PERSON = 'Your OnlyWorlds PIN';
 const PIN_OWNER = 'This world’s PIN, if it has one';
 const STAYS = 'The element stays in the world.';
 const NOT_CONFIRMED = 'The save was not confirmed. The map shows what OnlyWorlds has now.';
-const WRITE_NOTE = 'This is a write key: on a map you can edit, your changes save to the world. Keep it and its PIN private.';
-const KEY_ERROR = 'A world key starts with ow_r_ or ow_w_.';
+const WRITE_NOTE = 'This is a write key. On a plan map, your changes save to the world. Keep the key private, and the PIN if the world has one.';
+const NOT_WRITER_NOTE = 'This write key cannot place pins in this world: only its owner and its co-builders can. The maps here are read only.';
+const KEY_ERROR = 'This does not look like a world key. A world key starts with ow_r_ or ow_w_.';
+const PLAN_LINE = 'This map has no written size; it is drawn at least 2,000 wide and 2,000 high, larger where its points reach.';
+const TOUCH_EMPTY = 'Press Elements, choose an element and press Place.';
+const LEAVE_HELD = 'A change on this world’s maps is waiting for its PIN, and nothing behind it is saved yet. If you leave, it waits until you come back to this world with the same key.';
 const elsewhere = (n, takeOut = false) => `${n} was changed somewhere else since this page read it (another tab, Atlas or someone else). It is shown as it is now; ${takeOut ? 'it was not taken off.' : 'your change was not saved.'}`;
 const PICTURE = 'https://media.onlyworlds.com/worlds/moppetopia/maps/moppetopia.webp';
 
@@ -196,16 +200,16 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await page.goto(`${base}/`);
       check(L('the key form is labelled World key, its field says both prefixes'), (await text(page, '#world-key-label')) === 'World key' && (await page.getAttribute('#world-key', 'placeholder')) === 'ow_r_… or ow_w_…', `${await text(page, '#world-key-label')} / ${await page.getAttribute('#world-key', 'placeholder')}`);
       const hint = await text(page, '.key-form > .hint');
-      check(L('its hint says a read key reads and a write key with its PIN can also place pins'), !!hint && hint.includes('A read key (ow_r_) reads; a write key (ow_w_) with its PIN can also place pins'), hint);
+      check(L('its hint says whose write key can place pins, on plan maps, with a PIN where the world has one'), !!hint && hint.includes('A read key (ow_r_) reads. A write key (ow_w_) from a world’s owner or a co-builder can also place pins on its plan maps; it asks for a PIN where the world has one.'), hint);
       await page.fill('#world-key', 'not-a-key');
       await page.click('.key-form .open-key');
       check(L('a key that is no world key is said with both prefixes'), (await text(page, '.key-form .error')) === KEY_ERROR, await text(page, '.key-form .error'));
       const purpose = await text(page, '.home-head .purpose');
-      check(L('the home says the mapper reads and can place pins on a world you own or build'), purpose === 'See the maps of an OnlyWorlds world, and place pins on worlds you build.', purpose);
+      check(L('the home says the mapper reads, and with a write key places pins on a world you own or build'), purpose === 'See a world’s maps. With a write key, place pins on one you own or build.', purpose);
       await openKey(page, KEYS.READ);
       check(L('a read key: no PIN asked, the world opens, no New map'), !(await shown(page, '#world-pin')) && (await page.locator('.new-map-open').count()) === 0);
       await openMap(page, PLAN);
-      check(L('a read key on a plan: no board tools (no Add pins, no saves line)'), (await page.locator('.board-toggle').count()) === 0 && (await page.locator('.board-bar').count()) === 0 && (await board(page)) === null);
+      check(L('a read key on a plan: no board tools (no Elements, no saves line)'), (await page.locator('.board-toggle').count()) === 0 && (await page.locator('.board-bar').count()) === 0 && (await board(page)) === null);
       check(L('a read key sends no write and no PIN'), keel.writes.length === 0 && keel.log.every((r) => r.pin === null), JSON.stringify(keel.writes));
       check(L('key: no console errors'), errors.length === 0, errors.slice(0, 2).join(' | '));
       await ctx.close();
@@ -218,8 +222,10 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
         await openKey(page, key);
         const noPin = !(await shown(page, '#world-pin'));
         const noNew = (await page.locator('.new-map-open').count()) === 0;
+        const note = (await page.locator('.world-page').innerText()).includes(NOT_WRITER_NOTE);
         await openMap(page, PLAN);
         check(L(`${who}'s write key reads with no PIN asked, no New map, no board tools`), noPin && noNew && (await page.locator('.board-toggle').count()) === 0 && keel.writes.length === 0, JSON.stringify({ noPin, noNew, writes: keel.writes }));
+        check(L(`${who}'s write key is told it cannot place pins here`), note);
         await ctx.close();
       }
     });
@@ -233,6 +239,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
         await page.click('.key-form .open-key');
         const asked = await page.waitForSelector('#world-pin', { state: 'visible', timeout: 10_000 }).then(() => true, () => false);
         check(L('an owner write key asks for the world’s PIN, which may be left empty'), asked && (await text(page, '#world-pin-label')) === PIN_OWNER, await text(page, '#world-pin-label'));
+        check(L('the PIN’s press is "Open the world", and the key’s own press waits meanwhile'), (await text(page, '.key-form .open-pin')) === 'Open the world' && (await page.locator('.key-form .open-key').isDisabled()), await text(page, '.key-form .open-pin'));
         const meNoPin = keel.log.filter((r) => r.path === '/me/');
         check(L('/me is asked first without a PIN'), meNoPin.length === 1 && meNoPin[0].pin === null, JSON.stringify(meNoPin.map((r) => r.pin)));
         await page.fill('#world-pin', '9999');
@@ -281,7 +288,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
           await until(page, () => !/Checking/.test(document.querySelector('.key-form .error')?.textContent ?? ''), null, 5000);
         }
         const said = await text(page, '.key-form .error');
-        check(L('the PIN wall is said with its wait'), !!said && said.startsWith('OnlyWorlds is holding PIN checks on this account after too many wrong PINs.') && /Try again in 15 minutes\.$/.test(said), said);
+        check(L('the PIN wall is said with its wait (at the key form nothing was being saved)'), said === 'OnlyWorlds is holding PIN checks on this account after too many wrong PINs. Try again in 15 minutes.', said);
         await ctx.close();
       }
     });
@@ -293,7 +300,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await page.click('.new-map-open');
       check(L('New map opens in place: a name, Make the map, Cancel'), (await page.locator('#new-map-name').count()) === 1 && (await text(page, '.make-map')) === 'Make the map' && (await text(page, '.cancel-map')) === 'Cancel');
       await page.click('.make-map');
-      check(L('an empty name says "Name the map." and sends nothing'), (await text(page, '.new-map-form .error')) === 'Name the map.' && keel.writes.length === 0, await text(page, '.new-map-form .error'));
+      check(L('an empty name says "Name the map." and sends nothing'), (await text(page, '.new-map-form > p.error')) === 'Name the map.' && keel.writes.length === 0, await text(page, '.new-map-form > p.error'));
       await page.fill('#new-map-name', 'Quay');
       await page.click('.make-map');
       const opened = await until(page, () => window.__mapper?.scene?.complete === true && document.querySelector('.map-name')?.textContent === 'Quay', null, 15_000);
@@ -366,7 +373,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       check(L('its card offers Take off this map, beside "The element stays in the world."'), (await text(page, '.card .take-off')) === 'Take off this map' && (await text(page, '.card .take-off-row .hint')) === STAYS);
       // Undo of a move.
       const undoWords = await text(page, '.board-bar .undo');
-      check(L('Undo names what it undoes'), undoWords === 'Undo move of Cy', undoWords);
+      check(L('Undo names what it undoes'), undoWords === 'Undo moving Cy', undoWords);
       await page.click('.board-bar .undo');
       await idle(page);
       const cyBack = keelPinOf(keel, PLAN, C(2));
@@ -379,7 +386,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       check(L('the Pin left the drawing and the card closed'), (await pinsDrawn(page)).length === 5 && (await page.evaluate(() => window.__mapper.selection)).length === 0);
       // Undo of a place: the top of the stack now is Cy's... no: Cy's undo landed (not undoable), Ben is gone; the top is Ada's move.
       const top = await text(page, '.board-bar .undo');
-      check(L('after a take out its entries are gone from Undo'), top === 'Undo move of Ada', top);
+      check(L('after a take out its entries are gone from Undo'), top === 'Undo moving Ada', top);
       await page.click('.board-bar .undo'); // Ada's move
       await idle(page);
       await page.click('.board-bar .undo'); // Eve's place
@@ -436,7 +443,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       const before = keel.writes.length;
       await page.click('.board-bar .undo');
       await sleep(300);
-      check(L('a 412 on an undo: refused without sending, with B5’s words'), top === 'Undo place of Hal' && keel.writes.length === before && (await board(page)).status === elsewhere('Hal', true) && keelPinOf(keel, PLAN, C(7)) !== null, JSON.stringify({ top, w: keel.writes.length - before, s: (await board(page)).status }));
+      check(L('a 412 on an undo: refused without sending, with B5’s words'), top === 'Undo placing Hal' && keel.writes.length === before && (await board(page)).status === elsewhere('Hal', true) && keelPinOf(keel, PLAN, C(7)) !== null, JSON.stringify({ top, w: keel.writes.length - before, s: (await board(page)).status }));
       await ctx.close();
     });
     // lost. A lost create settled by the read (one Pin, not two); a lost patch that did not land; a lost
@@ -567,6 +574,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await openMap(page, FAR);
       const frame = await page.evaluate(() => window.__mapper.scene.frame);
       check(L('a plan with no size is framed by the larger of 2000 and its points'), frame.w === 3500 && frame.h === 2000 && frame.from === 'plan', JSON.stringify(frame));
+      check(L('and says so, both sides'), (await page.locator('.status').innerText()).includes(PLAN_LINE));
       await dragPin(page, { x: -40, y: 500 }, { x: -20, y: 520 });
       await idle(page);
       const jo = keelPinOf(keel, FAR, JO);
@@ -590,6 +598,79 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       const g = (await pinsDrawn(page))[0];
       const gus = keelPinOf(keel, PLAN, GUS);
       check(L('Back with a write in flight: the write is not stopped, and the board opened again draws it landed, solid'), during.saving.length === 1 && near(gus, 700, 400) && g.x === gus.x && g.y === gus.y && (await board(page)).saving.length === 0 && !(await board(page)).status, JSON.stringify({ during: during.saving, gus: [gus.x, gus.y], g }));
+      // A refusal that lands while the board is away is said when it opens again.
+      await until(page, () => document.querySelectorAll('.board-row').length > 0);
+      await dragRow(page, 'Ada', 400, 1400);
+      await idle(page);
+      const ada = keelPinOf(keel, PLAN, C(0));
+      keel.fault({ on: (r) => r.m === 'PATCH', then: (req) => { keel.patchDirect(BW, 'pin', ada.id, { x: 1500, y: 200 }); void req; return null; }, delayMs: 1500 });
+      await dragPin(page, { x: ada.x, y: ada.y }, { x: 600, y: 1400 });
+      await sleep(150);
+      await page.goBack();
+      await page.waitForSelector('.world-page .map-row');
+      await sleep(2000);
+      await openMap(page, PLAN);
+      check(L('a refusal that landed while the board was away is said when it opens again'), (await text(page, '.board-status')) === elsewhere('Ada'), await text(page, '.board-status'));
+      await ctx.close();
+    });
+
+    // settle. A gateway's 504 after keel wrote, and a create whose answer and read are both lost.
+    await part('settle', async () => {
+      const { ctx, page, keel } = await session();
+      await openKey(page, KEYS.OWN, WORLD_PIN);
+      await openMap(page, PLAN);
+      await until(page, () => document.querySelectorAll('.board-row').length > 0);
+      keel.fault({ on: (r) => r.m === 'POST', then: 'gateway' });
+      await dragRow(page, 'Ada', 400, 1400);
+      await idle(page);
+      check(L('a 504 from the gateway after keel wrote: settled by a read, one Pin, nothing said'), keelPins(keel, PLAN).filter((r) => r.element_id === C(0)).length === 1 && !(await board(page)).status && (await board(page)).saving.length === 0, (await board(page)).status);
+      keel.fault({ on: (r) => r.m === 'POST', then: 'lose' });
+      keel.fault({ on: (r) => r.m === 'GET' && /^\/pin\/[^/]+\/$/.test(r.path), then: 'drop' });
+      await dragRow(page, 'Ben', 700, 1400);
+      await until(page, () => !!window.__mapper.board?.status);
+      const st = await board(page);
+      const retry = page.locator('.board-status .board-retry');
+      check(L('a create whose answer and read are both lost stays drawn as saving, with Try again'), st.saving.length === 1 && (await retry.isVisible()) && st.status.startsWith('The save of Ben was not confirmed'), st.status);
+      await retry.click();
+      await idle(page);
+      check(L('Try again reads it: landed, solid, one Pin, never sent twice'), keelPins(keel, PLAN).filter((r) => r.element_id === C(1)).length === 1 && keel.log.filter((r) => r.m === 'POST' && r.body?.includes(C(1))).length === 1 && (await board(page)).saving.length === 0);
+      await ctx.close();
+    });
+
+    // newmap-pin. New map on a world with a PIN, the owner's key pasted without it: the PIN is asked in the form.
+    await part('newmap-pin', async () => {
+      const { ctx, page, keel } = await session();
+      await openKey(page, KEYS.OWN, '');
+      await page.click('.new-map-open');
+      await page.fill('#new-map-name', 'Quay');
+      await page.click('.make-map');
+      const asked = await page.waitForSelector('.new-map-form .pin-ask:not([hidden]) #new-map-pin', { timeout: 10_000 }).then(() => true, () => false);
+      check(L('New map held for the world’s PIN asks for it in the form'), asked && (await text(page, '.new-map-form .pin-ask label')) === PIN_ASK, await text(page, '.new-map-form .pin-ask label'));
+      await page.fill('#new-map-pin', WORLD_PIN);
+      await page.click('.new-map-form .pin-save');
+      const opened = await until(page, () => document.querySelector('.map-name')?.textContent === 'Quay', null, 15_000);
+      check(L('the PIN typed there makes the map and opens it'), opened && keel.rows(BW, 'map').filter((m) => m.name === 'Quay').length === 1);
+      await ctx.close();
+    });
+
+    // leave. A world released with a write held for its PIN asks first, in the page's own dialog.
+    await part('leave', async () => {
+      const { ctx, page } = await session();
+      await openKey(page, KEYS.OWN, '');
+      await openMap(page, PLAN);
+      await until(page, () => document.querySelectorAll('.board-row').length > 0);
+      await dragRow(page, 'Ada', 400, 1400);
+      await until(page, () => !!window.__mapper.board?.ask);
+      await page.evaluate((w) => {
+        history.pushState(null, '', `/?world=${w}`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }, BN);
+      const dialog = await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 5000 }).then(() => true, () => false);
+      check(L('going to another world with a write held asks first, saying the cost, Leave and Stay'), dialog && (await text(page, 'dialog.leave-dialog #leave-words')) === LEAVE_HELD && (await text(page, '.leave-stay')) === 'Stay' && (await text(page, '.leave-go')) === 'Leave', await text(page, 'dialog.leave-dialog #leave-words'));
+      await page.click('.leave-stay');
+      await sleep(300);
+      const after = await page.evaluate(() => ({ q: location.search, on: window.__mapper.board?.on, ask: window.__mapper.board?.ask }));
+      check(L('Stay keeps the board and its address, the PIN still asked'), after.on === true && !!after.ask && after.q.includes(PLAN), JSON.stringify(after));
       await ctx.close();
     });
 
@@ -644,6 +725,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await openKey(page, KEYS.OWN, WORLD_PIN);
       await openMap(page, PLAN);
       check(L('on a phone the list starts closed'), (await board(page))?.listOpen === false);
+      check(L('the empty board on a phone says to press Elements and Place, the toggle named Elements'), (await text(page, '.board-empty')) === TOUCH_EMPTY && (await text(page, '.board-toggle')) === 'Elements', await text(page, '.board-empty'));
       await page.click('.board-toggle');
       await until(page, () => document.querySelectorAll('.board-row').length > 0);
       const sheet = await page.evaluate(() => {

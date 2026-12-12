@@ -26,7 +26,7 @@ import { readTheme, Renderer, type Theme } from '../view/render';
 import type { Surface3D } from '../view/three3d';
 import { button, clear, h, isPhone, typeName } from './dom';
 import { makeModes, SLOP, type ModeHost, type ModeName } from './modes';
-import { clampMove, STAYS_LINE, TAKE_OFF } from '../core/board';
+import { clampMove, ELEMENTS_TOGGLE, STAYS_LINE, TAKE_OFF } from '../core/board';
 import { PIN_R } from '../view/render';
 
 /**
@@ -37,8 +37,11 @@ import { PIN_R } from '../view/render';
 export interface BoardHooks {
   /** Pin ids (not item ids) with a write queued or in flight: drawn hollow, and they take no act. */
   saving(): ReadonlySet<string>;
-  move(pinId: string, x: number, y: number): void;
-  takeOut(pinId: string): void;
+  /** The seq of a Pin as the person sees it now: taken at a drag's grab, sent with the move. */
+  seen(pinId: string): number | null;
+  move(pinId: string, x: number, y: number, seen: number | null): void;
+  /** Take these Pins off the map (the selection's Pins on this map). */
+  takeOut(pinIds: string[]): void;
   undo(): void;
   /** The list of the world's elements to place: in the side panel, a sheet on a phone. */
   list: HTMLElement;
@@ -183,7 +186,7 @@ export class MapView implements ModeHost {
   private boardBtn: HTMLButtonElement | null = null;
   boardOpen = false;
   /** A Pin being dragged on the board: where it started, and where the pointer went down. */
-  private grabbed: { item: string; pin: string; from: { x: number; y: number }; down: [number, number] } | null = null;
+  private grabbed: { item: string; pin: string; from: { x: number; y: number }; down: [number, number]; seen: number | null } | null = null;
   /** Pin items drawn elsewhere for now (the one being dragged). */
   private moves = new Map<string, [number, number]>();
   private status: MapStatus = { progress: null, long: null, wait: null, failure: null, drawing: null, notes: [], count: null };
@@ -574,13 +577,13 @@ export class MapView implements ModeHost {
   setBoard(hooks: BoardHooks): void {
     this.board = hooks;
     this.root.classList.add('board');
-    this.boardBtn = button('Add pins', () => this.toggleBoardList(), { class: 'board-toggle', 'aria-expanded': 'false', 'aria-controls': 'board-list' });
+    this.boardBtn = button(ELEMENTS_TOGGLE, () => this.toggleBoardList(), { class: 'board-toggle', 'aria-expanded': 'false', 'aria-controls': 'board-list' });
     this.els.tools.prepend(this.boardBtn);
     hooks.list.id = 'board-list';
     hooks.list.hidden = true;
     this.els.panel.append(hooks.list);
     this.setExtra(hooks.bar);
-    // At a desk the list stands open beside the map; on a phone it is a sheet opened by Add pins.
+    // At a desk the list stands open beside the map; on a phone it is a sheet opened by Elements.
     if (!isPhone()) this.toggleBoardList(true);
   }
 
@@ -648,7 +651,8 @@ export class MapView implements ModeHost {
     const id = this.pickAt(sx, sy, touch, false)[0];
     const it = id ? s.byId.get(id) : undefined;
     if (it?.kind !== 'pin' || it.source !== this.reading.id || this.board.saving().has(it.pin)) return null;
-    this.grabbed = { item: it.id, pin: it.pin, from: { x: it.x, y: it.y }, down: toMap(this.camera, this.view, sx, sy) };
+    // The seq is taken now, at the grab: a read landing mid-drag must not become the one sent.
+    this.grabbed = { item: it.id, pin: it.pin, from: { x: it.x, y: it.y }, down: toMap(this.camera, this.view, sx, sy), seen: this.board.seen(it.pin) };
     return it.id;
   }
 
@@ -681,7 +685,7 @@ export class MapView implements ModeHost {
     // A drag that ends where it began sends nothing.
     if (to[0] === g.from.x && to[1] === g.from.y) return;
     this.boardActed();
-    this.board.move(g.pin, to[0], to[1]);
+    this.board.move(g.pin, to[0], to[1], g.seen);
   }
 
   dragCancel(): void {
@@ -690,15 +694,16 @@ export class MapView implements ModeHost {
     this.invalidate();
   }
 
-  /** The selected Pin on this Map, if one is selected (its Pin id). */
-  selectedPin(): string | null {
+  /** The selected Pins on this Map (their Pin ids): an element with two here selects both. */
+  selectedPins(): string[] {
     const s = this.scene;
-    if (!s) return null;
+    if (!s) return [];
+    const out: string[] = [];
     for (const id of this.selection) {
       const it = s.byId.get(id);
-      if (it?.kind === 'pin' && it.source === this.reading.id) return it.pin;
+      if (it?.kind === 'pin' && it.source === this.reading.id) out.push(it.pin);
     }
-    return null;
+    return out;
   }
 
   // ---- the scene and the camera
@@ -1013,10 +1018,10 @@ export class MapView implements ModeHost {
         return;
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const pin = this.selectedPin();
-        if (!pin) return;
+        const pins = this.selectedPins();
+        if (!pins.length) return;
         e.preventDefault();
-        this.board.takeOut(pin);
+        this.board.takeOut(pins);
       }
     });
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -1211,7 +1216,11 @@ export class MapView implements ModeHost {
       const lead = notAbove0 ? 'This map\'s written size is not above 0' : 'This map has no written size';
       if (s.frame.from === 'picture') line(`${lead}; it takes its picture's size.`);
       else if (s.frame.from === 'points') line(`${lead}; its frame is measured from its points.`);
-      else if (s.frame.from === 'plan') line(`${lead}; it is drawn at least 2,000 across, wider where its points reach.`);
+      else if (s.frame.from === 'plan') {
+        // One side written (above 0), the other missing: said as one side, never as no size at all.
+        const written = [this.reading.width, this.reading.height].filter((n) => n !== null && n > 0).length;
+        line(written === 1 ? 'This map’s written size is missing on one side; that side is drawn at least 2,000 long, longer where its points reach.' : `${lead}; it is drawn at least 2,000 wide and 2,000 high, larger where its points reach.`);
+      }
       else if (s.frame.from === 'none' && notAbove0) line(`${lead}; it is drawn on a stand-in frame.`);
       if (this.reading.depth !== null && s.zMax !== null && s.zMax > this.reading.depth) line(`Some points stand higher than the map's depth of ${this.reading.depth}; they are drawn where written.`);
     }
@@ -1477,7 +1486,7 @@ export class MapView implements ModeHost {
     if (board) {
       for (const p of pins) {
         if (p.source !== this.reading.id) continue;
-        const off = button(TAKE_OFF, () => board.takeOut(p.pin), { class: 'quiet danger take-off' });
+        const off = button(TAKE_OFF, () => board.takeOut([p.pin]), { class: 'quiet danger take-off' });
         off.disabled = board.saving().has(p.pin);
         block.append(h('p', { class: 'take-off-row' }, off, ' ', h('span', { class: 'hint' }, STAYS_LINE)));
       }

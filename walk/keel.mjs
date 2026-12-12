@@ -3,7 +3,8 @@
 // walk/live-board.mjs with LIVE_PLAYED=1) and the unit tests call it through a fetch of their own.
 //   - every row served carries `change_seq`, a whole number that rises on every write to the world;
 //   - If-Match is a quoted seq; a stale one is 412 `precondition_failed` with `current` beside it;
-//   - DELETE of a Pin never there is 204; of one deleted is 410, with its `change_seq`;
+//   - DELETE of a Pin not live (never there, or deleted) is the no-op 204; PATCH of one is 404; GET of
+//     a deleted one is 410, with its `change_seq` beside the envelope;
 //   - a create keeps a client id; a live holder of that id is 409 `id_conflict`; an Idempotency-Key
 //     seen with the same bytes replays the first answer (`Idempotent-Replay: true`), with other bytes
 //     is 409 `idempotency_error`, while its first request runs is 409 `idempotency_in_flight`;
@@ -13,7 +14,7 @@
 //     (429 `rate_limited`, `param: API-Pin`, Retry-After). GET /me checks a PIN sent with it;
 //   - an AI seat's create is 201 marked `x_review_proposed`; its patch in a world that takes its
 //     writes as proposals is 202 `{proposal}`; a contributor's write on another's Pin is 403;
-//   - `invalid_link` (422, `param` the field) when a Pin names a Map or an element not in the world.
+//   - `invalid_link` (400, `param` the field) when a Pin names a Map or an element not in the world.
 // Faults are queued by the walk: `keel.fault({ on, then })`, used once each (see `handle`).
 
 const TYPES = ['ability', 'character', 'collective', 'construct', 'creature', 'event', 'family', 'institution', 'language', 'law', 'location', 'map', 'marker', 'narrative', 'object', 'phenomenon', 'pin', 'relation', 'species', 'title', 'trait', 'zone'];
@@ -131,6 +132,8 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     }
     const answer = route(m, p, u, req, entry);
     if (fault?.then === 'lose') return { abort: true, landed: answer };
+    // The front's gateway timing out after keel wrote: the write landed, the answer is a 504 page.
+    if (fault?.then === 'gateway') return { status: 504, headers: { 'content-type': 'text/html', ...cors }, body: '<html><body>504 Gateway Time-out</body></html>' };
     return fault?.delayMs ? { ...answer, delayMs: fault.delayMs } : answer;
   }
 
@@ -206,9 +209,9 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       const nid = body.id ?? crypto.randomUUID();
       if (table.has(nid)) return json(409, envelope('id_conflict', 'An element with this id exists.'));
       if (type === 'pin') {
-        if (body.map && !w.rows.get('map').has(body.map)) return json(422, envelope('invalid_link', 'No such map.', { param: 'map' }));
+        if (body.map && !w.rows.get('map').has(body.map)) return json(400, envelope('invalid_link', 'No such map.', { param: 'map' }));
         const et = typeof body.element_type === 'string' ? body.element_type : null;
-        if (body.element_id && (!et || !w.rows.get(et)?.has(body.element_id))) return json(422, envelope('invalid_link', 'No such element.', { param: 'element_id' }));
+        if (body.element_id && (!et || !w.rows.get(et)?.has(body.element_id))) return json(400, envelope('invalid_link', 'No such element.', { param: 'element_id' }));
       }
       const row = { ...body, id: nid, type, change_seq: ++w.seq, created_by: k.membership ?? null };
       if (k.kind === 'agent') row.x_review_proposed = { by: k.membership };
@@ -224,7 +227,8 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     const im = req.headers['if-match'];
     const want = im ? Number(String(im).replace(/^"|"$/g, '')) : null;
     if (m === 'PATCH') {
-      if (!r) return w.tomb.has(id) ? json(410, { ...envelope('gone', 'This element was deleted.'), change_seq: w.tomb.get(id) }) : json(404, envelope('not_found', 'Not found.'));
+      // keel: a patch of an id not live is 404, deleted or never there.
+      if (!r) return json(404, envelope('not_found', 'Not found.'));
       if (want !== null && want !== r.change_seq) return json(412, { ...envelope('precondition_failed', 'The element changed since that seq.'), current: r });
       const partial = JSON.parse(req.body ?? '{}');
       if (k.kind === 'agent' && w.proposals) return json(202, { proposal: { id: crypto.randomUUID(), element: id, fields: partial } });
@@ -232,7 +236,8 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       return json(200, r);
     }
     if (m === 'DELETE') {
-      if (!r) return w.tomb.has(id) ? json(410, { ...envelope('gone', 'This element was deleted.'), change_seq: w.tomb.get(id) }) : json(204, null);
+      // keel: a delete of an id not live is the no-op 204, whatever the tag.
+      if (!r) return json(204, null);
       if (want !== null && want !== r.change_seq) return json(412, { ...envelope('precondition_failed', 'The element changed since that seq.'), current: r });
       if (k.kind === 'agent' && w.proposals) return json(403, envelope('proposed_only', 'A seat may not delete here.'));
       table.delete(id);

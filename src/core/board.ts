@@ -171,7 +171,10 @@ export function withDrafts(slice: Slice, store: WorldStore, drafts: ReadonlyMap<
 // ---- the board's words
 
 export const SAVES_LINE = 'Changes save to the world as you make them.';
+/** The empty board, for a mouse: drag from the list, or choose and Place. */
 export const EMPTY_BOARD_LINE = 'Drag elements here from the list, or pick one and press Place.';
+/** The empty board on touch, where a row is chosen, not dragged, and the list is a closed sheet. */
+export const EMPTY_BOARD_TOUCH_LINE = 'Press Elements, choose an element and press Place.';
 export const NEW_MAP = 'New map';
 export const MAKE_MAP = 'Make the map';
 export const NAME_MAP_LINE = 'Name the map.';
@@ -179,17 +182,32 @@ export const TAKE_OFF = 'Take off this map';
 export const STAYS_LINE = 'The element stays in the world.';
 export const PLACE = 'Place';
 export const ON_THIS_MAP = 'On this map';
+/** The list's toggle in the bar: one name for the list, its heading and its action agree with it. */
+export const ELEMENTS_TOGGLE = 'Elements';
+/** An element with no name, in the list and in the board's words. */
+export const NO_NAME = 'An element with no name';
+/** Said only after a fresh read of the Pin succeeded: the map then does show what OnlyWorlds has. */
 export const NOT_CONFIRMED_LINE = 'The save was not confirmed. The map shows what OnlyWorlds has now.';
+/** The save's answer was lost, and the read after it too: the page knows nothing new. */
+export const NOT_CONFIRMED_UNREAD_LINE = 'The save was not confirmed, and the map could not be read again. It may be out of date: open the map again to check.';
 export const PROPOSAL_LINE = 'OnlyWorlds took this as a proposal for the world’s owner to review. It is not on the map.';
-export const MAP_GONE_LINE = 'This map is no longer in the world.';
 export const PIN_PERSON_LABEL = 'Your OnlyWorlds PIN';
 export const PIN_OWNER_LABEL = 'This world’s PIN, if it has one';
 export const PIN_ASK_LINE = 'This world has a PIN. Type it to save changes.';
+/** A co-builder's ask: their own account PIN, never the world's (B9's words). */
+export const PIN_PERSON_ASK_LINE = 'Type your OnlyWorlds PIN to save changes in this world.';
 export const PIN_WRONG_LINE = 'That PIN is not right.';
+export const PIN_CANCELLED_LINE = 'The changes waiting were not saved: this world needs its PIN to save them.';
+export const MAP_NEEDS_PIN_LINE = 'The map was not made: this world needs its PIN to save changes.';
+export const PAGE_ERROR_LINE = 'This change was not saved. Open the map again and try once more.';
 
-/** A Pin changed elsewhere since this page read it (a 412): nothing was written. */
-export function elsewhereWords(name: string, takeOut = false): string {
-  return `${name} was changed somewhere else since this page read it (another tab, Atlas or someone else). It is shown as it is now; ${takeOut ? 'it was not taken off.' : 'your change was not saved.'}`;
+/** What an act did not do, in the words of its refusal: a move or a place "was not saved", a take out "was not taken off". */
+export type NotDone = 'saved' | 'taken off' | 'undone' | 'made';
+
+/** A Pin changed elsewhere since this page read it (a 412, or refused unsent): nothing was written. */
+export function elsewhereWords(name: string, notDone: NotDone = 'saved'): string {
+  const tail = notDone === 'taken off' ? 'it was not taken off.' : notDone === 'undone' ? 'it was not undone.' : 'your change was not saved.';
+  return `${name} was changed somewhere else since this page read it (another tab, Atlas or someone else). It is shown as it is now; ${tail}`;
 }
 
 /** A Pin answered 404 or 410. */
@@ -197,18 +215,43 @@ export function goneWords(name: string): string {
   return `${name} is no longer on this map. Someone took it off somewhere else.`;
 }
 
-/** An element that left the world before its Pin was made (`invalid_link` on `element_id`). */
+/** `invalid_link` on the Map: the Pin was not placed. */
+export function mapGoneWords(name: string): string {
+  return `${name} was not placed: this map is no longer in the world. Go back to the world’s maps.`;
+}
+
+/** `invalid_link` on the element: the Pin was not placed. */
 export function elementGoneWords(name: string): string {
-  return `${name} is no longer in the world.`;
+  return `${name} was not placed: it is no longer in the world.`;
 }
 
-/** The Undo press: "Undo move of Ada". */
+/** The Undo press: "Undo moving Ada", "Undo placing Ada". */
 export function undoWords(e: Pick<UndoEntry, 'act' | 'name'>): string {
-  return `Undo ${e.act} of ${e.name}`;
+  return `Undo ${e.act === 'move' ? 'moving' : 'placing'} ${e.name}`;
 }
 
-/** The PIN wall (too many wrong PINs on this account): said with its wait, never sent again meanwhile. */
-export function pinWallWords(seconds: number | null): string {
+/** A refusal the board has no words of its own for, in the person's words and with the one thing to do. */
+export function refusalWords(name: string, notDone: NotDone, why: 'key' | 'server' | 'change' | 'pause' | 'version'): string {
+  const head = `${name} was not ${notDone}`;
+  switch (why) {
+    case 'key':
+      return `${head}: OnlyWorlds did not accept this key. Open the world again with a write key.`;
+    case 'server':
+      return `${head}: OnlyWorlds could not answer. Try again.`;
+    case 'pause':
+      return `${head}: OnlyWorlds asked for a pause longer than the mapper waits. Try again in a minute.`;
+    case 'version':
+      return `${head}: this page does not have its current version. Open the map again, then try once more.`;
+    case 'change':
+      return `${head}: OnlyWorlds did not accept the change. Open the map again, then try once more.`;
+  }
+}
+
+/**
+ * The PIN wall (too many wrong PINs on this account): said with its wait, never sent again
+ * meanwhile. After a write, nothing was saved; at the key form, nothing was being saved.
+ */
+export function pinWallWords(seconds: number | null, afterWrite = true): string {
   const wait = seconds && seconds > 0 ? (seconds >= 120 ? `${Math.ceil(seconds / 60)} minutes` : `${seconds} s`) : 'a while';
-  return `OnlyWorlds is holding PIN checks on this account after too many wrong PINs. Nothing was saved. Try again in ${wait}.`;
+  return `OnlyWorlds is holding PIN checks on this account after too many wrong PINs.${afterWrite ? ' Nothing was saved.' : ''} Try again in ${wait}.`;
 }

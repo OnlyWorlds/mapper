@@ -46,7 +46,8 @@ const BASE = (process.env.LIVE_BASE ?? (site ? site.url : 'https://maps.onlyworl
 
 /** The walk's own call to keel, with the key and the PIN: the second hand, and the teardown. */
 async function direct(method, path, body) {
-  const headers = { 'API-Key': KEY, 'API-Pin': PIN, 'Content-Type': 'application/json', 'X-OW-Client': 'mapper-walk' };
+  // The PIN goes only on writes: a read sent with it would be checked on the account's wall.
+  const headers = { 'API-Key': KEY, ...(method === 'GET' ? {} : { 'API-Pin': PIN }), 'Content-Type': 'application/json', 'X-OW-Client': 'mapper-walk' };
   const url = `${KEEL}/api/v2${path}`;
   if (keel) {
     const lower = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
@@ -161,7 +162,7 @@ try {
   await idle();
   const gone = made.pins[4];
   const back = await direct('GET', `/pin/${gone}/`);
-  check('one undo deletes a Pin: read back 404 or 410', undoWords.startsWith('Undo place of ') && (back.status === 404 || back.status === 410), `${undoWords} -> ${back.status}`);
+  check('one undo deletes a Pin: read back 404 or 410', undoWords.startsWith('Undo placing ') && (back.status === 404 || back.status === 410), `${undoWords} -> ${back.status}`);
 
   // 4. A reload, the key and the PIN pasted again: the same board less the one.
   const expect4 = made.pins.slice(0, 4).sort();

@@ -1,16 +1,21 @@
 // A world's board writes: placing, moving and taking out Pins, making a Map, and undoing what
-// landed. It lives on the world's state, not on the view, so an answer that lands after Back, or
-// after the route is read again, has somewhere to go: the view reads it when it is built again.
+// landed. It lives at the page's level, one per world and key, and is bound to the world's state
+// the page holds now: an answer that lands after Back, after the route is read again, or after the
+// person went to another world and came back has somewhere to go.
 //
 // One write at a time, in the order acted, each awaited before the next is sent. A Pin with a write
 // queued or in flight takes no act, and Undo does nothing while any write is queued. Every patch and
-// delete is tied to the seq the page read (`ifMatch`, read when the write is sent). A lost answer is
-// settled by one read, never by a silent resend (a create's resend carries the same id, key and
-// bytes). The first write that meets a world's PIN is held, drawn as saving, with the queue behind
-// it, until the PIN is typed and checked once by `/me`; then the same act is sent again.
+// delete is tied to the seq the person saw when they acted (a drag's grab, a take out's press; an
+// undo's is the board's own last write): if the store has moved past it by the time the write is
+// sent, another hand wrote since, and the write is refused without sending. A lost answer is settled
+// by one read, never by a silent resend (a create's resend carries the same id, key and bytes); a
+// create whose settling read is lost too stays drawn as saving and is settled again at the next act
+// or a Try again. The first write that meets a world's PIN is held, drawn as saving, with the queue
+// behind it, until the PIN is typed and checked once by `/me`; then the same act is sent again.
 import { OwApiError, OwPreconditionFailedError, OwProposedError } from '@onlyworlds/sdk';
 import {
-  elementGoneWords, elsewhereWords, goneWords, MAP_GONE_LINE, NOT_CONFIRMED_LINE, PIN_ASK_LINE, PIN_WRONG_LINE, pinWallWords, PROPOSAL_LINE, undoAllowed, UndoStack, type UndoEntry,
+  elementGoneWords, elsewhereWords, goneWords, MAP_NEEDS_PIN_LINE, mapGoneWords, NO_NAME, NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PAGE_ERROR_LINE, PIN_ASK_LINE, PIN_CANCELLED_LINE,
+  PIN_PERSON_ASK_LINE, PIN_WRONG_LINE, pinWallWords, PROPOSAL_LINE, refusalWords, undoAllowed, UndoStack, type NotDone, type UndoEntry,
 } from '../core/board';
 import { linkId, str } from '../core/rows';
 import { seqOf, type WorldStore } from '../core/store';
@@ -29,17 +34,26 @@ export interface BoardWorld {
 export interface BoardOptions {
   /** A Map made here: the home's held Maps list learns it too. */
   onMapMade?: (row: Row) => void;
-  /** While a 429 of the budget is waited out: the reads' line. */
-  onWait?: (seconds: number) => void;
+  /** The PINs keel refused for this key, kept for the whole page (the key form shares it): never sent again. */
+  refused?: Set<string>;
+  /** The PIN the write client starts with (checked at the key form), or null. */
+  pin?: string | null;
+  /** A co-builder's key: the PIN asked is their own account's, never the world's. */
+  person?: boolean;
+  /** The PIN this key now saves with: a refused one is null (the page forgets it), a taken one is kept. */
+  onPin?: (pin: string | null) => void;
 }
+
+/** Why an act left the queue unsent. */
+type DropWhy = 'pin' | 'error';
 
 /** One write, queued. */
 interface Act {
   /** The Pin it writes, or null (a Map). */
   pin: string | null;
   run(): Promise<void>;
-  /** Taken off the queue unsent (a PIN never given): its saving look goes. */
-  drop(): void;
+  /** Taken off the queue unsent (a PIN never given, the page's own error): its saving look goes. */
+  drop(why: DropWhy): void;
 }
 
 /** The act met the PIN wall's "A PIN is required" (or a PIN refused): it is held, and the PIN asked. */
@@ -51,6 +65,14 @@ class PinNeeded extends Error {
 
 const isApi = (e: unknown, status: number, code?: string): e is OwApiError => e instanceof OwApiError && e.status === status && (code === undefined || e.code === code);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * An answer from the front of the server, not keel's own: a gateway 502, 503 or 504, or one of the
+ * host's 52x. It can come after keel wrote, so it is a lost answer, settled by a read.
+ */
+export function isGateway(e: unknown): boolean {
+  return e instanceof OwApiError && (e.status === 502 || e.status === 503 || e.status === 504 || (e.status >= 520 && e.status <= 529));
+}
 
 /** A 410's seq, where keel sends one beside its envelope. */
 function goneSeq(e: OwApiError): number | null {
@@ -65,6 +87,17 @@ export interface PinAsk {
   checking: boolean;
 }
 
+/** A create's id, key and body, kept so a resend is the same request. */
+export interface CreateAttempt {
+  id: string;
+  key: string;
+  body: Record<string, unknown>;
+}
+
+type CreateResult = { row: Row } | { gone: number | null } | { lost: true } | { refused: unknown };
+
+export type MapResult = { row: Row } | { words: string; attempt?: CreateAttempt };
+
 export class Board {
   /** Pins being saved, drawn over the store as they will be (a place, a move), by id. */
   readonly drafts = new Map<string, Row>();
@@ -75,21 +108,46 @@ export class Board {
   readonly undo = new UndoStack();
   /** The board's last word (a refusal, a lost answer), said in the map's status. */
   status: string | null = null;
+  /** The last word offers Try again (a create not yet settled). */
+  statusRetry = false;
+  /** The last word has been on screen: the next opening of the board need not say it again. */
+  private statusShown = false;
   /** The PIN asked for a held act. */
   ask: PinAsk | null = null;
   private queue: Act[] = [];
   private running = false;
   private held: Act | null = null;
-  private refused = new Set<string>();
+  /** Creates whose answer and settling read were both lost: drawn as saving, settled again later. */
+  private unsettled: Act[] = [];
+  private readonly refused: Set<string>;
   private listeners = new Set<() => void>();
   /** Each opening of a board page; an act landing for an earlier opening is not put on Undo. */
   private opening = 0;
+  /** The PIN as it was last taken; never sent again once refused. */
+  private pin: string | null;
+  private w: BoardWorld;
 
   constructor(
     readonly client: WriteClient,
-    private readonly w: BoardWorld,
+    w: BoardWorld,
     private readonly o: BoardOptions = {},
-  ) {}
+  ) {
+    this.w = w;
+    this.refused = o.refused ?? new Set();
+    this.pin = o.pin ?? null;
+  }
+
+  /** The world's state the page holds now for this world and key (a new one after the world is read again). */
+  rebind(w: BoardWorld): void {
+    this.w = w;
+  }
+
+  /** A PIN checked again at the key form for this key: the board saves with it from now on. */
+  takePin(pin: string): void {
+    if (this.pin === pin) return;
+    this.pin = pin;
+    this.client.setPin(pin);
+  }
 
   /** The view's redraw, called after every change; answers its own removal. */
   on(fn: () => void): () => void {
@@ -107,13 +165,30 @@ export class Board {
     }
   }
 
-  private say(text: string | null): void {
+  private say(text: string | null, retry = false): void {
     this.status = text;
+    this.statusRetry = !!text && retry;
+    this.statusShown = false;
   }
 
-  /** A write is queued, in flight or held: the page asks before it is left. */
+  /** The last word was drawn on a board page. */
+  shown(): void {
+    if (this.status) this.statusShown = true;
+  }
+
+  /** A write is queued, in flight, held for the PIN, or not yet settled: the page asks before it is left. */
   get unconfirmed(): boolean {
-    return this.running || this.queue.length > 0 || this.held !== null;
+    return this.running || this.queue.length > 0 || this.held !== null || this.unsettled.length > 0;
+  }
+
+  /** The held act is New map's: its form asks for the PIN. */
+  get heldMap(): boolean {
+    return !!this.held && this.held.pin === null;
+  }
+
+  /** The held act waits for the PIN. */
+  get waitingForPin(): boolean {
+    return this.held !== null;
   }
 
   /** A Pin may be dragged, taken out or undone only with no write of its own queued. */
@@ -121,14 +196,19 @@ export class Board {
     return !this.busy.has(pin);
   }
 
-  /** A board page opened: Undo starts empty, and the last word is not said again. */
+  /** The seq the store holds for a Pin now: what a person acting on it now has seen. */
+  seen(pinId: string): number | null {
+    return seqOf(this.w.store.get(pinId));
+  }
+
+  /** A board page opened: Undo starts empty, and a word already on screen is not said again. */
   open(): void {
     this.opening++;
     this.undo.clear();
-    this.status = null;
+    if (this.statusShown) this.say(null);
   }
 
-  /** The board's page was left: Undo is emptied. */
+  /** The board's page was left: Undo is emptied; a word not yet seen stays for the next opening. */
   leave(): void {
     this.opening++;
     this.undo.clear();
@@ -138,13 +218,29 @@ export class Board {
   nameOfPin(pinId: string): string {
     const pin = this.w.store.get(pinId) ?? this.drafts.get(pinId);
     const el = pin ? linkId(pin.element_id) : null;
-    return (el && str(this.w.store.get(el), 'name')) || str(pin, 'name') || 'A pin';
+    return (el && str(this.w.store.get(el), 'name')) || str(pin, 'name') || NO_NAME;
   }
 
   // ---- the queue
 
+  /** A new act: any create not yet settled is settled again first. */
   private enqueue(act: Act): void {
+    this.requeueUnsettled();
     this.queue.push(act);
+    this.changed();
+    void this.pump();
+  }
+
+  private requeueUnsettled(): void {
+    if (!this.unsettled.length) return;
+    this.queue.unshift(...this.unsettled);
+    this.unsettled = [];
+  }
+
+  /** Try again: the creates not yet settled are read again. */
+  retry(): void {
+    this.say(null);
+    this.requeueUnsettled();
     this.changed();
     void this.pump();
   }
@@ -160,11 +256,11 @@ export class Board {
         } catch (e) {
           if (e instanceof PinNeeded) {
             this.held = act;
-            this.ask = { text: PIN_ASK_LINE, error: e.wrong ? PIN_WRONG_LINE : null, checking: false };
+            this.ask = { text: this.o.person ? PIN_PERSON_ASK_LINE : PIN_ASK_LINE, error: e.wrong ? PIN_WRONG_LINE : null, checking: false };
           } else {
             console.error(e);
-            act.drop();
-            this.say('This change was not saved: the page met an error of its own.');
+            act.drop('error');
+            this.say(PAGE_ERROR_LINE);
           }
         }
         this.changed();
@@ -180,27 +276,25 @@ export class Board {
    * (said with its wait, never sent again), a key not taken, a refusal. Answers the words to say,
    * or throws PinNeeded.
    */
-  private trouble(e: unknown, what: string): string {
+  private trouble(e: unknown, name: string, notDone: NotDone): string {
     if (e instanceof OwApiError && e.status === 401 && e.param === 'API-Pin') {
       const wrong = this.client.hasPin;
-      if (wrong && this.pin) this.refused.add(this.pin);
       if (wrong) {
+        if (this.pin) this.refused.add(this.pin);
         this.pin = null;
         this.client.setPin(null);
+        this.o.onPin?.(null);
       }
       throw new PinNeeded(wrong);
     }
     if (e instanceof OwApiError && e.status === 429 && e.param === 'API-Pin') return pinWallWords(e.retryAfter);
-    if (e instanceof OwApiError && (e.status === 401 || e.status === 403)) return `${what} was not saved: OnlyWorlds refused this key (${e.status}).`;
-    if (e instanceof OwApiError && e.status === 429) return `${what} was not saved: OnlyWorlds asked for a pause longer than the mapper waits. Try again in a minute.`;
-    if (e instanceof OwApiError && e.status >= 500) return `${what} was not saved: OnlyWorlds could not answer (${e.status}). Try again.`;
-    if (e instanceof OwApiError) return `${what} was not saved: OnlyWorlds refused it (${e.status}${e.code ? `, ${e.code}` : ''}).`;
-    if (e instanceof LostAnswer) return NOT_CONFIRMED_LINE;
+    if (e instanceof OwApiError && (e.status === 401 || e.status === 403)) return refusalWords(name, notDone, 'key');
+    if (e instanceof OwApiError && e.status === 429) return refusalWords(name, notDone, 'pause');
+    if (e instanceof OwApiError && e.status >= 500) return refusalWords(name, notDone, 'server');
+    if (e instanceof OwApiError) return refusalWords(name, notDone, 'change');
+    if (e instanceof LostAnswer) return NOT_CONFIRMED_UNREAD_LINE;
     throw e;
   }
-
-  /** The PIN as it was last checked; never sent again once refused. */
-  private pin: string | null = null;
 
   /** A PIN typed now for the held act: checked once by `/me`, then the same act is sent again. */
   async submitPin(typed: string): Promise<void> {
@@ -222,16 +316,19 @@ export class Board {
       await this.client.checkPin(pin);
     } catch (e) {
       ask.checking = false;
-      if (e instanceof OwApiError && e.status === 401) {
+      // A wrong PIN is a 401 that names the PIN; any other 401 is the key itself.
+      if (e instanceof OwApiError && e.status === 401 && e.param === 'API-Pin') {
         this.refused.add(pin);
         ask.error = PIN_WRONG_LINE;
-      } else if (e instanceof OwApiError && e.status === 429 && e.param === 'API-Pin') ask.error = pinWallWords(e.retryAfter);
+      } else if (e instanceof OwApiError && (e.status === 401 || e.status === 403)) ask.error = 'OnlyWorlds did not accept this key. Open the world again with a write key.';
+      else if (e instanceof OwApiError && e.status === 429 && e.param === 'API-Pin') ask.error = pinWallWords(e.retryAfter, false);
       else if (e instanceof LostAnswer) ask.error = 'The PIN check did not reach OnlyWorlds. Try again.';
-      else ask.error = `OnlyWorlds could not check the PIN${e instanceof OwApiError ? ` (${e.status})` : ''}. Try again.`;
+      else ask.error = 'OnlyWorlds could not check the PIN. Try again.';
       return this.changed();
     }
     this.pin = pin;
     this.client.setPin(pin);
+    this.o.onPin?.(pin);
     this.ask = null;
     const act = this.held;
     this.held = null;
@@ -246,8 +343,8 @@ export class Board {
     this.held = null;
     this.queue = [];
     this.ask = null;
-    for (const a of acts) a.drop();
-    this.say('Nothing was saved: this world needs its PIN to save changes.');
+    for (const a of acts) a.drop('pin');
+    this.say(PIN_CANCELLED_LINE);
     this.changed();
   }
 
@@ -292,25 +389,25 @@ export class Board {
   // ---- a create, settled when its answer is lost
 
   /**
-   * A create whose answer is lost, or answered `id_conflict` or `idempotency_in_flight`, is settled
-   * by a read of its minted id: 200 landed; 410 landed and was removed since (never sent again); 404
-   * sent again with the same id, key and first bytes. `id_conflict` on that resend reads as landed.
+   * A create whose answer is lost (or a gateway's, or `id_conflict`, or `idempotency_in_flight`) is
+   * settled by a read of its minted id: 200 landed; 410 landed and was removed since (never sent
+   * again); 404 sent again with the same id, key and first bytes. A read lost too answers `lost`.
    */
-  private async settleCreate(type: string, id: string, body: Record<string, unknown>, key: string, first: unknown): Promise<{ row: Row } | { gone: number | null } | { lost: true } | { refused: unknown }> {
+  private async settleCreate(type: string, a: CreateAttempt, first: unknown): Promise<CreateResult> {
     let last = first;
     for (let i = 0; i < 6; i++) {
       if (isApi(last, 409, 'idempotency_in_flight')) await sleep(Math.min(10, Math.max(1, (last as OwApiError).retryAfter ?? 1)) * 1000);
       try {
-        return { row: await this.client.get(type, id) };
+        return { row: await this.client.get(type, a.id) };
       } catch (e) {
-        if (e instanceof LostAnswer) return { lost: true };
+        if (e instanceof LostAnswer || isGateway(e)) return { lost: true };
         if (isApi(e, 410)) return { gone: goneSeq(e) };
         if (!isApi(e, 404)) return { refused: e };
       }
       try {
-        return { row: await this.client.create(type, body, key) };
+        return { row: await this.client.create(type, a.body, a.key) };
       } catch (e) {
-        if (e instanceof LostAnswer || isApi(e, 409, 'id_conflict') || isApi(e, 409, 'idempotency_in_flight') || isApi(e, 409, 'idempotency_error')) {
+        if (this.settles(e)) {
           last = e;
           continue;
         }
@@ -320,11 +417,16 @@ export class Board {
     return { lost: true };
   }
 
-  private async create(type: string, id: string, body: Record<string, unknown>, key: string): Promise<{ row: Row } | { gone: number | null } | { lost: true } | { refused: unknown }> {
+  /** A create's answer that only a read can settle. */
+  private settles(e: unknown): boolean {
+    return e instanceof LostAnswer || isGateway(e) || isApi(e, 409, 'id_conflict') || isApi(e, 409, 'idempotency_in_flight') || isApi(e, 409, 'idempotency_error');
+  }
+
+  private async create(type: string, a: CreateAttempt): Promise<CreateResult> {
     try {
-      return { row: await this.client.create(type, body, key) };
+      return { row: await this.client.create(type, a.body, a.key) };
     } catch (e) {
-      if (e instanceof LostAnswer || isApi(e, 409, 'id_conflict') || isApi(e, 409, 'idempotency_in_flight') || isApi(e, 409, 'idempotency_error')) return this.settleCreate(type, id, body, key, e);
+      if (this.settles(e)) return this.settleCreate(type, a, e);
       return { refused: e };
     }
   }
@@ -344,48 +446,51 @@ export class Board {
     }
   }
 
-
   /** A Pin for an element, made at a point of the frame (already rounded and clamped). */
   place(mapId: string, el: { id: string; type: string; name: string }, x: number, y: number): string {
     const id = crypto.randomUUID();
-    const key = crypto.randomUUID();
-    const body = { id, name: el.name, map: mapId, element_type: el.type, element_id: el.id, x, y };
+    const a: CreateAttempt = { id, key: crypto.randomUUID(), body: { id, name: el.name, map: mapId, element_type: el.type, element_id: el.id, x, y } };
+    const name = el.name || NO_NAME;
     const opening = this.opening;
-    this.drafts.set(id, { ...body, type: 'pin' });
+    this.drafts.set(id, { ...a.body, id, type: 'pin' });
     this.busy.add(id);
     this.say(null);
-    this.enqueue({
-      pin: id,
-      drop: () => this.done(id),
-      run: async () => {
-        const got = await this.create('pin', id, body, key);
-        if ('row' in got) {
-          this.count(mapId, 1);
-          this.landed(id, got.row, { act: 'place', pin: id, name: el.name }, opening);
-        } else if ('gone' in got) {
-          this.w.store.remove(id, got.gone);
-          this.say(goneWords(el.name));
-        } else if ('lost' in got) this.say(NOT_CONFIRMED_LINE);
-        else {
-          const e = got.refused;
-          // trouble() throws for the PIN: the act is held and keeps its saving look.
-          const words = e instanceof OwApiError && e.code === 'invalid_link' ? (e.param === 'map' ? MAP_GONE_LINE : elementGoneWords(el.name)) : this.trouble(e, el.name);
-          this.done(id);
-          this.say(words);
-          return;
-        }
+    const settle = (got: CreateResult): void => {
+      if ('row' in got) {
+        this.count(mapId, 1);
+        this.landed(id, got.row, { act: 'place', pin: id, name }, opening);
         this.done(id);
-      },
-    });
+      } else if ('gone' in got) {
+        this.w.store.remove(id, got.gone);
+        this.done(id);
+        this.say(goneWords(name));
+      } else if ('lost' in got) {
+        // Neither the answer nor a read of it came: it may have landed. It stays drawn as saving,
+        // and is read again at the next act or a Try again; it is never made a second time.
+        this.unsettled.push({ pin: id, drop: () => this.done(id), run: async () => settle(await this.settleCreate('pin', a, null)) });
+        this.say(`The save of ${name} was not confirmed, and OnlyWorlds could not be reached to check. It stays drawn as saving until it is: press Try again.`, true);
+      } else {
+        const e = got.refused;
+        // trouble() throws for the PIN: the act is held and keeps its saving look.
+        const words = e instanceof OwApiError && e.code === 'invalid_link' ? (e.param === 'map' ? mapGoneWords(name) : elementGoneWords(name)) : this.trouble(e, name, 'saved');
+        this.done(id);
+        this.say(words);
+      }
+    };
+    this.enqueue({ pin: id, drop: () => this.done(id), run: async () => settle(await this.create('pin', a)) });
     return id;
   }
 
-  /** A Pin moved to a point (already rounded and clamped). */
-  move(pinId: string, x: number, y: number): boolean {
+  /**
+   * A Pin moved to a point (already rounded and clamped). `seen` is the seq the person saw when they
+   * took hold of it (a drag's grab); without one, the seq held now.
+   */
+  move(pinId: string, x: number, y: number, seen?: number | null): boolean {
     const row = this.w.store.get(pinId);
     if (!row || !this.canAct(pinId)) return false;
     const from = { x: Number(row.x), y: Number(row.y) };
     if (from.x === x && from.y === y) return false;
+    const was = seen === undefined ? seqOf(row) : seen;
     const name = this.nameOfPin(pinId);
     const opening = this.opening;
     this.drafts.set(pinId, { ...row, x, y });
@@ -394,17 +499,16 @@ export class Board {
     this.enqueue({
       pin: pinId,
       drop: () => this.done(pinId),
-      run: () => this.guard(pinId, async () => {
-        await this.patchPin(pinId, { x, y }, name, false, (got) => this.landed(pinId, got, { act: 'move', pin: pinId, name, from }, opening));
-      }),
+      run: () => this.guard(pinId, () => this.patchPin(pinId, { x, y }, was, name, 'saved', (got) => this.landed(pinId, got, { act: 'move', pin: pinId, name, from }, opening))),
     });
     return true;
   }
 
-  /** The selected Pin taken off its map (the element stays in the world). Not undoable. */
+  /** The selected Pin taken off its map (the element stays in the world). Not undoable. Its seq is the one seen at the press. */
   takeOut(pinId: string): boolean {
     const row = this.w.store.get(pinId);
     if (!row || !this.canAct(pinId)) return false;
+    const was = seqOf(row);
     const name = this.nameOfPin(pinId);
     this.drafts.set(pinId, { ...row });
     this.busy.add(pinId);
@@ -412,9 +516,7 @@ export class Board {
     this.enqueue({
       pin: pinId,
       drop: () => this.done(pinId),
-      run: () => this.guard(pinId, async () => {
-        await this.deletePin(pinId, name, () => this.undo.dropPin(pinId));
-      }),
+      run: () => this.guard(pinId, () => this.deletePin(pinId, was, name, 'taken off', () => this.undo.dropPin(pinId))),
     });
     return true;
   }
@@ -429,81 +531,94 @@ export class Board {
     return this.undo.size > 0 && !this.unconfirmed;
   }
 
-  /** Take back the last act that landed: a place deletes the Pin, a move moves it back. */
+  /** Take back the last act that landed: a place deletes the Pin, a move moves it back. Its seq is ownSeq. */
   undoLast(): boolean {
     if (!this.canUndo) return false;
     const e = this.undo.pop()!;
     const pinId = e.pin;
     const own = this.ownSeq.get(pinId);
     const now = this.w.store.get(pinId);
+    const notDone: NotDone = e.act === 'place' ? 'taken off' : 'undone';
     if (!now || !undoAllowed(seqOf(now), own)) {
       // Someone wrote since (or it is gone): refused without sending, said as a 412 is.
       this.undo.dropPin(pinId);
-      this.say(now ? elsewhereWords(e.name, e.act === 'place') : goneWords(e.name));
+      this.say(now ? elsewhereWords(e.name, notDone) : goneWords(e.name));
       this.changed();
       return false;
     }
     const opening = this.opening;
+    const was = own ?? null;
+    this.busy.add(pinId);
+    this.say(null);
     if (e.act === 'move' && e.from) {
       const back = e.from;
       this.drafts.set(pinId, { ...now, x: back.x, y: back.y });
-      this.busy.add(pinId);
-      this.say(null);
       this.enqueue({
         pin: pinId,
         drop: () => this.done(pinId),
-        run: () => this.guard(pinId, async () => {
-          await this.patchPin(pinId, { x: back.x, y: back.y }, e.name, true, (got) => this.landed(pinId, got, null, opening));
-        }),
+        run: () => this.guard(pinId, () => this.patchPin(pinId, back, was, e.name, 'undone', (got) => this.landed(pinId, got, null, opening))),
       });
       return true;
     }
     this.drafts.set(pinId, { ...now });
-    this.busy.add(pinId);
-    this.say(null);
     this.enqueue({
       pin: pinId,
       drop: () => this.done(pinId),
-      run: () => this.guard(pinId, async () => {
-        await this.deletePin(pinId, e.name, () => undefined);
-      }),
+      run: () => this.guard(pinId, () => this.deletePin(pinId, was, e.name, 'taken off', () => undefined)),
     });
     return true;
   }
 
-  /** A patch tied to the seq held when it is sent; its answer, a 412, a 404 or 410, or a lost one. */
-  private async patchPin(pinId: string, xy: { x: number; y: number }, name: string, undoing: boolean, onLanded: (row: Row) => void): Promise<void> {
-    const ifMatch = seqOf(this.w.store.get(pinId));
-    if (ifMatch === null) {
-      if (!this.w.store.has(pinId)) return this.say(goneWords(name));
-      return this.say(`${name} was not saved: OnlyWorlds did not say which version of it this page read.`);
+  /**
+   * At send time: the seq seen at the act, refused without sending when the store moved past it
+   * (another hand wrote since, and a read brought it in). Answers the seq to send, or null (said).
+   */
+  private sendable(pinId: string, was: number | null, name: string, notDone: NotDone): number | null {
+    const row = this.w.store.get(pinId);
+    if (!row) {
+      this.say(goneWords(name));
+      return null;
     }
+    const now = seqOf(row);
+    if (was === null || now === null) {
+      this.say(refusalWords(name, notDone, 'version'));
+      return null;
+    }
+    if (now !== was) {
+      this.undo.dropPin(pinId);
+      this.say(elsewhereWords(name, notDone));
+      return null;
+    }
+    return was;
+  }
+
+  /** A patch tied to the seq seen at the act; its answer, a 412, a 404 or 410, or a lost one. */
+  private async patchPin(pinId: string, xy: { x: number; y: number }, was: number | null, name: string, notDone: NotDone, onLanded: (row: Row) => void): Promise<void> {
+    const ifMatch = this.sendable(pinId, was, name, notDone);
+    if (ifMatch === null) return;
     try {
       onLanded(await this.client.patch('pin', pinId, xy, ifMatch));
     } catch (e) {
       if (e instanceof OwPreconditionFailedError) {
         if (e.current) this.w.store.put('pin', [e.current as Row]);
         this.undo.dropPin(pinId);
-        return this.say(elsewhereWords(name));
+        return this.say(elsewhereWords(name, notDone));
       }
       if (isApi(e, 404) || isApi(e, 410)) {
         this.pinGone(pinId, isApi(e, 410) ? goneSeq(e) : null);
         return this.say(goneWords(name));
       }
       if (e instanceof OwProposedError || isApi(e, 202)) return this.say(PROPOSAL_LINE);
-      if (e instanceof LostAnswer) return this.settleLost(pinId, name, (row) => (Number(row.x) === xy.x && Number(row.y) === xy.y ? (onLanded(row), true) : false));
-      if (undoing) this.undo.dropPin(pinId);
-      this.say(this.trouble(e, name));
+      if (e instanceof LostAnswer || isGateway(e)) return this.settleLost(pinId, name, (row) => (Number(row.x) === xy.x && Number(row.y) === xy.y ? (onLanded(row), true) : false));
+      if (notDone === 'undone') this.undo.dropPin(pinId);
+      this.say(this.trouble(e, name, notDone));
     }
   }
 
-  /** A delete tied to the seq held when it is sent. 204 (or a 404 or 410: the Pin is gone either way) takes it out. */
-  private async deletePin(pinId: string, name: string, onRefused: () => void): Promise<void> {
-    const ifMatch = seqOf(this.w.store.get(pinId));
-    if (ifMatch === null) {
-      if (!this.w.store.has(pinId)) return this.say(goneWords(name));
-      return this.say(`${name} was not taken off: OnlyWorlds did not say which version of it this page read.`);
-    }
+  /** A delete tied to the seq seen at the act. 204 (the Pin gone, or gone already) takes it out. */
+  private async deletePin(pinId: string, was: number | null, name: string, notDone: NotDone, onRefused: () => void): Promise<void> {
+    const ifMatch = this.sendable(pinId, was, name, notDone);
+    if (ifMatch === null) return;
     try {
       await this.client.delete('pin', pinId, ifMatch);
       this.pinGone(pinId);
@@ -511,24 +626,23 @@ export class Board {
       if (e instanceof OwPreconditionFailedError) {
         if (e.current) this.w.store.put('pin', [e.current as Row]);
         this.undo.dropPin(pinId);
-        return this.say(elsewhereWords(name, true));
+        return this.say(elsewhereWords(name, notDone));
       }
       if (isApi(e, 404) || isApi(e, 410)) {
         this.pinGone(pinId, isApi(e, 410) ? goneSeq(e) : null);
         return this.say(goneWords(name));
       }
-      if (e instanceof LostAnswer) {
-        // Gone when read: the take out landed. Still there: it did not.
-        return this.settleLost(pinId, name, () => false, true);
-      }
+      // Gone when read: the take out landed. Still there: it did not.
+      if (e instanceof LostAnswer || isGateway(e)) return this.settleLost(pinId, name, () => false, true);
       onRefused();
-      this.say(this.trouble(e, name));
+      this.say(this.trouble(e, name, notDone));
     }
   }
 
   /**
    * A patch or delete whose answer was lost: one read of the Pin, drawn as found. If the read shows
    * the act landed (a move's x and y as sent; a take out answered 404 or 410), it counts as landed.
+   * "The map shows what OnlyWorlds has now" is said only when that read came back.
    */
   private async settleLost(pinId: string, name: string, landedIf: (row: Row) => boolean, deleting = false): Promise<void> {
     let row: Row;
@@ -540,7 +654,7 @@ export class Board {
         if (!deleting) this.say(goneWords(name));
         return;
       }
-      return this.say(NOT_CONFIRMED_LINE);
+      return this.say(NOT_CONFIRMED_UNREAD_LINE);
     }
     this.w.store.put('pin', [row]);
     if (landedIf(row)) return;
@@ -550,36 +664,32 @@ export class Board {
 
   // ---- a Map
 
-  /** New map: made with a minted id and key, 2000 by 2000. Answers the row, or the words of what did not happen. */
-  makeMap(name: string, size: number): Promise<{ row: Row } | { words: string }> {
-    const id = crypto.randomUUID();
-    const key = crypto.randomUUID();
-    const body = { id, name, width: size, height: size };
+  /**
+   * New map: made with a minted id and key, 2000 by 2000. Answers the row, or the words of what did
+   * not happen. A lost answer whose read was lost too answers its attempt: pressed again, the same id,
+   * key and bytes are read and, if not there, sent again.
+   */
+  makeMap(name: string, size: number, again?: CreateAttempt): Promise<MapResult> {
+    const id = again?.id ?? crypto.randomUUID();
+    const a: CreateAttempt = again ?? { id, key: crypto.randomUUID(), body: { id, name, width: size, height: size } };
     return new Promise((done) => {
       this.enqueue({
         pin: null,
-        drop: () => done({ words: 'The map was not made: this world needs its PIN to save changes.' }),
+        drop: (why) => done({ words: why === 'pin' ? MAP_NEEDS_PIN_LINE : 'The map was not made. Try again.', attempt: why === 'error' ? a : undefined }),
         run: async () => {
-          const got = await this.create('map', id, body, key);
+          const got = again ? await this.settleCreate('map', a, null) : await this.create('map', a);
           if ('row' in got) {
             this.w.store.put('map', [got.row]);
-            this.w.pinCounts?.set(id, 0);
+            this.w.pinCounts?.set(a.id, 0);
             const types = this.w.meta.counts?.types;
             if (types && typeof types.map === 'number') types.map += 1;
             this.o.onMapMade?.(got.row);
             return done({ row: got.row });
           }
           if ('gone' in got) return done({ words: 'The map was made, and has since been taken out of the world.' });
-          if ('lost' in got) return done({ words: 'OnlyWorlds did not confirm the map was made. Read the world’s maps again to see.' });
-          try {
-            done({ words: this.trouble(got.refused, 'The map').replace(/^The map was not saved/, 'The map was not made') });
-          } catch (e) {
-            if (e instanceof PinNeeded) {
-              // Held: the same act is sent again once the PIN is taken; this promise waits for it.
-              throw e;
-            }
-            done({ words: 'The map was not made: the page met an error of its own.' });
-          }
+          if ('lost' in got) return done({ words: 'OnlyWorlds did not confirm the map was made, and could not be reached to check. Press Make the map to check again: it is never made twice.', attempt: a });
+          // trouble() throws for the PIN: the act is held, and this promise waits for it.
+          done({ words: this.trouble(got.refused, 'The map', 'made') });
         },
       });
     });

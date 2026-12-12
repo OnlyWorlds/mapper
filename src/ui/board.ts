@@ -5,11 +5,11 @@
 // Place puts it at the middle of the map. The list reads one type at a time, on demand, through the
 // page's queue; an element already on this map says "On this map" and its press selects its Pin.
 import { ELEMENT_TYPES } from '@onlyworlds/sdk';
-import { clampDrop, EMPTY_BOARD_LINE, ON_THIS_MAP, PLACE, placeSpot, SAVES_LINE, undoWords } from '../core/board';
+import { clampDrop, EMPTY_BOARD_LINE, EMPTY_BOARD_TOUCH_LINE, NO_NAME, ON_THIS_MAP, PLACE, placeSpot, SAVES_LINE, undoWords } from '../core/board';
 import { str } from '../core/rows';
 import type { Row } from '../core/types';
 import type { Board } from '../work/board';
-import { button, clear, h, typeName } from './dom';
+import { button, clear, h, isPhone, typeName } from './dom';
 import type { BoardHooks, MapView } from './mapview';
 import { SLOP } from './modes';
 
@@ -17,6 +17,15 @@ import { SLOP } from './modes';
 export const PLACEABLE = (ELEMENT_TYPES as readonly string[]).filter((t) => t !== 'pin' && t !== 'marker');
 /** At most this many rows are drawn at once; the filter finds the rest. */
 const ROWS_SHOWN = 200;
+
+/** A type in the plural, as a person says it: "characters", "abilities", "species", "phenomena". */
+export function typePlural(type: string): string {
+  const one = typeName(type).toLowerCase();
+  if (one === 'species') return 'species';
+  if (one === 'phenomenon') return 'phenomena';
+  if (one.endsWith('y')) return `${one.slice(0, -1)}ies`;
+  return `${one}s`;
+}
 
 export interface BoardPanelOptions {
   board: Board;
@@ -49,6 +58,8 @@ export class BoardPanel implements BoardHooks {
   private undoBtn: HTMLButtonElement;
   private emptyLine: HTMLElement;
   private statusLine: HTMLElement;
+  private statusWords: HTMLElement;
+  private statusRetry: HTMLButtonElement;
   private ask: HTMLElement;
   private askInput: HTMLInputElement;
   private askError: HTMLElement;
@@ -95,7 +106,9 @@ export class BoardPanel implements BoardHooks {
     this.undoBtn = button('Undo', () => this.undo(), { class: 'quiet undo' });
     this.savesLine = h('p', { class: 'saves' }, h('span', {}, SAVES_LINE), ' ', this.undoBtn);
     this.emptyLine = h('p', { class: 'board-empty note' }, EMPTY_BOARD_LINE);
-    this.statusLine = h('p', { class: 'board-status failure', role: 'alert' });
+    this.statusWords = h('span', {});
+    this.statusRetry = button('Try again', () => this.o.board.retry(), { class: 'retry board-retry' });
+    this.statusLine = h('p', { class: 'board-status failure', role: 'alert' }, this.statusWords, ' ', this.statusRetry);
     this.askInput = h('input', { id: 'board-pin', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true' });
     this.askError = h('p', { class: 'error', role: 'alert' });
     this.askSave = button('Save with this PIN', () => void this.submitPin(), { class: 'pin-save' });
@@ -131,14 +144,21 @@ export class BoardPanel implements BoardHooks {
     return this.o.board.busy;
   }
 
-  move(pinId: string, x: number, y: number): void {
-    this.o.board.move(pinId, x, y);
+  seen(pinId: string): number | null {
+    return this.o.board.seen(pinId);
   }
 
-  takeOut(pinId: string): void {
-    if (!this.o.board.canAct(pinId)) return;
+  move(pinId: string, x: number, y: number, seen: number | null): void {
+    this.o.board.move(pinId, x, y, seen);
+  }
+
+  takeOut(pinIds: string[]): void {
+    const free = pinIds.filter((id) => this.o.board.canAct(id));
+    if (!free.length) return;
     this.view?.boardActed();
-    if (this.o.board.takeOut(pinId)) this.view?.clearSelection();
+    let any = false;
+    for (const id of free) any = this.o.board.takeOut(id) || any;
+    if (any) this.view?.clearSelection();
   }
 
   undo(): void {
@@ -176,14 +196,15 @@ export class BoardPanel implements BoardHooks {
     const focusEl = (document.activeElement as HTMLElement | null)?.closest?.('.board-row')?.getAttribute('data-el') ?? null;
     clear(this.rowsBox);
     const rows = this.o.held.get(this.type);
-    const what = typeName(this.type).toLowerCase();
+    const one = typeName(this.type).toLowerCase();
+    const many = typePlural(this.type);
     if (this.readFail && this.readFail.type === this.type) {
       clear(this.listLine);
       this.listLine.className = 'board-list-line failure';
       this.listLine.append(this.readFail.text + ' ', button('Try again', () => void this.load(), { class: 'retry' }));
     } else if (!rows) {
       this.listLine.className = 'board-list-line progress';
-      this.listLine.textContent = `Reading the ${what} elements.`;
+      this.listLine.textContent = `Reading the ${many}.`;
     } else {
       this.listLine.className = 'board-list-line note';
       this.listLine.textContent = '';
@@ -192,8 +213,8 @@ export class BoardPanel implements BoardHooks {
       const shown = rows
         .filter((r) => !this.filter || (str(r, 'name') ?? '').toLowerCase().includes(this.filter))
         .sort((a, b) => (str(a, 'name') ?? '').localeCompare(str(b, 'name') ?? '', undefined, { sensitivity: 'base', numeric: true }));
-      if (!rows.length) this.listLine.textContent = `No ${what} elements you can see in this world.`;
-      else if (!shown.length) this.listLine.textContent = `No ${what} element has a name holding “${this.filterInput.value.trim()}”.`;
+      if (!rows.length) this.listLine.textContent = `No ${many} in this world yet.`;
+      else if (!shown.length) this.listLine.textContent = `No ${one} has a name with “${this.filterInput.value.trim()}” in it. Clear the filter to see them all.`;
       else if (shown.length > ROWS_SHOWN) this.listLine.textContent = `The first ${ROWS_SHOWN} of ${shown.length.toLocaleString('en-US')}; the filter finds the rest.`;
       for (const r of shown.slice(0, ROWS_SHOWN)) this.rowsBox.append(this.row(r));
     }
@@ -202,7 +223,7 @@ export class BoardPanel implements BoardHooks {
   }
 
   private row(r: Row): HTMLElement {
-    const name = str(r, 'name') ?? 'An element with no name';
+    const name = str(r, 'name') ?? NO_NAME;
     const on = this.onThisMap(r.id);
     const chosen = this.chosen?.id === r.id;
     const b = button('', () => {
@@ -272,7 +293,7 @@ export class BoardPanel implements BoardHooks {
       if (!d.on && Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > SLOP) {
         d.on = true;
         this.dragged = true;
-        this.ghost = h('div', { class: 'drag-ghost', 'aria-hidden': 'true' }, str(r, 'name') ?? '');
+        this.ghost = h('div', { class: 'drag-ghost', 'aria-hidden': 'true' }, str(r, 'name') ?? NO_NAME);
         document.body.append(this.ghost);
       }
       if (d.on && this.ghost) {
@@ -331,9 +352,15 @@ export class BoardPanel implements BoardHooks {
     const s = this.view?.scene;
     const pins = s ? s.counts.pins : null;
     this.emptyLine.hidden = pins === null || pins > 0 || !s?.complete;
-    this.statusLine.textContent = b.status ?? '';
+    // A touch chooses a row, never drags it, and the list is a sheet opened by Elements.
+    this.emptyLine.textContent = isPhone() ? EMPTY_BOARD_TOUCH_LINE : EMPTY_BOARD_LINE;
+    this.statusWords.textContent = b.status ?? '';
+    this.statusRetry.hidden = !b.statusRetry;
     this.statusLine.hidden = !b.status;
-    const ask = b.ask;
+    if (b.status && this.view) b.shown();
+    const ask = b.ask && !b.heldMap ? b.ask : null;
+    // It saves as you go once a write answers; while the PIN is asked, nothing does yet.
+    this.savesLine.querySelector('span')!.hidden = !!b.ask;
     this.ask.hidden = !ask;
     if (ask) {
       const label = this.ask.querySelector('label')!;

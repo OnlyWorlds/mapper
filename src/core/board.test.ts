@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clampDrop, clampMove, elementGoneWords, elsewhereWords, goneWords, isWriter, MAP_GONE_LINE, needsOwnPin, placeSpot, roundXY, undoAllowed, UndoStack, UNDO_MAX, undoWords, withDrafts,
+  clampDrop, clampMove, elementGoneWords, elsewhereWords, goneWords, isWriter, mapGoneWords, needsOwnPin, pinWallWords, refusalWords, placeSpot, roundXY, undoAllowed, UndoStack, UNDO_MAX, undoWords, withDrafts,
 } from './board';
 import type { Slice } from './slice';
 import { WorldStore } from './store';
@@ -90,8 +90,8 @@ describe('Undo: ownSeq and the refusal', () => {
     expect(u.entries().every((e) => e.pin === 'b')).toBe(true);
   });
   it('words', () => {
-    expect(undoWords({ act: 'move', name: 'Ada' })).toBe('Undo move of Ada');
-    expect(undoWords({ act: 'place', name: 'Ada' })).toBe('Undo place of Ada');
+    expect(undoWords({ act: 'move', name: 'Ada' })).toBe('Undo moving Ada');
+    expect(undoWords({ act: 'place', name: 'Ada' })).toBe('Undo placing Ada');
   });
 });
 
@@ -100,12 +100,25 @@ describe('the refusals’ words', () => {
     expect(elsewhereWords('Ada')).toBe('Ada was changed somewhere else since this page read it (another tab, Atlas or someone else). It is shown as it is now; your change was not saved.');
   });
   it('a 412 on a take out', () => {
-    expect(elsewhereWords('Ada', true)).toBe('Ada was changed somewhere else since this page read it (another tab, Atlas or someone else). It is shown as it is now; it was not taken off.');
+    expect(elsewhereWords('Ada', 'taken off')).toBe('Ada was changed somewhere else since this page read it (another tab, Atlas or someone else). It is shown as it is now; it was not taken off.');
+  });
+  it('a refused undo of a move', () => {
+    expect(elsewhereWords('Ada', 'undone')).toBe('Ada was changed somewhere else since this page read it (another tab, Atlas or someone else). It is shown as it is now; it was not undone.');
   });
   it('a 404 or 410', () => expect(goneWords('Ada')).toBe('Ada is no longer on this map. Someone took it off somewhere else.'));
   it('invalid_link on the map and on the element', () => {
-    expect(MAP_GONE_LINE).toBe('This map is no longer in the world.');
-    expect(elementGoneWords('Ada')).toBe('Ada is no longer in the world.');
+    expect(mapGoneWords('Ada')).toBe('Ada was not placed: this map is no longer in the world. Go back to the world’s maps.');
+    expect(elementGoneWords('Ada')).toBe('Ada was not placed: it is no longer in the world.');
+  });
+  it('refusals say what did not happen and the one thing to do, never a status code', () => {
+    expect(refusalWords('Ada', 'saved', 'key')).toBe('Ada was not saved: OnlyWorlds did not accept this key. Open the world again with a write key.');
+    expect(refusalWords('Ada', 'taken off', 'server')).toBe('Ada was not taken off: OnlyWorlds could not answer. Try again.');
+    expect(refusalWords('The map', 'made', 'change')).toBe('The map was not made: OnlyWorlds did not accept the change. Open the map again, then try once more.');
+    expect(refusalWords('Ada', 'saved', 'version')).toBe('Ada was not saved: this page does not have its current version. Open the map again, then try once more.');
+  });
+  it('the PIN wall: after a write nothing was saved; at the key form nothing was being saved', () => {
+    expect(pinWallWords(900)).toBe('OnlyWorlds is holding PIN checks on this account after too many wrong PINs. Nothing was saved. Try again in 15 minutes.');
+    expect(pinWallWords(30, false)).toBe('OnlyWorlds is holding PIN checks on this account after too many wrong PINs. Try again in 30 s.');
   });
 });
 

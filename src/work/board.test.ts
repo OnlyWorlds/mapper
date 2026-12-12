@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { keelFetch, playedKeel } from '../../walk/keel.mjs';
-import { NOT_CONFIRMED_LINE, PIN_ASK_LINE, PIN_WRONG_LINE, elsewhereWords, goneWords } from '../core/board';
+import { NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PIN_ASK_LINE, PIN_PERSON_ASK_LINE, PIN_WRONG_LINE, elsewhereWords, goneWords } from '../core/board';
 import { seqOf, WorldStore } from '../core/store';
 import { ReadQueue } from '../net/api';
 import { LostAnswer, WriteClient, writeFetch } from '../net/write';
-import { Board } from './board';
+import { Board, type BoardOptions } from './board';
 
 const W = '0195e000-0000-7000-8000-000000000001';
 const MAP = '0195e000-0000-7000-8000-000000000002';
@@ -13,20 +13,20 @@ const BEN = '0195e000-0000-7000-8000-000000000004';
 const OWNER = 'ow_w_owner000000000000000000000000';
 const BASE = 'https://www.onlyworlds.com/api/v2';
 
-function setup({ pin = null as string | null, worldPin = null as string | null } = {}) {
+function setup({ pin = null as string | null, worldPin = null as string | null, wrap = (f: typeof fetch) => f, opts = {} as BoardOptions } = {}) {
   const keel = playedKeel({
     worlds: [{ id: W, name: 'Board world', pin: worldPin, rows: { map: [{ id: MAP, name: 'Plan', width: 2000, height: 2000 }], character: [{ id: ADA, name: 'Ada' }, { id: BEN, name: 'Ben' }] } }],
     keys: { [OWNER]: { world: W, scope: 'write', kind: 'owner', role: 'owner', account: 'acc-owner' } },
   });
-  const client = new WriteClient({ key: OWNER, pin, queue: new ReadQueue(), baseUrl: BASE, fetch: keelFetch(keel), timeoutMs: 2000 });
+  const client = new WriteClient({ key: OWNER, pin, queue: new ReadQueue(), baseUrl: BASE, fetch: wrap(keelFetch(keel)), timeoutMs: 2000 });
   const store = new WorldStore();
   store.put('map', keel.rows(W, 'map'));
   store.put('character', keel.rows(W, 'character'));
   const world = { store, pinCounts: new Map<string, number>([[MAP, 0]]), elements: new Map<string, unknown>(), meta: { counts: { types: { pin: 0, map: 1 } as Record<string, unknown> } } };
-  const board = new Board(client, world);
+  const board = new Board(client, world, { pin, ...opts });
   board.open();
   const idle = async () => {
-    for (let i = 0; i < 200 && board.unconfirmed; i++) await new Promise((r) => setTimeout(r, 5));
+    for (let i = 0; i < 400 && board.unconfirmed && !board.ask; i++) await new Promise((r) => setTimeout(r, 5));
   };
   return { keel, client, store, world, board, idle };
 }
@@ -117,15 +117,26 @@ describe('the board’s writes against the played keel', () => {
     const before = keel.writes.length;
     expect(board.undoLast()).toBe(false);
     expect(keel.writes.length).toBe(before);
-    expect(board.status).toBe(elsewhereWords('Ada', true));
+    expect(board.status).toBe(elsewhereWords('Ada', 'taken off'));
   });
 
-  it('a take out of a Pin deleted elsewhere: gone, and said', async () => {
+  it('a take out of a Pin deleted elsewhere: keel answers 204, and it just leaves', async () => {
     const { board, keel, store, idle } = setup();
     const id = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 200);
     await idle();
     keel.deleteDirect(W, 'pin', id);
     board.takeOut(id);
+    await idle();
+    expect(store.has(id)).toBe(false);
+    expect(board.status).toBeNull();
+  });
+
+  it('a move of a Pin deleted elsewhere: keel answers 404, gone, and said', async () => {
+    const { board, keel, store, idle } = setup();
+    const id = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 200);
+    await idle();
+    keel.deleteDirect(W, 'pin', id);
+    board.move(id, 300, 300);
     await idle();
     expect(store.has(id)).toBe(false);
     expect(board.status).toBe(goneWords('Ada'));
@@ -214,5 +225,208 @@ describe('the board’s writes against the played keel', () => {
     expect(store.typeOf(got.row.id)).toBe('map');
     expect(world.pinCounts.get(got.row.id)).toBe(0);
     expect(world.meta.counts.types.map).toBe(2);
+  });
+});
+
+describe('round two: the seq seen, the PIN kept refused, a gateway, a create settled later, a word kept', () => {
+  it('a queued move sends the seq the person saw; another hand read in since is never overwritten', async () => {
+    let gate: (() => void) | null = null;
+    let holdNext = false;
+    const wrap = (f: typeof fetch) => (async (i: RequestInfo | URL, init?: RequestInit) => {
+      if (holdNext && init?.method === 'PATCH') {
+        holdNext = false;
+        await new Promise<void>((r) => (gate = r));
+      }
+      return f(i, init);
+    }) as typeof fetch;
+    const { board, store, keel, idle } = setup({ wrap });
+    const a = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    const b = board.place(MAP, { id: BEN, type: 'character', name: 'Ben' }, 200, 200);
+    await idle();
+    holdNext = true;
+    board.move(a, 150, 150);
+    await new Promise((r) => setTimeout(r, 20));
+    board.move(b, 300, 300, board.seen(b));
+    const other = keel.patchDirect(W, 'pin', b, { x: 1500, y: 1500 });
+    store.put('pin', [other]);
+    gate!();
+    await idle();
+    expect(keel.log.filter((r) => r.m === 'PATCH' && r.path.includes(b))).toHaveLength(0);
+    expect(keel.row(W, 'pin', b)?.x).toBe(1500);
+    expect(board.status).toBe(elsewhereWords('Ben'));
+  });
+
+  it('a take out sends the seq seen at its press', async () => {
+    let gate: (() => void) | null = null;
+    let holdNext = false;
+    const wrap = (f: typeof fetch) => (async (i: RequestInfo | URL, init?: RequestInit) => {
+      if (holdNext && init?.method === 'PATCH') {
+        holdNext = false;
+        await new Promise<void>((r) => (gate = r));
+      }
+      return f(i, init);
+    }) as typeof fetch;
+    const { board, store, keel, idle } = setup({ wrap });
+    const a = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    const b = board.place(MAP, { id: BEN, type: 'character', name: 'Ben' }, 200, 200);
+    await idle();
+    holdNext = true;
+    board.move(a, 150, 150);
+    await new Promise((r) => setTimeout(r, 20));
+    board.takeOut(b);
+    store.put('pin', [keel.patchDirect(W, 'pin', b, { x: 1500 })]);
+    gate!();
+    await idle();
+    expect(keel.log.filter((r) => r.m === 'DELETE')).toHaveLength(0);
+    expect(keel.row(W, 'pin', b)).not.toBeNull();
+    expect(board.status).toBe(elsewhereWords('Ben', 'taken off'));
+  });
+
+  it('a PIN the board was built with and keel refused is never sent again, and the page forgets it', async () => {
+    const forgot: (string | null)[] = [];
+    const { board, keel } = setup({ pin: '1111', worldPin: '4321', opts: { onPin: (p) => forgot.push(p) } });
+    board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    for (let i = 0; i < 100 && !board.ask; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(board.ask?.error).toBe(PIN_WRONG_LINE);
+    const counted = keel.counted;
+    await board.submitPin('1111');
+    expect(keel.counted).toBe(counted);
+    expect(forgot).toEqual([null]);
+  });
+
+  it('a refused set shared with the key form: a PIN refused there is never sent by the board', async () => {
+    const refused = new Set(['9999']);
+    const { board, keel } = setup({ worldPin: '4321', opts: { refused } });
+    board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    for (let i = 0; i < 100 && !board.ask; i++) await new Promise((r) => setTimeout(r, 5));
+    await board.submitPin('9999');
+    expect(board.ask?.error).toBe(PIN_WRONG_LINE);
+    expect(keel.log.filter((r) => r.path === '/me/')).toHaveLength(0);
+  });
+
+  it('a co-builder is asked for their own PIN, in B9’s words', async () => {
+    const { board } = setup({ pin: '1111', worldPin: '4321', opts: { person: true } });
+    board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    for (let i = 0; i < 100 && !board.ask; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(board.ask?.text).toBe(PIN_PERSON_ASK_LINE);
+  });
+
+  it('a 504 on a create that landed is settled by a read: one Pin, never a second', async () => {
+    let first = true;
+    const wrap = (f: typeof fetch) => (async (i: RequestInfo | URL, init?: RequestInit) => {
+      const res = await f(i, init);
+      if (first && init?.method === 'POST') {
+        first = false;
+        return new Response('<html>504 Gateway Time-out</html>', { status: 504 });
+      }
+      return res;
+    }) as typeof fetch;
+    const { board, keel, store, idle } = setup({ wrap });
+    const id = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    await idle();
+    expect(store.has(id)).toBe(true);
+    expect(board.status).toBeNull();
+    expect(keel.rows(W, 'pin').filter((p) => p.element_id === ADA)).toHaveLength(1);
+  });
+
+  it('a 502 on a patch that landed is settled by a read: counted as landed, no false 412 next', async () => {
+    let once = true;
+    const wrap = (f: typeof fetch) => (async (i: RequestInfo | URL, init?: RequestInit) => {
+      const res = await f(i, init);
+      if (once && init?.method === 'PATCH') {
+        once = false;
+        return new Response('<html>502</html>', { status: 502 });
+      }
+      return res;
+    }) as typeof fetch;
+    const { board, store, idle } = setup({ wrap });
+    const id = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    await idle();
+    board.move(id, 400, 400);
+    await idle();
+    expect(board.status).toBeNull();
+    board.move(id, 500, 500);
+    await idle();
+    expect(board.status).toBeNull();
+    expect(store.get(id)?.x).toBe(500);
+  });
+
+  it('a lost create whose read is lost too stays drawn as saving, and Try again settles it once', async () => {
+    let down = true;
+    const wrap = (f: typeof fetch) => (async (i: RequestInfo | URL, init?: RequestInit) => {
+      const res = await f(i, init);
+      if (down) throw new TypeError('Failed to fetch');
+      return res;
+    }) as typeof fetch;
+    const { board, keel, store, idle } = setup({ wrap });
+    const id = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    for (let i = 0; i < 200 && !board.status; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(board.busy.has(id)).toBe(true);
+    expect(board.drafts.has(id)).toBe(true);
+    expect(board.statusRetry).toBe(true);
+    expect(board.unconfirmed).toBe(true);
+    down = false;
+    board.retry();
+    await idle();
+    expect(store.has(id)).toBe(true);
+    expect(board.busy.has(id)).toBe(false);
+    expect(keel.rows(W, 'pin').filter((p) => p.element_id === ADA)).toHaveLength(1);
+    expect(keel.log.filter((r) => r.m === 'POST')).toHaveLength(1);
+  });
+
+  it('a lost patch whose read is lost too says the map could not be read again', async () => {
+    let down = false;
+    const wrap = (f: typeof fetch) => (async (i: RequestInfo | URL, init?: RequestInit) => {
+      if (down) throw new TypeError('Failed to fetch');
+      return f(i, init);
+    }) as typeof fetch;
+    const { board, idle } = setup({ wrap });
+    const id = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    await idle();
+    down = true;
+    board.move(id, 300, 300);
+    await idle();
+    expect(board.status).toBe(NOT_CONFIRMED_UNREAD_LINE);
+  });
+
+  it('a New map whose answer and read are lost keeps its id, key and bytes: pressed again, one Map', async () => {
+    let down = true;
+    const wrap = (f: typeof fetch) => (async (i: RequestInfo | URL, init?: RequestInit) => {
+      const res = await f(i, init);
+      if (down) throw new TypeError('Failed to fetch');
+      return res;
+    }) as typeof fetch;
+    const { board, keel } = setup({ wrap });
+    const first = await board.makeMap('Harbour', 2000);
+    expect('attempt' in first && first.attempt).toBeTruthy();
+    down = false;
+    const again = await board.makeMap('Harbour', 2000, 'attempt' in first ? first.attempt : undefined);
+    expect('row' in again).toBe(true);
+    expect(keel.rows(W, 'map').filter((m) => m.name === 'Harbour')).toHaveLength(1);
+    expect(keel.log.filter((r) => r.m === 'POST')).toHaveLength(1);
+  });
+
+  it('a word said while away from the board is kept when it opens again', async () => {
+    let gate: (() => void) | null = null;
+    const wrap = (f: typeof fetch) => (async (i: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PATCH') await new Promise<void>((r) => (gate = r));
+      return f(i, init);
+    }) as typeof fetch;
+    const { board, keel, idle } = setup({ wrap });
+    const a = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    await idle();
+    board.move(a, 300, 300);
+    await new Promise((r) => setTimeout(r, 20));
+    board.leave();
+    keel.patchDirect(W, 'pin', a, { x: 7 });
+    gate!();
+    await idle();
+    const said = board.status;
+    board.open();
+    expect(said).toBe(elsewhereWords('Ada'));
+    expect(board.status).toBe(said);
+    board.shown();
+    board.open();
+    expect(board.status).toBeNull();
   });
 });
