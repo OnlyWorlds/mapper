@@ -187,7 +187,7 @@ describe('the key keel no longer takes', () => {
 });
 
 describe('a page that leaves', () => {
-  it('sends each key’s revoke by its id first, then the token’s, all in one task, keepalive', () => {
+  it('sends the token’s revoke first, then each key’s by its id, all in one task, keepalive', () => {
     const sent: string[] = [];
     const f = ((url: string, init: RequestInit) => {
       sent.push(`${init.method} ${url.replace(BASE, '')} keepalive=${init.keepalive}`);
@@ -196,31 +196,38 @@ describe('a page that leaves', () => {
     revokeLeaving({ token: 'ow_a_t', tokenId: 'tok-9' }, [{ world: W, id: 'key-1' }, { world: W, id: 'key-2' }], { fetchImpl: f });
     // Nothing awaited: every request is on its way before the call returns.
     expect(sent).toEqual([
+      'DELETE /account/tokens/tok-9 keepalive=true',
       `DELETE /account/worlds/${W}/keys/key-1 keepalive=true`,
       `DELETE /account/worlds/${W}/keys/key-2 keepalive=true`,
-      'DELETE /account/tokens/tok-9 keepalive=true',
     ]);
   });
 
-  it('two tabs signed in: keys first leaves no key live; the token first would hand them to the other tab', async () => {
-    for (const keysFirst of [true, false]) {
+  it('the trade: token first wins when only the first request lands; with two tabs, the key passes to the other tab', async () => {
+    /** A leaving page that delivers all its requests, or only the first (its retries refused too). */
+    const leaving = (keel: ReturnType<typeof playedKeel>, onlyFirst: boolean) => {
+      const real = keelFetch(keel);
+      let first: string | null = null;
+      return ((url: string, init: RequestInit) => {
+        first ??= url;
+        return !onlyFirst || url === first ? real(url, init) : Promise.reject(new TypeError('the page was gone'));
+      }) as unknown as typeof fetch;
+    };
+    const run = async (tabs: 1 | 2, onlyFirst: boolean) => {
       const { keel, t, board, idle } = setup();
-      const other = keel.newToken('own');
+      const other = tabs === 2 ? keel.newToken('own') : null;
       board.place(MAP, el(ADA, 'Ada'), 100, 100);
       await idle();
-      const fetch = keelFetch(keel);
-      const keys = keel.minted.map((k) => ({ world: k.world, id: k.id }));
-      if (keysFirst) revokeLeaving({ token: t.token, tokenId: t.id }, keys, { fetchImpl: fetch });
-      else {
-        // The order before this round, for the comparison.
-        await fetch(`${BASE}/account/tokens/${t.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${t.token}` } });
-        for (const k of keys) await fetch(`${BASE}/account/worlds/${k.world}/keys/${k.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${t.token}` } });
-      }
+      revokeLeaving({ token: t.token, tokenId: t.id }, keel.minted.map((k) => ({ world: k.world, id: k.id })), { fetchImpl: leaving(keel, onlyFirst) });
       await new Promise((r) => setTimeout(r, 20));
-      const live = keel.liveKeys();
-      if (keysFirst) expect(live).toHaveLength(0);
-      else expect(live.map((k) => k.token)).toEqual([other.token]);
-    }
+      return { live: keel.liveKeys().map((k) => (k.token === other?.token ? 'other tab' : 'own')), tokenLive: !keel.tokens.get(t.token)?.revoked };
+    };
+    // One tab, everything lands: nothing left.
+    expect(await run(1, false)).toEqual({ live: [], tokenLive: false });
+    // One tab, only the first request lands (Firefox often): the token, and its keys go with it.
+    expect(await run(1, true)).toEqual({ live: [], tokenLive: false });
+    // Two tabs: the key passes to the other tab's token and stays live there, the known gap (keys first
+    // would revoke it, but a leaving page that delivers only a key leaves its token live).
+    expect(await run(2, false)).toEqual({ live: ['other tab'], tokenLive: false });
   });
 });
 

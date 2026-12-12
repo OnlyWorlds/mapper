@@ -449,17 +449,24 @@ export class App {
     else if (onTokenPage) this.go(HOME);
   }
 
-  /** The page is leaving: its keys are revoked by their ids as it goes, then its token. */
+  /** The page is leaving: its token is revoked as it goes, then its keys by their ids. */
   pageHidden(): void {
     this.leaving = true;
-    this.revokeNow();
+    const s = this.session;
+    if (!s) return;
+    // The token's revoke is started here, the handler's first call, as the page always did, then the
+    // keys (revokeNow, below, says why the token goes first). Measured in Firefox under Playwright: a
+    // revoke started from here left the page in every run; the same request started one call deeper,
+    // inside revokeLeaving, was cut off with the handler in most.
+    void revokeToken(s);
+    revokeLeaving(s, this.minter?.held() ?? [], { token: false });
   }
 
   /**
-   * A page that leaves revokes each key this sign-in made by its id, then its token: all sent at once,
-   * keepalive, nothing awaited, in that order. The keys go first because a key's revoke signs in with
-   * the token (after the token's revoke it is a 401 and the key stays), and a revoked token's live keys
-   * pass to another live tab of the mapper signed in as this person, where they would stay live.
+   * A page that leaves revokes its token, then each key this sign-in made by its id: all sent at once,
+   * keepalive, nothing awaited, in that order. A leaving page often delivers only its first request, so
+   * the token goes first: alone, it takes a lone tab's keys with it on keel; with another tab of the
+   * mapper signed in, the keys pass to that tab's token (the README's known gap). See revokeLeaving.
    */
   private revokeNow(): void {
     if (this.session) revokeLeaving(this.session, this.minter?.held() ?? []);

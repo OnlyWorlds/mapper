@@ -22,12 +22,14 @@ export interface Revoked {
 }
 
 /**
- * A page that leaves: each key by its id, then the token, all sent in this one task, keepalive, none
- * awaited (a page going away cannot wait). The keys go first: a key's revoke signs in with the token, so
- * after the token's it is a 401 and the key stays; and a revoked token's live keys pass to another live
- * tab of the mapper signed in as this person, where they would stay live.
+ * A page that leaves: the token first, then each key by its id, all sent in this one task, keepalive,
+ * none awaited (a page going away cannot wait for an answer). A leaving page often delivers only its
+ * first request (Firefox, measured), so the token goes first: when only it lands, a lone tab's keys go
+ * with it on keel. With another tab of the mapper signed in as this person, the keys pass to that tab's
+ * token instead and stay live until it is revoked (the README's known gap); a key's own revoke after its
+ * token's is a 401. Sign-out and the key's end, which wait for each answer, revoke the keys first.
  */
-export function revokeLeaving(s: Pick<SignedIn, 'token' | 'tokenId'>, keys: readonly { world: string; id: string }[], opts: { fetchImpl?: typeof fetch } = {}): void {
+export function revokeLeaving(s: Pick<SignedIn, 'token' | 'tokenId'>, keys: readonly { world: string; id: string }[], opts: { fetchImpl?: typeof fetch; token?: boolean } = {}): void {
   const f = opts.fetchImpl ?? fetch;
   // Each request is started here, by a plain call in this task: no async function, no await, no SDK
   // call between the handler and the fetch. A browser that refuses a keepalive request that needs a
@@ -36,8 +38,9 @@ export function revokeLeaving(s: Pick<SignedIn, 'token' | 'tokenId'>, keys: read
     const init: RequestInit = { method: 'DELETE', headers: { Authorization: `Bearer ${s.token}` }, credentials: 'omit', keepalive: true, signal: AbortSignal.timeout(REVOKE_LIMIT_MS) };
     f(`${BASE_URL}${path}`, init).catch(() => f(`${BASE_URL}${path}`, { ...init, keepalive: false }).catch(() => undefined));
   };
+  // `token: false`: the caller has started the token's revoke itself, first (pagehide does, see App).
+  if (s.tokenId && opts.token !== false) send(`/account/tokens/${encodeURIComponent(s.tokenId)}`);
   for (const k of keys) send(`/account/worlds/${encodeURIComponent(k.world)}/keys/${encodeURIComponent(k.id)}`);
-  if (s.tokenId) send(`/account/tokens/${encodeURIComponent(s.tokenId)}`);
 }
 
 /** The waits, then the keys by id, then the token. Answers what each revoke did. */

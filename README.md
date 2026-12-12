@@ -123,6 +123,7 @@ The recorded answers stay out of the repository: they are the worlds' own rows a
 
 - **The wait before Draw one now** is said from the served counts. A world served with no counts, or with no number for some types, says nothing of the wait, however large it is.
 - **A demo world read with a key**: its page says the count the key reads, while its card on the home says the public count. Neither says whose count it is.
+- **A write key left by a sign-in**: the key a sign-in made can stay live after it, when the page that held it was killed, slept past its end, or left while another tab of the mapper was signed in as you (see Sign in with OnlyWorlds, above). It is listed on the world's keys on onlyworlds.com, where you can remove it.
 
 ## License and contributions
 

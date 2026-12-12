@@ -1,8 +1,9 @@
 // What a sign-in holds: one account token, in this page's memory only, and the write keys it made
 // (one per world the person places pins in, made at their first change there; work/mint.ts). The
 // mapper removes them when it is done with them: on Sign out and at the key's end (ten minutes before
-// the token's own), each key by its id, then the token; when the page is left, and when a page comes
-// back from the back/forward cache, the same order, each sent at once and none awaited.
+// the token's own), each key by its id, then the token, each answer awaited; when the page is left,
+// and when a page comes back from the back/forward cache, the token first, then each key, all sent at
+// once and none awaited (a leaving page often delivers only its first request; work/ending.ts).
 import { BASE_URL } from '../net/api';
 
 export interface SignedIn {
