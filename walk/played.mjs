@@ -7,6 +7,8 @@
 // `look3d` is walk/look3d.mjs: the 3D view's icon look, its drawn widths read from the pixels; its
 // section `board` is walk/board.mjs: a plan placed by hand, against keel's write rules played; its
 // section `board-signin` is walk/board-signin.mjs: the same board for a sign-in, on the key it makes.
+// Its section `board-link` is walk/board-link.mjs: sketches, a sketch made an element, and a line
+// between two elements, against the same played keel.
 //   npm run build && node walk/played.mjs [chromium|firefox]
 // Screenshots go to .scratch/shots/. Exits 1 on any failed check. MAPPER_DIST serves another build
 // (a control built from an older commit), MAPPER_PORT another port, SECTIONS=9,12 only those.
@@ -18,6 +20,7 @@ import { fixtureCounts } from './fixture-counts.mjs';
 import { serve } from './serve.mjs';
 import { boardWalk } from './board.mjs';
 import { boardSigninWalk } from './board-signin.mjs';
+import { boardLinkWalk } from './board-link.mjs';
 import { links3dWalk } from './links3d.mjs';
 import { look3dWalk } from './look3d.mjs';
 import { signinWalk } from './signin.mjs';
@@ -1604,6 +1607,9 @@ for (const [vp, opts] of [
 
   // board-signin. The board for a signed-in owner or co-builder, on the key the sign-in makes (walk/board-signin.mjs).
   await section('board-signin', () => boardSigninWalk({ browser, which, vp, opts, check, dist: DIST }));
+
+  // board-link. Sketches, a sketch made an element, and a line between two elements (walk/board-link.mjs).
+  await section('board-link', () => boardLinkWalk({ browser, which, vp, opts, check, base: site.url }));
 }
 
 clearTimeout(watchdog);
