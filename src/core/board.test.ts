@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   droppedWords, isSignedInWriter, KEY_REFUSED_LINE, keyWords, PIN_REQUIRED_LINE, signedInPerson,
-  clampDrop, clampMove, elementGoneWords, elsewhereWords, goneWords, isWriter, mapGoneWords, needsOwnPin, pinWallWords, refusalWords, leaveWords, stayDelta, formAsk, leftWords, placeSpot, roundXY, undoAllowed, UndoStack, UNDO_MAX, undoWords, withDrafts, mapNeedsPinWords, pinCancelledWords, PIN_ASK_LINE, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_WRONG_LINE, STAYS_LINE, visibleMiddle,
+  clampDrop, clampMove, elementGoneWords, elsewhereWords, goneWords, isWriter, mapGoneWords, needsOwnPin, pinWallWords, refusalWords, leaveWords, stayDelta, formAsk, leftWords, placeSpot, roundXY, undoAllowed, UndoStack, UNDO_MAX, undoWords, withDrafts, mapNeedsPinWords, pinCancelledWords, PIN_ASK_LINE, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_WRONG_LINE, STAYS_LINE, visibleMiddle, noLayoutsWriterWords,
 } from './board';
 import type { Slice } from './slice';
 import { WorldStore } from './store';
@@ -215,6 +215,11 @@ describe('leaving a world: the dialog says only what is true, by state', () => {
   });
   it('one act held for the PIN', () => expect(leaveWords({ ...none, forPin: 1 })).toBe('A change waiting for the PIN is not saved if you leave.'));
   it('said for a Sign out', () => expect(leaveWords({ ...none, forPin: 1, queued: 2 }, 'sign out')).toBe('A change waiting for the PIN is not saved if you sign out. 2 changes waiting to be sent are not saved if you sign out.'));
+  it('for a Sign out, says only what it drops: a write in flight is not its to say', () => expect(leaveWords({ ...none, inFlight: true, queued: 1 }, 'sign out')).toBe('A change waiting to be sent is not saved if you sign out.'));
+  it('a writer’s empty Layouts says what makes one', () => {
+    expect(noLayoutsWriterWords(true)).toBe('No layouts in this world yet. Save one in Atlas, or press Draw one now to see one here.');
+    expect(noLayoutsWriterWords(false)).toBe('No layouts in this world yet. Save one in Atlas.');
+  });
   it('acts waiting their turn', () => expect(leaveWords({ ...none, inFlight: true, queued: 3 })).toBe('A change is still saving: it finishes on its own. 3 changes waiting to be sent are not saved if you leave.'));
   it('a create not confirmed never says it goes on saving', () => {
     expect(leaveWords({ ...none, unsettled: 1 })).toBe('A change could not be confirmed: if it was saved, the map shows it when you open it again.');

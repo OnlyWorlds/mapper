@@ -249,6 +249,12 @@ export function mapNeedsPinWords(own: boolean): string {
 }
 /** A writer's Maps part with no map in it yet. */
 export const NO_MAPS_WRITER_LINE = 'No maps in this world yet. Make one with New map.';
+/** A writer's Layouts part with no layout yet, and what makes one (Draw one now when it is offered). */
+export function noLayoutsWriterWords(canDraw: boolean): string {
+  return canDraw ? 'No layouts in this world yet. Save one in Atlas, or press Draw one now to see one here.' : 'No layouts in this world yet. Save one in Atlas.';
+}
+/** Place's step at a board's fit: two Pins placed this far apart on screen take a finger's press each. */
+export const TOUCH_GAP_PX = 28;
 export const PAGE_ERROR_LINE = 'This change was not saved. Open the map again and try once more.';
 /** New map whose answer and read were both lost: Try again checks it, never making a second. */
 export const MAP_LOST_LINE = 'The map was not confirmed.';
@@ -286,7 +292,8 @@ export function leaveWords(p: { inFlight: boolean; forPin: number; queued: numbe
   const some = (n: number) => (n === 1 ? 'A change' : `${n} changes`);
   const out: string[] = [];
   if (p.sketches) out.push(sketchesLeaveWords(p.sketches, act));
-  if (p.inFlight) out.push('A change is still saving: it finishes on its own.');
+  // Sign out says only what it drops: a write in flight finishes on its own and is not its to say.
+  if (p.inFlight && act === 'leave') out.push('A change is still saving: it finishes on its own.');
   if (p.forPin) out.push(`${some(p.forPin)} waiting for the PIN ${p.forPin === 1 ? 'is' : 'are'} not saved if you ${act}.`);
   if (p.queued) out.push(`${some(p.queued)} waiting to be sent ${p.queued === 1 ? 'is' : 'are'} not saved if you ${act}.`);
   if (p.unsettled) out.push(`${some(p.unsettled)} could not be confirmed: if ${p.unsettled === 1 ? 'it was' : 'they were'} saved, the map shows ${p.unsettled === 1 ? 'it' : 'them'} when you open it again.`);
