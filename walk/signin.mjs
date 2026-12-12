@@ -523,7 +523,7 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     await page.waitForSelector('.status-page, .maps-part', { timeout: 15_000 });
     await page.waitForFunction(() => document.querySelector('.maps-part .empty, main .note'), null, { timeout: 15_000 }).catch(() => {});
     const bare = await page.evaluate(() => ({ maps: document.querySelector('.maps-part .empty')?.textContent ?? null, layouts: document.querySelector('.layouts-part .empty')?.textContent ?? null, press: !!document.querySelector('.layouts-part button.links3d-press') }));
-    check(`${L}: a world of its own with no maps says so in both parts (its Maps what to do, as a writer sees every map) and still offers the press`, bare.maps === 'No maps in this world yet. Make one with New map.' && bare.layouts === 'No layouts you can see.' && bare.press, JSON.stringify(bare));
+    check(`${L}: a world of its own with no maps says so in both parts (its Maps what to do, as a writer sees every map) and still offers the press`, bare.maps === 'No maps in this world yet. Make one with New map.' && bare.layouts === 'No layouts in this world yet. Save one in Atlas, or press Draw one now to see one here.' && bare.press, JSON.stringify(bare));
     // An element no Pin places keeps its line, with the world's maps under it, one press into any.
     await page.evaluate((u) => {
       history.pushState(null, '', u);

@@ -213,7 +213,7 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
 
   // notes1. The world page's head says who is signed in, with Sign out, as the home's does; its Sign
   // out signs out from there.
-  if (!phone) await part('worldhead', async () => {
+  await part('worldhead', async () => {
     const { ctx, page, errors } = await session({ account: 'own' });
     await signInTo(page, OWN_W);
     await page.click('button.back');
@@ -222,6 +222,10 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
       const a = document.querySelector('.world-page .world-head .account');
       return { who: a?.querySelector('.who')?.textContent ?? null, out: a?.querySelector('button.signout')?.textContent ?? null, crumb: !!document.querySelector('.world-page .world-head .crumb a'), top: a ? Math.round(a.getBoundingClientRect().top) : null };
     });
+    if (phone) {
+      const tall = await page.evaluate(() => Math.round(document.querySelector('.world-page .world-head button.signout')?.getBoundingClientRect().height ?? 0));
+      check(L('on a phone the world page’s Sign out is 44 px tall or more'), tall >= 44, `${tall} px`);
+    }
     check(L('the world page’s head says "Signed in as …" with Sign out, as the home does'), /^Signed in as \S+/.test(head.who ?? '') && head.out === 'Sign out' && head.crumb && head.top !== null && head.top < 120, JSON.stringify(head));
     await page.click('.world-page .world-head button.signout');
     const out = await until(page, () => !window.__mapper?.signedIn && !!document.querySelector('.home-head'), null, 15_000);
@@ -285,6 +289,24 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     for (let i = 0; i < 40 && pinsOf(keel, TEAM_W).length < 2; i++) await sleep(200);
     const saved = pinsOf(keel, TEAM_W).length;
     check(L('the key board’s changes go on saving on the key after the sign-out'), saved === 2 && errors.length === 0, `${saved} pins, ${errors.join(' | ')}`);
+    await ctx.close();
+  });
+
+
+  // A write in flight alone: it finishes on its own, so Sign out asks nothing, and the write lands.
+  if (!phone) await part('signout-inflight', async () => {
+    const { keel, ctx, page, errors } = await session({ account: 'own' });
+    await signInTo(page, OWN_W);
+    await page.waitForSelector('.board-row', { timeout: 10_000 });
+    keel.fault({ on: (r) => r.m === 'POST' && r.path === '/pin/', then: null, delayMs: 2000 });
+    await place(page, 'Ada', 500, 500);
+    await until(page, () => window.__mapper.board?.saving.length === 1);
+    await page.click('button.back');
+    await page.waitForSelector('.world-page .world-head button.signout', { timeout: 10_000 });
+    await page.click('.world-page .world-head button.signout');
+    const asked = await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 1200 }).then(() => true, () => false);
+    const out = await until(page, () => !window.__mapper?.signedIn && !!document.querySelector('.home-head'), null, 15_000);
+    check(L('Sign out with only a write in flight asks nothing, and the write lands before the key goes'), !asked && out && pinsOf(keel, OWN_W).length === 1 && errors.length === 0, JSON.stringify({ asked, out, pins: pinsOf(keel, OWN_W).length }));
     await ctx.close();
   });
 
@@ -410,7 +432,8 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     await page.click('button.signout');
     // A change still waits: Sign out asks first, and Leave goes on with it.
     const askedFirst = await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 3000 }).then(() => true, () => false);
-    check(L('Sign out from the home with changes waiting asks first'), askedFirst);
+    const said = askedFirst ? await page.evaluate(() => document.querySelector('#leave-words')?.textContent ?? '') : '';
+    check(L('Sign out from the home with changes waiting asks first, saying only what it drops'), askedFirst && said === 'A change waiting to be sent is not saved if you sign out.', said);
     if (askedFirst) await page.click('dialog.leave-dialog .leave-go');
     const done = await until(page, (t) => (document.querySelector('.home .said')?.textContent ?? '').includes(t), SIGNED_OUT, 15_000);
     // The home's own reads (its cards' maps) go on meanwhile; the writes and revokes are what is read here.

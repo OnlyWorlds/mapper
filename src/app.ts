@@ -30,7 +30,7 @@ import { Api, asFailure, ENDED_LINE, failureWords, ReadFailure, ReadQueue } from
 import { LostAnswer, WriteClient } from './net/write';
 import { Minter } from './work/mint';
 import { revokeAfter, revokeLeaving, type Ending } from './work/ending';
-import { BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk, NO_MAPS_WRITER_LINE } from './core/board';
+import { BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk, NO_MAPS_WRITER_LINE, noLayoutsWriterWords } from './core/board';
 import { Board, type CreateAttempt, type MapResult } from './work/board';
 import { openHolds } from './net/holds';
 import { button, clear, h, isPhone, typeName } from './ui/dom';
@@ -510,8 +510,12 @@ export class App {
     return h('div', { class: 'account' }, h('span', { class: 'who' }, 'Signed in as ', h('strong', {}, s.username)), button('Sign out', async () => {
       // Changes still waiting on a sign-in's board are asked about first, as Sign in asks. A pasted key's
       // board is not the sign-in's: Sign out does not end it, so it is never asked about here.
+      // Asked only when Sign out would drop something (acts waiting for the PIN or to be sent, or not
+      // yet confirmed): a write already in flight finishes on its own, so alone it asks nothing.
       const b = this.world?.board;
-      if (b && this.boards.has(b) && !(await this.askLeave(true))) return;
+      const p = b?.pending();
+      const drops = !!p && (p.forPin > 0 || p.queued > 0 || p.unsettled > 0);
+      if (b && this.boards.has(b) && drops && !(await this.askLeave(true))) return;
       void this.signOut();
     }, { class: 'signout quiet' }));
   }
@@ -1515,8 +1519,12 @@ export class App {
         }
         if (focusAfter === ul) (ul.children[PART_FOLD]?.querySelector('a, button') as HTMLElement | null)?.focus();
         // A writer sees every map: an empty part says so, and what to do.
-        const writer = part === 'maps' && !!ws.board && !ws.board.off;
-        if (!rs.length && ws.done.has('maps')) ul.append(h('li', { class: 'note empty' }, writer ? NO_MAPS_WRITER_LINE : none));
+        const writer = !!ws.board && !ws.board.off;
+        // Draw one now is offered under an empty Layouts unless the world is past the ceiling.
+        const plan = countPlan(ws.meta.counts?.types as Record<string, unknown> | undefined);
+        const canDraw = !(plan.total !== null && plan.total > COUNT_CEILING);
+        const writerLine = part === 'maps' ? NO_MAPS_WRITER_LINE : noLayoutsWriterWords(canDraw);
+        if (!rs.length && ws.done.has('maps')) ul.append(h('li', { class: 'note empty' }, writer ? writerLine : none));
         count.textContent = ws.done.has('maps') && rs.length ? ` ${rs.length.toLocaleString('en-US')}` : '';
       }
       if (focusAfter) return;

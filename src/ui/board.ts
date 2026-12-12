@@ -270,7 +270,7 @@ export class BoardPanel implements BoardHooks {
     const centre = v.freeCentre();
     if (!centre) return;
     const taken = s.items.flatMap((i) => (i.kind === 'pin' ? [{ x: i.x, y: i.y }] : []));
-    const [x, y] = placeSpot(centre, taken, s.frame, v.pinStep());
+    const [x, y] = placeSpot(centre, taken, s.frame, v.placeStep());
     this.place(r, x, y);
   }
 

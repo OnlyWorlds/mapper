@@ -48,7 +48,10 @@ export const KEYS = {
   CONTRIB: 'ow_w_contrib000000000000000000000000005',
   SEAT: 'ow_w_seat00000000000000000000000000006',
   OWN_E: 'ow_w_owner0000000000000000000000000007',
+  OWN_S: 'ow_w_owner0000000000000000000000000008',
 };
+const SEED_W = bid(4);
+const SEED_PLAN = bid(14);
 export const WORLD_PIN = '2468';
 const CO_PIN = '1357';
 
@@ -73,6 +76,7 @@ export function makeKeel() {
       },
       { id: BN, name: 'Open world', rows: { map: [{ id: PLAN_N, name: 'Open plan', width: 2000, height: 2000 }], character: [{ id: bid(400), name: 'Kai' }] } },
       { id: bid(3), name: 'Empty world', rows: { map: [], character: [{ id: bid(500), name: 'Lu' }] } },
+      { id: bid(4), name: 'Seed world', rows: { map: [{ id: bid(14), name: 'Seed plan', width: 2000, height: 2000 }], character: Array.from({ length: 22 }, (_, i) => ({ id: bid(600 + i), name: `Seed ${i + 1}` })) } },
     ],
     keys: {
       [KEYS.OWN]: { world: BW, scope: 'write', kind: 'owner', role: 'owner', account: 'acc-own' },
@@ -82,6 +86,7 @@ export function makeKeel() {
       [KEYS.CONTRIB]: { world: BW, scope: 'write', kind: 'person', role: 'contributor', account: 'acc-con', membership: 'mem-con' },
       [KEYS.SEAT]: { world: BW, scope: 'write', kind: 'agent', role: 'co_builder', account: 'acc-own', membership: 'mem-seat' },
       [KEYS.OWN_E]: { world: bid(3), scope: 'write', kind: 'owner', role: 'owner', account: 'acc-own' },
+      [KEYS.OWN_S]: { world: bid(4), scope: 'write', kind: 'owner', role: 'owner', account: 'acc-own' },
     },
     accounts: { 'acc-co': { pin: CO_PIN } },
   });
@@ -1074,6 +1079,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await s2.page.click('.key-form .open-pin');
       await s2.page.waitForSelector('.world-page .maps-part .empty', { timeout: 10_000 });
       check(L('notes1: a writer’s empty Maps says "No maps in this world yet. Make one with New map."'), (await text(s2.page, '.maps-part .empty')) === 'No maps in this world yet. Make one with New map.', await text(s2.page, '.maps-part .empty'));
+      check(L('notes2: a writer’s empty Layouts says "No layouts in this world yet." and what makes one'), (await text(s2.page, '.layouts-part .empty')) === 'No layouts in this world yet. Save one in Atlas, or press Draw one now to see one here.', await text(s2.page, '.layouts-part .empty'));
       await s2.ctx.close();
     });
   } else {
@@ -1166,6 +1172,48 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       const small = await page.evaluate(() => [...document.querySelectorAll('.mapview button, .mapview .ow-waymark__mark')].filter((b) => b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden').map((b) => ({ t: (b.textContent || b.getAttribute('aria-label') || '').trim().slice(0, 24), h: Math.round(b.getBoundingClientRect().height) })).filter((b) => b.h < 44));
       check(L('notes1: on a phone every board press is 44 px tall or more'), small.length === 0, JSON.stringify(small));
       await snap('notes1-phone');
+      await ctx.close();
+    });
+
+    // notes2-phone. A tapped press keeps no hover edge; twenty Places each take a finger's press of
+    // their own (one Pin selected, no chooser), all inside the plan.
+    await part('notes2-phone', async () => {
+      const { ctx, page, keel, snap } = await session();
+      await page.goto(`${base}/`);
+      await page.fill('#world-key', KEYS.OWN_S);
+      await page.click('.key-form .open-key');
+      await page.waitForSelector('#world-pin', { state: 'visible', timeout: 10_000 });
+      await page.click('.key-form .open-pin');
+      await page.waitForSelector('.world-page .map-row', { timeout: 10_000 });
+      await openMap(page, SEED_PLAN);
+      await page.locator('.board-toggle').tap();
+      await until(page, () => document.querySelectorAll('.board-row').length >= 20);
+      await sleep(200);
+      const edge = await page.evaluate(() => ({ tapped: getComputedStyle(document.querySelector('.board-toggle')).borderTopColor, rest: getComputedStyle([...document.querySelectorAll('.tools button')].find((b) => b.textContent === 'List')).borderTopColor }));
+      check(L('notes2: on a phone a tapped press keeps no hover edge: Elements looks as an untouched press'), edge.tapped === edge.rest, JSON.stringify(edge));
+      for (let i = 0; i < 20; i++) {
+        await page.locator('.board-row:not(.on-map)').first().tap();
+        await page.locator('.place').tap();
+        await idle(page);
+      }
+      const placed = keel.rows(SEED_W, 'pin').filter((r) => r.map === SEED_PLAN);
+      check(L('notes2: twenty Places, all inside the plan'), placed.length === 20 && placed.every((r) => r.x > 0 && r.x < 2000 && r.y > 0 && r.y < 2000), JSON.stringify(placed.map((r) => [r.x, r.y])));
+      await page.locator('.board-toggle').tap();
+      await sleep(300);
+      const ids = placed.map((r) => `pin:${r.id}`);
+      const bad = [];
+      for (const id of ids) {
+        const p = await page.evaluate((q) => window.__mapper.screenOf(q), id);
+        if (!p) { bad.push({ id, why: 'not on screen' }); continue; }
+        await page.touchscreen.tap(p.x, p.y);
+        await sleep(150);
+        const got = await page.evaluate(() => ({ sel: window.__mapper.selection, many: !!document.querySelector('.card .many') }));
+        if (got.many || got.sel.length !== 1 || got.sel[0] !== id) bad.push({ id: id.slice(-4), sel: got.sel.length, many: got.many });
+        if (await page.locator('.card .close').count()) await page.locator('.card .close').first().tap();
+        await sleep(100);
+      }
+      check(L('notes2: a press on each of the twenty selects that one Pin, never a chooser'), bad.length === 0, JSON.stringify(bad).slice(0, 500));
+      await snap('notes2-place20');
       await ctx.close();
     });
   }

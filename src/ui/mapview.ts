@@ -26,7 +26,7 @@ import { readTheme, Renderer, type Theme } from '../view/render';
 import type { Surface3D } from '../view/three3d';
 import { button, clear, h, isPhone, typeName } from './dom';
 import { makeModes, SLOP, type ModeHost, type ModeName } from './modes';
-import { clampMove, ELEMENTS_TOGGLE, STAYS_LINE, TAKE_OFF, visibleMiddle } from '../core/board';
+import { clampMove, ELEMENTS_TOGGLE, STAYS_LINE, TAKE_OFF, TOUCH_GAP_PX, visibleMiddle } from '../core/board';
 import { PIN_R } from '../view/render';
 
 /**
@@ -656,6 +656,16 @@ export class MapView implements ModeHost {
   /** A Pin's drawn diameter in map units, at the camera now. */
   pinStep(): number {
     return this.camera ? (2 * PIN_R + 2) / this.camera.s : 10;
+  }
+
+  /**
+   * Place's step in map units: a Pin's diameter now, and at least TOUCH_GAP_PX on screen at the
+   * board's fit, so two Pins placed side by side each take a finger's press of their own there.
+   */
+  placeStep(): number {
+    const f = this.scene?.frame;
+    const fit = f ? this.fitCam(f.w, f.h).s : 0;
+    return Math.max(this.pinStep(), fit > 0 ? TOUCH_GAP_PX / fit : 0);
   }
 
   /** The board's state changed (a write queued or answered): the card and the drawing follow. */
