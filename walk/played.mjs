@@ -690,7 +690,7 @@ for (const [vp, opts] of [
     await page.click('.bar button[aria-controls="panel"]');
     const about5 = (await page.locator('.maplist .about').count()) ? await page.locator('.maplist .about').innerText() : '';
     await page.click('.bar button[aria-controls="panel"]');
-    check(`${vp} where the ground is placed, and its height, are said under the List`, about5.includes('About this map') && about5.includes('The map Moppetopia Space Map is placed at 0, 0, at height 750 in 3D.'), about5.slice(0, 300));
+    check(`${vp} where the ground is placed, and its height, are said under the List, headed About this layout`, about5.includes('About this layout') && about5.includes('The map Moppetopia Space Map is placed at 0, 0, at height 750 in 3D.'), about5.slice(0, 300));
     const fits5 = await page.evaluate(() => { const b = document.querySelector('.top .status'); return b ? { sh: b.scrollHeight, ch: b.clientHeight } : null; });
     check(`${vp} every line over the layout is read whole, none cut at the box's edge`, !!fits5 && fits5.sh <= fits5.ch + 1, JSON.stringify(fits5));
     check(`${vp} no buttons for lines on a layout`, (await page.locator('button:has-text("Show links")').count()) === 0);
