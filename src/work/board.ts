@@ -16,7 +16,7 @@
 // again. New map is never held: its 401 wrote nothing, so its form asks for the PIN in place.
 import { fieldLabel, OwApiError, OwPreconditionFailedError, OwProposedError } from '@onlyworlds/sdk';
 import {
-  clampDrop, holderGoneWords, LINK_PROPOSAL_LINE, madeGoneWords, madeMapGoneWords, madeNotPlacedWords, notMadeWords, oldGoneWords, otherGoneWords, relationMadeWords, sketchesDroppedWords, staysWords, tooManyLinksWords, type Sketch,
+  clampDrop, holderGoneWords, madeAtHomeWords, LINK_PROPOSAL_LINE, madeGoneWords, madeMapGoneWords, madeNotPlacedWords, notMadeWords, oldGoneWords, otherGoneWords, relationMadeWords, sketchesDroppedWords, staysWords, tooManyLinksWords, type Sketch,
   elementGoneWords, elsewhereWords, goneWords, KEY_NOT_MADE_LINE, KEY_REFUSED_LINE, keyWords, leftWords, MAP_LOST_LINE, mapNeedsPinWords, mapGoneWords, NO_NAME, NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PAGE_ERROR_LINE,
   PIN_ASK_LINE, pinCancelledWords, PIN_PERSON_ASK_LINE, PIN_REQUIRED_LINE, PIN_WRONG_LINE, pinWallWords, PROPOSAL_LINE, refusalWords, SIGN_IN_AGAIN_LINE, undoAllowed, UndoStack, type NotDone, type UndoEntry,
 } from '../core/board';
@@ -57,6 +57,8 @@ export interface BoardOptions {
   askFirst?: boolean;
   /** The board's tools are off from the start, with this line (a sign-in whose account has no PIN). */
   off?: string | null;
+  /** The world's name, for words said away from it (a promote cut short, said at the home). */
+  worldName?: string;
   /** The tools went off (the mint answered `pin_required`): the page draws the map again without them. */
   onOff?: (line: string) => void;
   /**
@@ -190,7 +192,16 @@ export class Board {
   /** Maps the board knows are gone (a refusal named them): a promote there sends nothing. */
   readonly mapsGone = new Set<string>();
   /** A promote's element made but not placed: its words, and where Place it puts it (none after a sign-out or a Map gone). */
-  madeLine: { words: string; mapId: string; place: { mapId: string; el: { id: string; type: string; name: string }; x: number; y: number } | null } | null = null;
+  madeLine: {
+    words: string;
+    mapId: string;
+    place: { mapId: string; el: { id: string; type: string; name: string }; x: number; y: number } | null;
+    /** The element's name, and whether its Map is gone: the home says it in words of its own. */
+    name: string;
+    mapGone: boolean;
+    /** Set by the sign-in's end (a step 2 dropped by it, or an element landing after it). */
+    byEnd: boolean;
+  } | null = null;
   private madeShown = false;
   /** Each Leave answered: a promote whose element lands after one queues no Pin (what was not sent is dropped). */
   private left = 0;
@@ -1033,9 +1044,9 @@ export class Board {
       this.sketches.set(mapId, [...(this.sketches.get(mapId) ?? []), sketch]);
     };
     /** The element is in the world and not on this map: the disc leaves, the line says so. */
-    const madeNotPlaced = (words: string, place: boolean) => {
+    const madeNotPlaced = (words: string, place: boolean, mapGone = false) => {
       this.done(pinId);
-      this.madeLine = { words, mapId, place: place ? { mapId, el, x, y } : null };
+      this.madeLine = { words, mapId, place: place ? { mapId, el, x, y } : null, name, mapGone, byEnd: this.endedLine !== null };
       this.madeShown = false;
     };
 
@@ -1057,7 +1068,7 @@ export class Board {
         const e = got.refused;
         if ((e instanceof OwApiError && e.code === 'invalid_link' && e.param === 'map') || isApi(e, 404) || isApi(e, 410)) {
           const n = this.mapGone(mapId);
-          madeNotPlaced(madeMapGoneWords(name), false);
+          madeNotPlaced(madeMapGoneWords(name), false, true);
           if (n) this.say(sketchesDroppedWords(n, 'gone'));
           return;
         }
@@ -1082,12 +1093,15 @@ export class Board {
         if (seq !== null) this.ownSeq.set(elId, seq);
         this.draftBodies.delete(elId);
         this.busy.delete(elId);
-        if (this.mapsGone.has(mapId)) return madeNotPlaced(madeMapGoneWords(name), false);
+        if (this.mapsGone.has(mapId)) {
+          madeNotPlaced(madeMapGoneWords(name), false, true);
+          if (this.endedLine !== null) this.o.onMadeAfterEnd?.(this.homeLine()!);
+          return;
+        }
         // Landed after the sign-in ended: no Pin is sent, and the page (now the home) is told.
         if (this.endedLine !== null) {
-          const words = madeNotPlacedWords(name, true);
-          madeNotPlaced(words, false);
-          this.o.onMadeAfterEnd?.(words);
+          madeNotPlaced(madeNotPlacedWords(name, true), false);
+          this.o.onMadeAfterEnd?.(this.homeLine()!);
           return;
         }
         // Landed after a Leave: the element stays made and unplaced; its Pin was never queued, so it is not sent.
@@ -1118,6 +1132,16 @@ export class Board {
       run: async () => settle1(await this.create(type, a1)),
     });
     return true;
+  }
+
+  /**
+   * The made line as the home says it after a sign-out or the key's end: only a line the end set, or one
+   * the person has not yet seen on the board (one they saw there is not said again), naming the world.
+   */
+  homeLine(): string | null {
+    const m = this.madeLine;
+    if (!m || (this.madeShown && !m.byEnd)) return null;
+    return madeAtHomeWords(m.name, this.o.worldName ?? 'your world', m.mapGone);
   }
 
   /** Place it: a promote's element made but not placed, placed at the sketch's old place (its own act). */

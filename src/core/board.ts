@@ -472,6 +472,16 @@ export function madeMapGoneWords(name: string): string {
   return `${name} was made, but this map is no longer in the world.`;
 }
 
+/**
+ * A promote cut short, said at the home (no map stands there, and the sign-in may hold several worlds):
+ * the world named, and only what a signed-out person can do.
+ */
+export function madeAtHomeWords(name: string, world: string, mapGone = false): string {
+  return mapGone
+    ? `${name} was made in ${world}, but its map is no longer in the world.`
+    : `${name} was made in ${world}, but not placed on its map. Sign in again to place it.`;
+}
+
 /** Undo of a promote took back the Pin only. */
 export function staysWords(name: string): string {
   return `${name} stays in the world. Take it out of the world in Atlas.`;

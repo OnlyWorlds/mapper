@@ -145,7 +145,7 @@ describe('a sketch made an element, then placed', () => {
     expect(store.get(made.id)).toBeTruthy();
     expect(board.sketchCount()).toBe(0);
     expect(board.drafts.size).toBe(0);
-    expect(board.madeLine).toEqual({ words: madeNotPlacedWords('Wren'), mapId: MAP, place: { mapId: MAP, el: { id: made.id, type: 'character', name: 'Wren' }, x: 640, y: 480 } });
+    expect(board.madeLine).toMatchObject({ words: madeNotPlacedWords('Wren'), mapId: MAP, place: { mapId: MAP, el: { id: made.id, type: 'character', name: 'Wren' }, x: 640, y: 480 } });
     expect(board.undoTop).toBeNull();
     const id = board.placeMade();
     await idle();
@@ -159,7 +159,7 @@ describe('a sketch made an element, then placed', () => {
     keel.fault({ on: (r) => r.m === 'POST' && r.path === '/pin/', then: () => (keel.deleteDirect(W, 'map', MAP), null) });
     board.promote(MAP, k.id, 'character', FRAME);
     await idle();
-    expect(board.madeLine).toEqual({ words: madeMapGoneWords('Wren'), mapId: MAP, place: null });
+    expect(board.madeLine).toMatchObject({ words: madeMapGoneWords('Wren'), mapId: MAP, place: null, mapGone: true });
     expect(board.mapsGone.has(MAP)).toBe(true);
     expect(board.sketchCount()).toBe(0);
   });
@@ -207,7 +207,7 @@ describe('a sketch made an element, then placed', () => {
 describe('a promote cut short', () => {
   it('a sign-out while the element is on the wire: no Pin is sent, and the late words reach the page', async () => {
     const late: string[] = [];
-    const { board, keel } = setup({ opts: { onMadeAfterEnd: (w) => late.push(w) } });
+    const { board, keel } = setup({ opts: { onMadeAfterEnd: (w) => late.push(w), worldName: 'Saltmere' } });
     keel.fault({ on: (r) => r.m === 'POST' && r.path === '/character/', then: null, delayMs: 100 });
     const k = board.addSketch(MAP, 'Wren', 10, 10)!;
     board.promote(MAP, k.id, 'character', FRAME);
@@ -217,8 +217,29 @@ describe('a promote cut short', () => {
     await new Promise((r) => setTimeout(r, 150));
     expect(keel.rows(W, 'character').filter((r) => r.name === 'Wren')).toHaveLength(1);
     expect(keel.rows(W, 'pin')).toHaveLength(0);
-    expect(late).toEqual([madeNotPlacedWords('Wren', true)]);
-    expect(board.madeLine).toEqual({ words: madeNotPlacedWords('Wren', true), mapId: MAP, place: null });
+    expect(late).toEqual(['Wren was made in Saltmere, but not placed on its map. Sign in again to place it.']);
+    expect(board.madeLine).toMatchObject({ words: madeNotPlacedWords('Wren', true), mapId: MAP, place: null, byEnd: true });
+    expect(board.homeLine()).toBe(late[0]);
+  });
+  it('the home says a made line the end set, or one not yet seen; never one the board showed, never its list words', async () => {
+    const { board, keel, idle } = setup({ opts: { worldName: 'Saltmere' } });
+    keel.fault({ on: (r) => r.m === 'POST' && r.path === '/pin/', then: { status: 400, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: { code: 'invalid_request', message: 'No.' } }) } });
+    const k = board.addSketch(MAP, 'Wren', 10, 10)!;
+    board.promote(MAP, k.id, 'character', FRAME);
+    await idle();
+    // Not yet seen on the board: the home says it, in its own words, naming the world.
+    expect(board.homeLine()).toBe('Wren was made in Saltmere, but not placed on its map. Sign in again to place it.');
+    board.madeSeen();
+    board.open();
+    expect(board.madeLine).toBeNull();
+    // A second one, seen on the board before the end: not said again at the home.
+    keel.fault({ on: (r) => r.m === 'POST' && r.path === '/pin/', then: { status: 400, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: { code: 'invalid_request', message: 'No.' } }) } });
+    const k2 = board.addSketch(MAP, 'Gull', 10, 10)!;
+    board.promote(MAP, k2.id, 'character', FRAME);
+    await idle();
+    board.madeSeen();
+    board.end('Sign in again to keep placing.');
+    expect(board.homeLine()).toBeNull();
   });
   it('a sign-out with the promote queued: the sketch comes back before the sketches are counted', async () => {
     const { board, keel } = setup();

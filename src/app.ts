@@ -96,6 +96,11 @@ interface WorldState {
   dropped?: string | null;
 }
 
+/** A sign-out drops something: acts waiting for the PIN or to be sent, creates not yet confirmed, or sketches. */
+function dropsSomething(p: { forPin: number; queued: number; unsettled: number; sketches: number }): boolean {
+  return p.forPin > 0 || p.queued > 0 || p.unsettled > 0 || p.sketches > 0;
+}
+
 const HOME: Address = { world: null, type: null, element: null, map: null, at: null, measure: false };
 
 /** The line while a 429 is waited out: a visitor's budget, or the account's. */
@@ -172,6 +177,20 @@ export class App {
   private leaving = false;
   /** Stops the watch on the key's end. */
   private expiry: (() => void) | null = null;
+  /** What a sign-out would drop, summed over every board of the sign-in (a write in flight finishes on its own). */
+  private signOutDrops(): { inFlight: boolean; forPin: number; queued: number; unsettled: number; sketches: number } {
+    const sum = { inFlight: false, forPin: 0, queued: 0, unsettled: 0, sketches: 0 };
+    for (const b of this.boards) {
+      const p = b.pending();
+      sum.inFlight ||= p.inFlight;
+      sum.forPin += p.forPin;
+      sum.queued += p.queued;
+      sum.unsettled += p.unsettled;
+      sum.sketches += b.sketchCount();
+    }
+    return sum;
+  }
+
   /** Sketches dropped by the last sign-out or end of a sign-in, said with its line. */
   private sketchesDropped = 0;
   /** A promote's element made but not placed when the sign-in went: said with its line. */
@@ -280,7 +299,9 @@ export class App {
    */
   private askLeave(signOut = false): Promise<boolean> {
     const board = this.world?.board;
-    if (!board?.holdsOnLeave) return Promise.resolve(true);
+    // Sign out says what it drops across every board of the sign-in; Leave, what this world's board holds.
+    const what = signOut ? this.signOutDrops() : board ? { ...board.pending(), sketches: board.sketchCount() } : null;
+    if (!what || (signOut ? !dropsSomething(what) : !board?.holdsOnLeave)) return Promise.resolve(true);
     if (this.asking) return this.asking;
     this.asking = new Promise<boolean>((done) => {
       const d = h('dialog', { class: 'leave-dialog', 'aria-labelledby': 'leave-words' });
@@ -289,13 +310,13 @@ export class App {
         d.remove();
         this.asking = null;
         if (leave) {
-          if (!signOut) board.abandon();
+          if (!signOut) board?.abandon();
           this.leaveAnswered = true;
         } else this.backToShown();
         done(leave);
       };
       const stay = button('Stay', () => end(false), { class: 'leave-stay' });
-      d.append(h('p', { id: 'leave-words' }, leaveWords({ ...board.pending(), sketches: board.sketchCount() }, signOut ? 'sign out' : 'leave')), h('p', { class: 'leave-presses' }, stay, ' ', button(signOut ? 'Sign out' : 'Leave', () => end(true), { class: 'leave-go' })));
+      d.append(h('p', { id: 'leave-words' }, leaveWords(what, signOut ? 'sign out' : 'leave')), h('p', { class: 'leave-presses' }, stay, ' ', button(signOut ? 'Sign out' : 'Leave', () => end(true), { class: 'leave-go' })));
       d.addEventListener('cancel', (e) => {
         e.preventDefault();
         end(false);
@@ -412,7 +433,10 @@ export class App {
     // this sign-in's worlds go with it (the world read on the token is forgotten below), and a promote cut
     // short says its element was made but not placed.
     this.sketchesDropped = boards.reduce((n, b) => n + b.sketchCount(), 0);
-    this.madeDropped = boards.flatMap((b) => (b.madeLine ? [b.madeLine.words] : []));
+    this.madeDropped = boards.flatMap((b) => {
+      const w = b.homeLine();
+      return w ? [w] : [];
+    });
     this.boards.clear();
     const minter = this.minter;
     this.minter = null;
@@ -557,10 +581,8 @@ export class App {
       // Asked only when Sign out would drop something (acts waiting for the PIN or to be sent, or not
       // yet confirmed, and sketches, which a sign-out drops): a write already in flight finishes on its
       // own, so alone it asks nothing.
-      const b = this.world?.board;
-      const p = b?.pending();
-      const drops = !!p && (p.forPin > 0 || p.queued > 0 || p.unsettled > 0 || b!.sketchCount() > 0);
-      if (b && this.boards.has(b) && drops && !(await this.askLeave(true))) return;
+      // Over every board of the sign-in, not only the world on screen: a sign-out ends them all.
+      if (dropsSomething(this.signOutDrops()) && !(await this.askLeave(true))) return;
       void this.signOut();
     }, { class: 'signout quiet' }));
   }
@@ -1341,6 +1363,7 @@ export class App {
         askFirst: person,
         off: person && this.pinRequired ? PIN_REQUIRED_LINE : null,
         onMadeAfterEnd: (words) => this.lateLine(words),
+        worldName: meta.name,
         onOff: () => {
           // The account has no PIN of its own: every co-builder board of this sign-in stays off.
           if (person && this.minter === minter) this.pinRequired = true;

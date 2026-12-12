@@ -477,6 +477,31 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     await ctx.close();
   });
 
+  // signout-other. Sign out asks about every board of the sign-in, not only the world on screen: a
+  // create left unconfirmed on Saltmere's board is asked about from another world's page.
+  if (!phone) await part('signout-other', async () => {
+    const { keel, ctx, page, errors } = await session({ account: 'own' });
+    await signInTo(page, OWN_W);
+    await page.waitForSelector('.board-row', { timeout: 10_000 });
+    keel.fault({ on: (r) => r.m === 'POST' && r.path === '/pin/', then: 'lose' });
+    keel.fault({ on: (r) => r.m === 'GET' && r.path.startsWith('/pin/'), then: 'drop' });
+    await place(page, 'Ada', 500, 500);
+    await until(page, () => window.__mapper.board?.unsettled === 1, null, 15_000);
+    await toHome(page);
+    await page.click(`.mine .world-card[data-world="${PIN_W}"] a.wc-link`);
+    if (await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 3000 }).then(() => true, () => false)) await page.click('dialog.leave-dialog .leave-go');
+    await page.waitForSelector('.world-page .world-head button.signout', { timeout: 10_000 });
+    await page.click('.world-page .world-head button.signout');
+    const asked = await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 3000 }).then(() => true, () => false);
+    const words = asked ? await text(page, '#leave-words') : null;
+    check(L('Sign out from another world’s page asks about a change left unconfirmed on the first world’s board'), asked && words === 'A change could not be confirmed: if it was saved, the map shows it when you open it again.', JSON.stringify({ asked, words }));
+    if (asked) await page.click('dialog.leave-dialog .leave-go');
+    const out = await until(page, (t) => (document.querySelector('.home .said')?.textContent ?? '').includes(t), SIGNED_OUT, 15_000);
+    check(L('and then signs out'), out, await text(page, '.home .said'));
+    check(L('no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
+    await ctx.close();
+  });
+
   // promote-out. A sketch made an element, signed out while the element is on the wire: the element is
   // made, its Pin never sent, and the home says it was made but not placed.
   if (!phone) await part('promote-out', async () => {
@@ -498,7 +523,7 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     await toHome(page);
     await page.click('button.signout');
     if (await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 3000 }).then(() => true, () => false)) await page.click('dialog.leave-dialog .leave-go');
-    const said = await until(page, (t) => (document.querySelector('.home .said')?.textContent ?? '').includes(t), 'Wren was made, but not placed on this map. Sign in again to place it.', 15_000);
+    const said = await until(page, (t) => (document.querySelector('.home .said')?.textContent ?? '').includes(t), 'Wren was made in Saltmere, but not placed on its map. Sign in again to place it.', 15_000);
     const wren = keel.rows(OWN_W, 'character').filter((r) => r.name === 'Wren');
     check(L('signed out while a promote’s element is on the wire: the element made, its Pin never sent, the home says so'), said && wren.length === 1 && !pinsOf(keel, OWN_W).some((p) => p.element_id === wren[0]?.id), `${await text(page, '.home .said')} / ${wren.length} made, ${pinsOf(keel, OWN_W).length} pins`);
     check(L('no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
