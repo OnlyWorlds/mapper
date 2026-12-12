@@ -340,7 +340,22 @@ button.quiet.danger:hover, button.quiet.danger:focus-visible { color: var(--erro
 @media (max-width: 640px) {
   .board-rows { max-height: 28vh; }
   .board-bar .saves span { font-size: 0.8rem; }
+  /* The board on a phone: the map's name on a line of its own under the presses, whole, so two maps
+     are told apart; and every press sized for a finger, 44 px tall. */
+  .mapview.board .bar { flex-wrap: wrap; }
+  .mapview.board .titles { order: 3; flex: 1 1 100%; }
+  .mapview.board .map-name { -webkit-line-clamp: 3; line-clamp: 3; }
+  .mapview.board .tools { margin-left: auto; }
+  .mapview.board button, .mapview.board .ow-waymark__mark, .new-map button, .pin-step button { min-height: 44px; }
+  .mapview.board button.quiet { min-height: 44px; padding-top: 0.5rem; padding-bottom: 0.5rem; }
+  .board-bar .saves button.undo { min-height: 44px; }
 }
+/* A plan's row on a world page: the home's ring where a picture's small copy stands. */
+.row-thumb .wring { position: absolute; inset: 0; margin: auto; width: 34px; height: 34px; font-size: 15px; }
+/* A world page signed in: the way home at the left, who is signed in and Sign out at the right. */
+.world-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 1rem; }
+.world-head .crumb { margin: 0; }
+.world-head .account { display: flex; align-items: center; gap: 0.4rem; }
 
 /* Leaving a world whose board is still saving: the page's own dialog, Stay first. */
 .leave-dialog { max-width: 28rem; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem 1rem; }

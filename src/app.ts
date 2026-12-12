@@ -30,11 +30,11 @@ import { Api, asFailure, ENDED_LINE, failureWords, ReadFailure, ReadQueue } from
 import { LostAnswer, WriteClient } from './net/write';
 import { Minter } from './work/mint';
 import { revokeAfter, revokeLeaving, type Ending } from './work/ending';
-import { BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk } from './core/board';
+import { BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk, NO_MAPS_WRITER_LINE } from './core/board';
 import { Board, type CreateAttempt, type MapResult } from './work/board';
 import { openHolds } from './net/holds';
 import { button, clear, h, isPhone, typeName } from './ui/dom';
-import { worldCard, type WorldCardParts } from './ui/home';
+import { initial, worldCard, type WorldCardParts } from './ui/home';
 import { LayoutFailure, layOutOffPage } from './ui/layout-worker';
 import { MapView, type MapStatus } from './ui/mapview';
 import { BoardPanel } from './ui/board';
@@ -103,10 +103,12 @@ const waitWords = (reader: Reader, n: number) =>
 const SIGN_IN_HINT = 'Signed in, the mapper reads your worlds, and can make a key to save maps in a world you own or build. It makes that key at your first change in the world, and removes it when you sign out. Your sign-in is kept in this page’s memory. It is removed when you sign out, and ends by itself before six hours are up. A reload asks you to sign in again.';
 /** The key's end: the board removed its key and the token, ten minutes before keel would end the token. */
 const KEY_END_LINE = 'Your sign-in ended, so the mapper signed you out. Sign in again to go on.';
-const KEY_HINT = 'Make a world key on onlyworlds.com, on the world’s page. A read key (ow_r_) reads. A write key (ow_w_) from a world’s owner or a co-builder can also place pins on its plan maps; it asks for a PIN where the world has one. The key stays in this page while it is open and is never stored: a reload asks for it again.';
-const PIN_OWNER_HINT = 'Leave it empty if the world has no PIN. If it has one, the mapper asks for it at the first save.';
+const KEY_HINT = 'Make a world key on onlyworlds.com, on the world’s page. A read key (ow_r_) reads. A write key (ow_w_) from a world’s owner or a co-builder can also place pins on its plan maps, with the OnlyWorlds PIN it asks for. The key stays in this page while it is open and is never stored: a reload asks for it again.';
+/** Under the List, once an element marked hidden is drawn. */
+const HIDDEN_LINE = 'Elements marked hidden are drawn as pins without links, as the OnlyWorlds graph rules have it.';
+const PIN_OWNER_HINT = 'Left empty, the mapper asks for it at the first save that needs it.';
 const PIN_PERSON_HINT = 'This is a co-builder’s key. Saving needs your own OnlyWorlds PIN, the one for your account.';
-const WRITER_NOTE = 'This is a write key. On a plan map, your changes save to the world. Keep the key private, and the PIN if the world has one.';
+const WRITER_NOTE = 'This is a write key. On a plan map, your changes save to the world. Keep the key and the PIN private.';
 const NOT_WRITER_NOTE = 'This write key cannot place pins in this world: only its owner and its co-builders can. The maps here are read only.';
 const UNCHECKED_NOTE = 'This write key could not be checked, so the maps here are read only. Paste it again to try once more.';
 const SIGNED_OUT_LINE ='Signed out, and the sign-in is removed from your OnlyWorlds account. On a shared computer, sign out of onlyworlds.com too: until you do, the next Sign in here goes straight through.';
@@ -500,6 +502,12 @@ export class App {
     else void this.route();
   }
 
+  /** Who is signed in, with Sign out: the home's head and a world page's say it alike. */
+  private accountBox(): HTMLElement {
+    const s = this.session!;
+    return h('div', { class: 'account' }, h('span', { class: 'who' }, 'Signed in as ', h('strong', {}, s.username)), button('Sign out', () => void this.signOut(), { class: 'signout quiet' }));
+  }
+
   /** Sign in with OnlyWorlds, offered only on the registered origin and only when signed out. */
   private signInButton(said: HTMLElement): HTMLElement | null {
     if (this.session || !canSignIn()) return null;
@@ -612,7 +620,7 @@ export class App {
     going.hidden = true;
     const signIn = this.signInButton(going);
     const right = s
-      ? h('div', { class: 'account' }, h('span', { class: 'who' }, 'Signed in as ', h('strong', {}, s.username)), button('Sign out', () => void this.signOut(), { class: 'signout quiet' }))
+      ? this.accountBox()
       : h('div', { class: 'account' }, signIn ?? h('span', { class: 'where-signin' }, 'Sign-in works on ', h('a', { href: 'https://maps.onlyworlds.com' }, 'maps.onlyworlds.com')));
     const head = h('header', { class: 'home-head' },
       h('h1', {}, 'OnlyWorlds mapper'),
@@ -1007,9 +1015,25 @@ export class App {
     const say = (text: string | null, extra?: Node) => {
       clear(msg);
       msg.hidden = !text;
+      if (pending) reveal();
       if (!text) return;
       msg.append(text);
       if (extra) msg.append(' ', extra);
+      if (pending) reveal();
+    };
+    /**
+     * The PIN step in view: its field, its press and the line under it (an error included) inside the
+     * window, or the part a phone's keyboard leaves, scrolled only as far as needed and never past the
+     * step's own top.
+     */
+    const reveal = () => {
+      if (pinBox.hidden) return;
+      const vh = window.visualViewport?.height ?? window.innerHeight;
+      const m = 12;
+      const top = pinBox.getBoundingClientRect().top;
+      const bottom = Math.max(pinBox.getBoundingClientRect().bottom, msg.hidden ? 0 : msg.getBoundingClientRect().bottom);
+      const by = Math.min(bottom - (vh - m), top - m);
+      if (bottom > vh - m && by > 0) window.scrollBy(0, by);
     };
     /** A write key that may place pins, waiting for its PIN. */
     let pending: { key: string; meta: OwWorldMeta; me: OwMe; kind: string } | null = null;
@@ -1071,7 +1095,8 @@ export class App {
       pinHint.textContent = person ? PIN_PERSON_HINT : PIN_OWNER_HINT;
       pinBox.hidden = false;
       say(null);
-      pinInput.focus();
+      pinInput.focus({ preventScroll: true });
+      reveal();
     };
     const submitPin = async () => {
       const p = pending;
@@ -1227,6 +1252,7 @@ export class App {
         refused: this.refusedFor(person ? 'signin:person' : `signin:${id}`),
         pin: null,
         person,
+        signedIn: true,
         askFirst: person,
         off: person && this.pinRequired ? PIN_REQUIRED_LINE : null,
         onOff: () => {
@@ -1350,6 +1376,8 @@ export class App {
     else {
       const box = h('span', { class: 'row-thumb', 'aria-hidden': 'true' });
       const small = r.kind === 'picture' ? smallPicture(r.picture) : null;
+      // A plan has no picture: the home's ring with its letter, never an empty tile.
+      if (r.kind === 'plan') box.append(h('span', { class: 'wring' }, initial(r.name)));
       if (small) {
         const img = h('img', { alt: '', loading: 'lazy', decoding: 'async', width: '480', height: '270', draggable: 'false' });
         img.addEventListener('error', () => img.remove(), { once: true });
@@ -1394,8 +1422,9 @@ export class App {
       top: row ? row.getBoundingClientRect().top : null,
       draw: !row,
     } });
+    const crumb = h('p', { class: 'crumb' }, this.link('OnlyWorlds mapper', { ...HOME, sort: this.homeSort === 'maps' ? 'maps' : null }));
     const section = h('section', { class: 'intro world-page column' },
-      h('p', { class: 'crumb' }, this.link('OnlyWorlds mapper', { ...HOME, sort: this.homeSort === 'maps' ? 'maps' : null })),
+      this.session ? h('div', { class: 'world-head' }, crumb, this.accountBox()) : crumb,
       this.worldHeading(ws),
       this.readerNote(ws),
       this.keyNote && ws.reader === 'key' ? h('p', { class: 'note' }, this.keyNote) : null,
@@ -1459,7 +1488,9 @@ export class App {
           ul.append(h('li', { class: 'part-more' }, button(`All ${rs.length.toLocaleString('en-US')} ${what}`, () => { open.add(ul); draw(ul); }, { class: 'more' })));
         }
         if (focusAfter === ul) (ul.children[PART_FOLD]?.querySelector('a, button') as HTMLElement | null)?.focus();
-        if (!rs.length && ws.done.has('maps')) ul.append(h('li', { class: 'note empty' }, none));
+        // A writer sees every map: an empty part says so, and what to do.
+        const writer = part === 'maps' && !!ws.board && !ws.board.off;
+        if (!rs.length && ws.done.has('maps')) ul.append(h('li', { class: 'note empty' }, writer ? NO_MAPS_WRITER_LINE : none));
         count.textContent = ws.done.has('maps') && rs.length ? ` ${rs.length.toLocaleString('en-US')}` : '';
       }
       if (focusAfter) return;
@@ -1569,6 +1600,9 @@ export class App {
       };
       const showAsk = (text: string | null, error: string | null = null, checking = false) => {
         ask.hidden = text === null;
+        // While the PIN is asked, its own press and Cancel are the form's: one boxed press, one way out.
+        make.hidden = text !== null;
+        cancel.hidden = text !== null;
         if (text === null) return;
         if (askLabel.textContent !== text) askLabel.textContent = text;
         askError.textContent = error ?? '';
@@ -2145,7 +2179,6 @@ export class App {
     }
     if (reading.pictureRefused) notes.push('This map names a picture that is not on a secure (https) address, so it is not drawn.');
     if (!element && reading.kind === 'plan' && ws.board?.off) notes.push(ws.board.off);
-    if (ws.reader !== 'public') notes.push('Elements marked hidden are drawn as pins without links, as the OnlyWorlds graph rules have it.');
 
     let pictureSize: { w: number; h: number } | null = null;
     const host = {
@@ -2280,6 +2313,16 @@ export class App {
         const scene: Scene = build({ slice, reading, ground, rung: ws.rung, complete, pictureSize, versionOf: (id) => ws.store.version(id) }, ws.graphs);
         mv.setScene(scene);
         panel?.render();
+        // Said only when an element marked hidden is drawn, and then under the List, in About.
+        // An element placed here is known by the list's row until its body is read with the map.
+        const listedHidden = new Set([...ws.lists.values()].flat().filter((r) => r.hidden === true).map((r) => r.id));
+        const hid = ws.reader !== 'public' && [...scene.byElement.keys()].some((el) => this.infoOf(ws, el).hidden || listedHidden.has(el));
+        const at = about.indexOf(HIDDEN_LINE);
+        if (hid !== at >= 0) {
+          if (hid) about.push(HIDDEN_LINE);
+          else about.splice(at, 1);
+          push();
+        }
         if (scene.complete && !countStarted && counted(reading.layout)) {
           countStarted = true;
           runCount(scene.placed).catch((err) => console.error(err));

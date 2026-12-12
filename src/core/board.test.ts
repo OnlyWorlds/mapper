@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   droppedWords, isSignedInWriter, KEY_REFUSED_LINE, keyWords, PIN_REQUIRED_LINE, signedInPerson,
-  clampDrop, clampMove, elementGoneWords, elsewhereWords, goneWords, isWriter, mapGoneWords, needsOwnPin, pinWallWords, refusalWords, leaveWords, stayDelta, formAsk, leftWords, placeSpot, roundXY, undoAllowed, UndoStack, UNDO_MAX, undoWords, withDrafts,
+  clampDrop, clampMove, elementGoneWords, elsewhereWords, goneWords, isWriter, mapGoneWords, needsOwnPin, pinWallWords, refusalWords, leaveWords, stayDelta, formAsk, leftWords, placeSpot, roundXY, undoAllowed, UndoStack, UNDO_MAX, undoWords, withDrafts, mapNeedsPinWords, pinCancelledWords, PIN_ASK_LINE, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_WRONG_LINE, STAYS_LINE, visibleMiddle,
 } from './board';
 import type { Slice } from './slice';
 import { WorldStore } from './store';
@@ -132,8 +132,37 @@ describe('Undo: ownSeq and the refusal', () => {
     expect(u.entries().every((e) => e.pin === 'b')).toBe(true);
   });
   it('words', () => {
-    expect(undoWords({ act: 'move', name: 'Ada' })).toBe('Undo moving Ada');
+    expect(undoWords({ act: 'move', name: 'Host C', from: { x: 1000, y: 2000 } })).toBe('Undo moving Host C back to 1000, 2000');
     expect(undoWords({ act: 'place', name: 'Ada' })).toBe('Undo placing Ada');
+  });
+});
+
+describe('the PIN, one name per road', () => {
+  it('an owner’s pasted key: the OnlyWorlds PIN of the world’s owner, if one is set', () => {
+    expect(PIN_OWNER_LABEL).toBe('The OnlyWorlds PIN of the world’s owner, if one is set');
+    expect(PIN_ASK_LINE).toBe('Type the OnlyWorlds PIN of the world’s owner to save changes.');
+    expect(pinCancelledWords(false)).toBe('The changes waiting were not saved: saving them needs the OnlyWorlds PIN of the world’s owner.');
+    expect(mapNeedsPinWords(false)).toBe('The map was not made: saving it needs the OnlyWorlds PIN of the world’s owner.');
+  });
+  it('signed in, or a co-builder’s key: your OnlyWorlds PIN', () => {
+    expect(PIN_PERSON_ASK_LINE).toBe('Type your OnlyWorlds PIN to save changes in this world.');
+    expect(pinCancelledWords(true)).toBe('The changes waiting were not saved: saving them needs your OnlyWorlds PIN.');
+    expect(mapNeedsPinWords(true)).toBe('The map was not made: saving it needs your OnlyWorlds PIN.');
+  });
+  it('a wrong one says what to do', () => expect(PIN_WRONG_LINE).toBe('That PIN is not right. Type it again.'));
+  it('a take off says its cost', () => expect(STAYS_LINE).toBe('The element stays in the world. This cannot be undone.'));
+});
+
+describe('Place’s middle: the part of the plan in view', () => {
+  // A phone: 390 wide; the bar to y 120, the sheet from y 420; the plan drawn from y 300 to 690.
+  it('is the middle of the plan’s part above the sheet, not of the free part', () => {
+    expect(visibleMiddle([0, 120, 390, 420], [0, 690, 390, 300], 10)).toEqual([195, 360]);
+  });
+  it('stays a Pin’s radius inside the plan', () => {
+    expect(visibleMiddle([0, 120, 390, 305], [0, 690, 390, 300], 10)).toEqual([195, 310]);
+  });
+  it('is the plan’s own middle when none of it is in view', () => {
+    expect(visibleMiddle([0, 0, 390, 200], [0, 690, 390, 300], 10)).toEqual([195, 495]);
   });
 });
 

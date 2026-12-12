@@ -16,8 +16,8 @@
 // again. New map is never held: its 401 wrote nothing, so its form asks for the PIN in place.
 import { OwApiError, OwPreconditionFailedError, OwProposedError } from '@onlyworlds/sdk';
 import {
-  elementGoneWords, elsewhereWords, goneWords, KEY_NOT_MADE_LINE, KEY_REFUSED_LINE, keyWords, leftWords, MAP_LOST_LINE, MAP_NEEDS_PIN_LINE, mapGoneWords, NO_NAME, NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PAGE_ERROR_LINE,
-  PIN_ASK_LINE, PIN_CANCELLED_LINE, PIN_PERSON_ASK_LINE, PIN_REQUIRED_LINE, PIN_WRONG_LINE, pinWallWords, PROPOSAL_LINE, refusalWords, SIGN_IN_AGAIN_LINE, undoAllowed, UndoStack, type NotDone, type UndoEntry,
+  elementGoneWords, elsewhereWords, goneWords, KEY_NOT_MADE_LINE, KEY_REFUSED_LINE, keyWords, leftWords, MAP_LOST_LINE, mapNeedsPinWords, mapGoneWords, NO_NAME, NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PAGE_ERROR_LINE,
+  PIN_ASK_LINE, pinCancelledWords, PIN_PERSON_ASK_LINE, PIN_REQUIRED_LINE, PIN_WRONG_LINE, pinWallWords, PROPOSAL_LINE, refusalWords, SIGN_IN_AGAIN_LINE, undoAllowed, UndoStack, type NotDone, type UndoEntry,
 } from '../core/board';
 import { linkId, str } from '../core/rows';
 import { seqOf, type WorldStore } from '../core/store';
@@ -42,6 +42,8 @@ export interface BoardOptions {
   pin?: string | null;
   /** A co-builder's key: the PIN asked is their own account's, never the world's. */
   person?: boolean;
+  /** A sign-in's board (owner or co-builder): the PIN is named "your OnlyWorlds PIN". */
+  signedIn?: boolean;
   /** The PIN this key now saves with: a refused one is null (the page forgets it), a taken one is kept. */
   onPin?: (pin: string | null) => void;
   /**
@@ -385,9 +387,14 @@ export class Board {
     throw e;
   }
 
-  /** The words a PIN is asked with: a co-builder's own, else the world's. */
+  /** The PIN is the person's own (signed in, or a co-builder's key), else the owner's (an owner's pasted key). */
+  private get ownPin(): boolean {
+    return !!(this.o.person || this.o.signedIn);
+  }
+
+  /** The words a PIN is asked with, one name per road. */
   askText(): string {
-    return this.o.person ? PIN_PERSON_ASK_LINE : PIN_ASK_LINE;
+    return this.ownPin ? PIN_PERSON_ASK_LINE : PIN_ASK_LINE;
   }
 
   /**
@@ -471,7 +478,7 @@ export class Board {
     this.queue = [];
     this.ask = null;
     for (const a of acts) this.dropOrKeep(a, 'pin');
-    this.say(PIN_CANCELLED_LINE, this.unsettled.length > 0);
+    this.say(pinCancelledWords(this.ownPin), this.unsettled.length > 0);
     this.changed();
   }
 
@@ -895,7 +902,7 @@ export class Board {
         pin: null,
         name: 'The map',
         notDone: 'made',
-        drop: (why, words) => done({ words: words ?? (why === 'pin' ? MAP_NEEDS_PIN_LINE : 'The map was not made. Try again.'), attempt: why === 'error' ? a : undefined }),
+        drop: (why, words) => done({ words: words ?? (why === 'pin' ? mapNeedsPinWords(this.ownPin) : 'The map was not made. Try again.'), attempt: why === 'error' ? a : undefined }),
         run: async () => {
           // A signed-in co-builder's own PIN, asked in the form before the Map is sent (nothing written yet).
           if (this.o.askFirst && !this.client.hasPin && how === 'send') return done({ pin: { text: this.askText(), error: null, checking: false }, attempt: a });

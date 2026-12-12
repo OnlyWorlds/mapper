@@ -14,7 +14,7 @@ import { playedKeel } from './keel.mjs';
 
 const PROD = 'https://maps.onlyworlds.com';
 const CALLBACK = `${PROD}/signin/callback`;
-const PIN_ASK = 'This world has a PIN. Type it to save changes.';
+const PIN_ASK = 'Type your OnlyWorlds PIN to save changes in this world.';
 const PIN_PERSON_ASK = 'Type your OnlyWorlds PIN to save changes in this world.';
 const PIN_REQUIRED = 'Set a PIN on your OnlyWorlds account to save maps in worlds you help build. Once it is set, sign out here and sign in again.';
 const KEY_END = 'Your sign-in ended, so the mapper signed you out. Sign in again to go on.';
@@ -187,7 +187,8 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     const ada = pinsOf(keel, OWN_W).find((p) => p.element_id === C(OWN_W, 0));
     const key = keel.minted[0]?.key;
     check(L('two placed: one key made at the first change, every write on it, no PIN sent'), pinsOf(keel, OWN_W).length === 2 && mintsOf(keel).length === 1 && pinPosts(keel).every((e) => e.key === key && e.pin === null), `${pinsOf(keel, OWN_W).length} pins, ${mintsOf(keel).length} mints`);
-    check(L('the mint asks a write key not kept past the token'), JSON.stringify(JSON.parse(mintsOf(keel)[0]?.body ?? '{}')) === JSON.stringify({ scope: 'write', keep: false }), mintsOf(keel)[0]?.body);
+    const mintBody = JSON.parse(mintsOf(keel)[0]?.body ?? '{}');
+    check(L('the mint asks a write key not kept past the token, named by the tool and the browser (never a secret or a person)'), mintBody.scope === 'write' && mintBody.keep === false && /^Maps, signed in on (Chrome|Firefox)$/.test(mintBody.name ?? '') && keel.minted[0]?.name === mintBody.name, mintsOf(keel)[0]?.body);
     check(L('no write goes on the token'), keel.log.filter((e) => e.m !== 'GET' && e.m !== 'OPTIONS' && e.bearer && !e.path.startsWith('/account/')).length === 0);
     if (!phone && ada) {
       await dragPin(page, { x: ada.x, y: ada.y }, { x: ada.x + 200, y: ada.y - 150 });
@@ -195,7 +196,7 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
       const moved = keel.row(OWN_W, 'pin', ada.id);
       check(L('a Pin moved on the key'), Math.abs(moved.x - ada.x - 200) <= 6 && Math.abs(moved.y - ada.y + 150) <= 6, JSON.stringify([moved.x, moved.y]));
       const u = await board(page);
-      check(L('Undo names the move'), u?.undo === 'Undo moving Ada', u?.undo);
+      check(L('Undo names the move, and where it goes back to'), u?.undo === `Undo moving Ada back to ${ada.x}, ${ada.y}`, u?.undo);
       await page.click('.undo');
       await idle(page);
       const back = keel.row(OWN_W, 'pin', ada.id);
@@ -203,6 +204,25 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     }
     await snap('owner');
     check(L('no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
+    await ctx.close();
+  });
+
+
+  // notes1. The world page's head says who is signed in, with Sign out, as the home's does; its Sign
+  // out signs out from there.
+  if (!phone) await part('worldhead', async () => {
+    const { ctx, page, errors } = await session({ account: 'own' });
+    await signInTo(page, OWN_W);
+    await page.click('button.back');
+    await page.waitForSelector('.world-page', { timeout: 10_000 });
+    const head = await page.evaluate(() => {
+      const a = document.querySelector('.world-page .world-head .account');
+      return { who: a?.querySelector('.who')?.textContent ?? null, out: a?.querySelector('button.signout')?.textContent ?? null, crumb: !!document.querySelector('.world-page .world-head .crumb a'), top: a ? Math.round(a.getBoundingClientRect().top) : null };
+    });
+    check(L('the world page’s head says "Signed in as …" with Sign out, as the home does'), /^Signed in as \S+/.test(head.who ?? '') && head.out === 'Sign out' && head.crumb && head.top !== null && head.top < 120, JSON.stringify(head));
+    await page.click('.world-page .world-head button.signout');
+    const out = await until(page, () => !window.__mapper?.signedIn && !!document.querySelector('.home-head'), null, 15_000);
+    check(L('Sign out on the world page signs out and lands on the home'), out && errors.length === 0, errors.join(' | '));
     await ctx.close();
   });
 

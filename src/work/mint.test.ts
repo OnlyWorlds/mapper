@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { keelFetch, playedKeel } from '../../walk/keel.mjs';
 import { ReadQueue } from '../net/api';
-import { MintFailed, Minter } from './mint';
+import { keyName, MintFailed, Minter } from './mint';
 
 const W = '0195e100-0000-7000-8000-000000000001';
 
@@ -30,12 +30,19 @@ describe('the mint: one per world at a time', () => {
     expect(minter.holds(W)).toBe(true);
   });
 
-  it('asks for a write key, not kept past the token, under an Idempotency-Key', async () => {
+  it('asks for a write key, named, not kept past the token, under an Idempotency-Key', async () => {
     const { keel, minter, q } = setup();
     await minter.key(W, q);
     const m = mints(keel)[0];
-    expect(JSON.parse(m.body ?? '{}')).toEqual({ scope: 'write', keep: false });
+    expect(JSON.parse(m.body ?? '{}')).toEqual({ scope: 'write', name: keyName(globalThis.navigator?.userAgent ?? ''), keep: false });
     expect(m.idem).toBeTruthy();
+  });
+  it('names the key by the tool and the browser, never a secret or a person', () => {
+    expect(keyName('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')).toBe('Maps, signed in on Chrome');
+    expect(keyName('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0')).toBe('Maps, signed in on Edge');
+    expect(keyName('Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0')).toBe('Maps, signed in on Firefox');
+    expect(keyName('Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1')).toBe('Maps, signed in on Safari');
+    expect(keyName('')).toBe('Maps, signed in');
   });
 });
 

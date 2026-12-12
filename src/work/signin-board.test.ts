@@ -2,7 +2,7 @@
 // the account with no PIN, the end of the sign-in and the order of its revokes.
 import { describe, expect, it, vi } from 'vitest';
 import { keelFetch, playedKeel } from '../../walk/keel.mjs';
-import { KEY_REFUSED_LINE, PIN_ASK_LINE, PIN_PERSON_ASK_LINE, PIN_REQUIRED_LINE, PIN_WRONG_LINE, SIGN_IN_AGAIN_LINE } from '../core/board';
+import { KEY_REFUSED_LINE, PIN_PERSON_ASK_LINE, PIN_REQUIRED_LINE, PIN_WRONG_LINE, SIGN_IN_AGAIN_LINE } from '../core/board';
 import { WorldStore } from '../core/store';
 import { ReadQueue } from '../net/api';
 import { WriteClient } from '../net/write';
@@ -42,7 +42,7 @@ function setup({ who = 'own' as Who, worldPin = null as string | null, opts = {}
   const world = { store, pinCounts: new Map<string, number>([[MAP, 0]]), elements: new Map<string, unknown>(), meta: { counts: { types: { pin: 0, map: 1 } as Record<string, unknown> } } };
   const person = who !== 'own';
   const onOff = vi.fn();
-  const board = new Board(client, world, { pin: null, person, askFirst: person, onOff, ...opts });
+  const board = new Board(client, world, { pin: null, person, signedIn: true, askFirst: person, onOff, ...opts });
   made = board;
   board.open();
   const idle = async () => {
@@ -87,7 +87,8 @@ describe('a signed-in owner', () => {
     board.place(MAP, el(ADA, 'Ada'), 100, 100);
     board.place(MAP, el(BEN, 'Ben'), 300, 300);
     await idle();
-    expect(board.ask?.text).toBe(PIN_ASK_LINE);
+    // Signed in, the owner's PIN is named as the person's own: one name per road.
+    expect(board.ask?.text).toBe(PIN_PERSON_ASK_LINE);
     expect(board.ask?.error).toBeNull();
     // One write sent and answered 401; the act behind it waits, unsent.
     expect(pinPosts(keel)).toHaveLength(1);

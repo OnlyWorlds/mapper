@@ -224,7 +224,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
         const key = `ow_${scope === 'write' ? 'w' : 'r'}_minted${String(n).padStart(30, '0')}`;
         const person = at.role !== 'owner';
         keys[key] = { world: w.id, scope, kind: person ? 'person' : 'owner', role: person ? at.member_role : 'owner', account: t.account, membership: person ? at.membership : null };
-        minted.push({ id, key, world: w.id, account: t.account, token: bearer, idem: req.headers['idempotency-key'] ?? null, revoked: false, keep: !!body.keep, scope });
+        minted.push({ id, key, world: w.id, account: t.account, token: bearer, idem: req.headers['idempotency-key'] ?? null, revoked: false, keep: !!body.keep, scope, name: typeof body.name === 'string' ? body.name : null });
         return json(201, { id, name: body.name ?? '', last4: key.slice(-4), scope: scope.toUpperCase(), last_used_at: null, revoked: false, key, kept: !!body.keep });
       }
       if (m === 'GET' && parts[4] === 'made') {
