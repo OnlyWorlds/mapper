@@ -1020,6 +1020,26 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
         await page.click('.tools button:text-is("List")');
         return { over, about };
       };
+      // The same plan read with a read key, which gets no board: About says the hidden line once when a
+      // hidden element is drawn, and not otherwise (a board's own rule must never swallow a reader's line).
+      const readerSaid = async () => {
+        const rp = await ctx.newPage();
+        try {
+          await openKey(rp, KEYS.READ);
+          await openMap(rp, PLAN);
+          await sleep(300);
+          const isBoard = (await board(rp))?.on === true;
+          const over = await rp.evaluate(() => document.querySelector('.mapview .top')?.innerText ?? '');
+          await rp.click('.tools button:text-is("List")');
+          await sleep(200);
+          const about = await rp.evaluate(() => [...document.querySelectorAll('.maplist .about p')].map((x) => x.textContent));
+          return { isBoard, over, about };
+        } finally {
+          await rp.close();
+        }
+      };
+      const readerBefore = await readerSaid();
+      check(L('notes1: a reader’s plan with no hidden element drawn: no hidden line, over the map or under the List'), !readerBefore.isBoard && !readerBefore.over.includes('marked hidden') && !readerBefore.about.some((t) => t.includes('marked hidden')), JSON.stringify(readerBefore).slice(0, 400));
       const before = await said();
       check(L('notes1: no hidden element drawn: no word of hidden elements over the map or under the List'), !before.over.includes('marked hidden') && !before.about.some((t) => t.includes('marked hidden')), JSON.stringify(before).slice(0, 400));
       // Mill is marked hidden: placed on a board, whose graph is a keeper's (hidden ends and their links
@@ -1032,6 +1052,8 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await sleep(300);
       const after = await said();
       check(L('notes1: a hidden element drawn on a board: its links are drawn, so no word of hidden elements, over the map or under the List'), !after.over.includes('marked hidden') && !after.about.includes(hiddenLine), JSON.stringify(after).slice(0, 400));
+      const readerAfter = await readerSaid();
+      check(L('notes1: a reader’s plan with a hidden element drawn: the line said once, under the List in About, not over the map'), !readerAfter.isBoard && !readerAfter.over.includes('marked hidden') && readerAfter.about.filter((t) => t === hiddenLine).length === 1, JSON.stringify(readerAfter).slice(0, 400));
       // Undo of a move says where it goes back to; the card's take off says its cost.
       const gus = keelPinOf(keel, PLAN, GUS);
       await dragPin(page, { x: gus.x, y: gus.y }, { x: gus.x + 200, y: gus.y + 120 });
