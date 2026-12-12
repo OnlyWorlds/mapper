@@ -275,12 +275,12 @@ export function droppedWords(n: number, why: 'signed-out' | 'ended'): string {
 }
 
 /** What leaving would do, as the board stands: one sentence per kind of change still unconfirmed. */
-export function leaveWords(p: { inFlight: boolean; forPin: number; queued: number; unsettled: number }): string {
+export function leaveWords(p: { inFlight: boolean; forPin: number; queued: number; unsettled: number }, act: 'leave' | 'sign out' = 'leave'): string {
   const some = (n: number) => (n === 1 ? 'A change' : `${n} changes`);
   const out: string[] = [];
   if (p.inFlight) out.push('A change is still saving: it finishes on its own.');
-  if (p.forPin) out.push(`${some(p.forPin)} waiting for the PIN ${p.forPin === 1 ? 'is' : 'are'} not saved if you leave.`);
-  if (p.queued) out.push(`${some(p.queued)} waiting to be sent ${p.queued === 1 ? 'is' : 'are'} not saved if you leave.`);
+  if (p.forPin) out.push(`${some(p.forPin)} waiting for the PIN ${p.forPin === 1 ? 'is' : 'are'} not saved if you ${act}.`);
+  if (p.queued) out.push(`${some(p.queued)} waiting to be sent ${p.queued === 1 ? 'is' : 'are'} not saved if you ${act}.`);
   if (p.unsettled) out.push(`${some(p.unsettled)} could not be confirmed: if ${p.unsettled === 1 ? 'it was' : 'they were'} saved, the map shows ${p.unsettled === 1 ? 'it' : 'them'} when you open it again.`);
   return out.join(' ');
 }

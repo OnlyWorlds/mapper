@@ -31,6 +31,8 @@ const PLAN = { [OWN_W]: sid(10), [PIN_W]: sid(11), [TEAM_W]: sid(12) };
 const C = (w, n) => `${w.slice(0, 24)}${String(100 + n).padStart(12, '0')}`;
 const NAMES = ['Ada', 'Ben', 'Cy', 'Dee'];
 const WORLD_PIN = '2468';
+/** An owner's write key for Teamhold (another account's world): pasted while signed in as another. */
+const TEAM_KEY = 'ow_w_teamowner00000000000000000000000001';
 const CO_PIN = '1357';
 
 function makeKeel() {
@@ -44,6 +46,7 @@ function makeKeel() {
       world(PIN_W, 'Pinfold', { owner: 'own', pin: WORLD_PIN }),
       world(TEAM_W, 'Teamhold', { owner: 'boss', members: { co: { role: 'co_builder', membership: 'mem-co' }, con: { role: 'contributor', membership: 'mem-con' }, gst: { role: 'guest', membership: 'mem-gst' }, np: { role: 'co_builder', membership: 'mem-np' } } }),
     ],
+    keys: { [TEAM_KEY]: { world: TEAM_W, scope: 'write', kind: 'owner', role: 'owner', account: 'boss' } },
     accounts: { own: { pin: WORLD_PIN }, co: { pin: CO_PIN }, con: { pin: '1111' }, gst: { pin: '2222' }, np: { pin: null } },
     cors: { 'access-control-allow-origin': PROD, 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' },
   });
@@ -240,6 +243,8 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     await page.click('.world-page .world-head button.signout');
     const asked = await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 5000 }).then(() => true, () => false);
     check(L('Sign out with a change waiting asks first, as Sign in does'), asked && (await page.evaluate(() => !!window.__mapper?.signedIn)));
+    const words = asked ? await page.evaluate(() => ({ said: document.querySelector('#leave-words')?.textContent ?? '', go: document.querySelector('dialog.leave-dialog .leave-go')?.textContent ?? '' })) : null;
+    check(L('its dialog says "if you sign out", and its press reads Sign out'), !!words && words.said.includes('not saved if you sign out.') && !words.said.includes('if you leave') && words.go === 'Sign out', JSON.stringify(words));
     if (asked) {
       await page.click('dialog.leave-dialog .leave-stay');
       await sleep(300);
@@ -250,6 +255,36 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
       const out = await until(page, () => !window.__mapper?.signedIn && !!document.querySelector('.home-head'), null, 15_000);
       check(L('Leave signs out'), out && errors.length === 0, errors.join(' | '));
     }
+    await ctx.close();
+  });
+
+
+  // A pasted key's board while signed in: Sign out does not end it, so it never asks about it; its
+  // waiting change goes on saving on the key after the sign-out.
+  if (!phone) await part('signout-keyboard', async () => {
+    const { keel, ctx, page, errors } = await session({ account: 'own' });
+    await signInTo(page, OWN_W);
+    await toHome(page);
+    await page.fill('#world-key', TEAM_KEY);
+    await page.click('.key-form .open-key');
+    await page.waitForSelector('#world-pin', { state: 'visible', timeout: 10_000 });
+    await page.click('.key-form .open-pin');
+    await page.waitForSelector('.world-page .map-row', { timeout: 10_000 });
+    await page.click(`button.map-row[data-map="${PLAN[TEAM_W]}"]`);
+    await page.waitForSelector('.board-row', { timeout: 10_000 });
+    keel.fault({ on: (r) => r.m === 'POST' && r.path === '/pin/', then: null, delayMs: 2000 });
+    await place(page, 'Ada', 500, 500);
+    await until(page, () => window.__mapper.board?.saving.length === 1);
+    await place(page, 'Ben', 900, 900);
+    await page.click('button.back');
+    await page.waitForSelector('.world-page .world-head button.signout', { timeout: 10_000 });
+    await page.click('.world-page .world-head button.signout');
+    const asked = await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 1500 }).then(() => true, () => false);
+    const out = await until(page, () => !window.__mapper?.signedIn, null, 15_000);
+    check(L('a pasted key’s board with changes waiting: Sign out does not ask, and signs out'), !asked && out, JSON.stringify({ asked, out }));
+    for (let i = 0; i < 40 && pinsOf(keel, TEAM_W).length < 2; i++) await sleep(200);
+    const saved = pinsOf(keel, TEAM_W).length;
+    check(L('the key board’s changes go on saving on the key after the sign-out'), saved === 2 && errors.length === 0, `${saved} pins, ${errors.join(' | ')}`);
     await ctx.close();
   });
 

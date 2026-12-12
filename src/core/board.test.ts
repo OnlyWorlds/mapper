@@ -214,6 +214,7 @@ describe('leaving a world: the dialog says only what is true, by state', () => {
     expect(leaveWords({ ...none, inFlight: true, forPin: 2 })).toBe('A change is still saving: it finishes on its own. 2 changes waiting for the PIN are not saved if you leave.');
   });
   it('one act held for the PIN', () => expect(leaveWords({ ...none, forPin: 1 })).toBe('A change waiting for the PIN is not saved if you leave.'));
+  it('said for a Sign out', () => expect(leaveWords({ ...none, forPin: 1, queued: 2 }, 'sign out')).toBe('A change waiting for the PIN is not saved if you sign out. 2 changes waiting to be sent are not saved if you sign out.'));
   it('acts waiting their turn', () => expect(leaveWords({ ...none, inFlight: true, queued: 3 })).toBe('A change is still saving: it finishes on its own. 3 changes waiting to be sent are not saved if you leave.'));
   it('a create not confirmed never says it goes on saving', () => {
     expect(leaveWords({ ...none, unsettled: 1 })).toBe('A change could not be confirmed: if it was saved, the map shows it when you open it again.');

@@ -265,10 +265,11 @@ export class App {
   /**
    * The page's own dialog: what leaving would do, as the board stands; Stay (focused first) or
    * Leave. Leave abandons what was not sent (the write on the wire finishes on its own). Without
-   * anything unconfirmed it answers Leave at once. Sign out passes `abandon` false: its own drop says
-   * what was not saved, in its words.
+   * anything unconfirmed it answers Leave at once. For Sign out (`signOut`) it says "if you sign out"
+   * and its press reads Sign out; that press abandons nothing, since the sign-out's own drop says what
+   * was not saved, in its words.
    */
-  private askLeave(abandon = true): Promise<boolean> {
+  private askLeave(signOut = false): Promise<boolean> {
     const board = this.world?.board;
     if (!board?.unconfirmed) return Promise.resolve(true);
     if (this.asking) return this.asking;
@@ -279,13 +280,13 @@ export class App {
         d.remove();
         this.asking = null;
         if (leave) {
-          if (abandon) board.abandon();
+          if (!signOut) board.abandon();
           this.leaveAnswered = true;
         } else this.backToShown();
         done(leave);
       };
       const stay = button('Stay', () => end(false), { class: 'leave-stay' });
-      d.append(h('p', { id: 'leave-words' }, leaveWords(board.pending())), h('p', { class: 'leave-presses' }, stay, ' ', button('Leave', () => end(true), { class: 'leave-go' })));
+      d.append(h('p', { id: 'leave-words' }, leaveWords(board.pending(), signOut ? 'sign out' : 'leave')), h('p', { class: 'leave-presses' }, stay, ' ', button(signOut ? 'Sign out' : 'Leave', () => end(true), { class: 'leave-go' })));
       d.addEventListener('cancel', (e) => {
         e.preventDefault();
         end(false);
@@ -507,8 +508,11 @@ export class App {
   private accountBox(): HTMLElement {
     const s = this.session!;
     return h('div', { class: 'account' }, h('span', { class: 'who' }, 'Signed in as ', h('strong', {}, s.username)), button('Sign out', async () => {
-      // Changes still waiting are asked about first, as Sign in asks.
-      if (await this.askLeave(false)) void this.signOut();
+      // Changes still waiting on a sign-in's board are asked about first, as Sign in asks. A pasted key's
+      // board is not the sign-in's: Sign out does not end it, so it is never asked about here.
+      const b = this.world?.board;
+      if (b && this.boards.has(b) && !(await this.askLeave(true))) return;
+      void this.signOut();
     }, { class: 'signout quiet' }));
   }
 
@@ -1044,7 +1048,10 @@ export class App {
     };
     // A phone's keyboard rises after the field takes the focus: while the step is open, each change of
     // the visible band reveals it again (a scroll does not change the band's size, so this never loops).
-    const onBand = () => reveal();
+    // A pinch zoom changes the band too: only a band at scale 1 (a keyboard's) moves the page.
+    const onBand = () => {
+      if ((window.visualViewport?.scale ?? 1) === 1) reveal();
+    };
     const listenBand = (on: boolean) => {
       const vv = window.visualViewport;
       if (!vv) return;
