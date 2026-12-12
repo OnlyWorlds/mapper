@@ -25,7 +25,7 @@
 //   - GET /account/worlds/{id}/keys/made?key= names the key a mint under that key made (revoked or
 //     not), one 404 for anything else; DELETE /account/worlds/{id}/keys/{keyId} revokes it (204, a
 //     revoked one too), and a revoked key then answers 401 `key_revoked`;
-//   - DELETE /account/tokens/{id} revokes the token: its unkept keys go with it, unless the account
+//   - DELETE /account/tokens/{id} revokes one of the account's tokens: its unkept keys go with it, unless the account
 //     holds another live token of the same client, which takes them; a revoked or ended token is 401.
 // Faults are queued by the walk: `keel.fault({ on, then })`, used once each (see `handle`).
 
@@ -186,12 +186,15 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     if (m !== 'GET') keel.writes.push(`${m} ${p}`);
     const parts = p.split('/').filter(Boolean);
     if (parts[0] === 'account' && parts[1] === 'tokens' && parts[2] && m === 'DELETE') {
-      if (decodeURIComponent(parts[2]) !== t.id) return json(404, envelope('not_found', 'No such token.'));
-      t.revoked = true;
+      // Any of the account's own tokens, this one included; another account's is the one 404.
+      const hit = [...tokens.entries()].find(([, o]) => o.id === decodeURIComponent(parts[2]) && o.account === t.account);
+      if (!hit) return json(404, envelope('not_found', 'No such token.'));
+      const [gone, row] = hit;
+      row.revoked = true;
       // Its unkept keys: another live token of the same client takes them, else they go with it.
-      const heir = [...tokens.entries()].find(([, o]) => o !== t && !o.revoked && !o.ended && o.account === t.account && o.client === t.client);
+      const heir = [...tokens.entries()].find(([, o]) => o !== row && !o.revoked && !o.ended && o.account === row.account && o.client === row.client);
       for (const k of minted) {
-        if (k.token !== bearer || k.revoked) continue;
+        if (k.token !== gone || k.revoked) continue;
         if (heir) k.token = heir[0];
         else {
           k.revoked = true;
