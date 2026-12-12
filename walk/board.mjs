@@ -201,7 +201,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await page.click('.key-form .open-key');
       check(L('a key that is no world key is said with both prefixes'), (await text(page, '.key-form .error')) === KEY_ERROR, await text(page, '.key-form .error'));
       const purpose = await text(page, '.home-head .purpose');
-      check(L('the home says the mapper reads and can place pins on a world you own or build'), purpose === 'See the maps and layouts of an OnlyWorlds world, and place pins on the maps of a world you own or build.', purpose);
+      check(L('the home says the mapper reads and can place pins on a world you own or build'), purpose === 'See the maps of an OnlyWorlds world, and place pins on worlds you build.', purpose);
       await openKey(page, KEYS.READ);
       check(L('a read key: no PIN asked, the world opens, no New map'), !(await shown(page, '#world-pin')) && (await page.locator('.new-map-open').count()) === 0);
       await openMap(page, PLAN);

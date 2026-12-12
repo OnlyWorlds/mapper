@@ -423,7 +423,7 @@ export class App {
       : h('div', { class: 'account' }, signIn ?? h('span', { class: 'where-signin' }, 'Sign-in works on ', h('a', { href: 'https://maps.onlyworlds.com' }, 'maps.onlyworlds.com')));
     const head = h('header', { class: 'home-head' },
       h('h1', {}, 'OnlyWorlds mapper'),
-      h('p', { class: 'purpose' }, 'See the maps and layouts of an OnlyWorlds world, and place pins on the maps of a world you own or build.'),
+      h('p', { class: 'purpose' }, 'See the maps of an OnlyWorlds world, and place pins on worlds you build.'),
       right);
     const home = h('div', { class: 'home column' }, head, said, going, this.howSignIn(), this.sortBar());
     if (s) home.append(this.mineSection(gen, signal));
