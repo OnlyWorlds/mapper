@@ -29,7 +29,7 @@ export interface PlayedKeel {
   deleteDirect(world: string, type: string, id: string): void;
 }
 export function playedKeel(o: {
-  worlds?: { id: string; name?: string; pin?: string | null; proposals?: boolean; seqStart?: number; owner?: string; members?: Record<string, { role: string; membership?: string }>; rows?: Record<string, Record<string, unknown>[]> }[];
+  worlds?: { id: string; name?: string; pin?: string | null; proposals?: boolean; seqStart?: number; linkBar?: number; owner?: string; members?: Record<string, { role: string; membership?: string }>; rows?: Record<string, Record<string, unknown>[]> }[];
   keys?: Record<string, { world: string; scope: string; kind: string; role: string; account: string; membership?: string | null }>;
   accounts?: Record<string, { pin?: string | null }>;
 }): PlayedKeel;

@@ -14,7 +14,16 @@
 //     (429 `rate_limited`, `param: API-Pin`, Retry-After). GET /me checks a PIN sent with it;
 //   - an AI seat's create is 201 marked `x_review_proposed`; its patch in a world that takes its
 //     writes as proposals is 202 `{proposal}`; a contributor's write on another's Pin is 403;
-//   - `invalid_link` (400, `param` the field) when a Pin names a Map or an element not in the world.
+//   - `invalid_link` (400, `param` the field) when a Pin names a Map or an element not in the world;
+//   - a create of any type keeps its client id; its link fields, a patch's and a link edit's are checked
+//     against the world (FIELD_SCHEMA's targets): a link to an element not there is `invalid_link` with
+//     `target_type` and `target_id` inside the envelope, checked after If-Match, as keel orders them;
+//   - `POST /{type}/{id}/links/{field}` `{add, remove}`: an atomic merge on a list (adds dedupe, removes
+//     tolerate absent ids), If-Match as on a patch; a field that is no list of the type is 422; a holder
+//     not live is 404;
+//   - an element holding more link ids than the world's bar (`linkBar`, keel's 5,000) after a write is
+//     422 `invalid_request` with `limit: element_link_ids`, nothing saved;
+//   - a seeded row may carry `x_review_proposed` (an element an AI seat proposed), served as it is.
 // For a sign-in (an account token, `Authorization: Bearer ow_a_...`):
 //   - GET /account/worlds lists the worlds the account owns or is a member of, each row with `role`
 //     (owner or collaborator) and, for a member, `member_role`; a world is read on the token with
@@ -28,6 +37,8 @@
 //   - DELETE /account/tokens/{id} revokes one of the account's tokens: its unkept keys go with it, unless the account
 //     holds another live token of the same client, which takes them; a revoked or ended token is 401.
 // Faults are queued by the walk: `keel.fault({ on, then })`, used once each (see `handle`).
+
+import { FIELD_SCHEMA } from '@onlyworlds/sdk';
 
 const TYPES = ['ability', 'character', 'collective', 'construct', 'creature', 'event', 'family', 'institution', 'language', 'law', 'location', 'map', 'marker', 'narrative', 'object', 'phenomenon', 'pin', 'relation', 'species', 'title', 'trait', 'zone'];
 
@@ -45,7 +56,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     let seq = w.seqStart ?? 100;
     for (const t of TYPES) rows.set(t, new Map());
     for (const [t, list] of Object.entries(w.rows ?? {})) for (const r of list) rows.get(t).set(r.id, { ...r, type: t, change_seq: r.change_seq ?? ++seq });
-    W.set(w.id, { id: w.id, name: w.name ?? 'Played', pin: w.pin ?? null, proposals: !!w.proposals, public: !!w.public, owner: w.owner ?? null, members: w.members ?? {}, rows, tomb: new Map(), seq });
+    W.set(w.id, { id: w.id, name: w.name ?? 'Played', pin: w.pin ?? null, proposals: !!w.proposals, public: !!w.public, owner: w.owner ?? null, members: w.members ?? {}, rows, tomb: new Map(), seq, linkBar: w.linkBar ?? 5000 });
   }
   const acc = new Map(Object.entries(accounts).map(([k, v]) => [k, { pin: v.pin ?? null, wrong: new Set(), heldUntil: 0 }]));
   const accOf = (name) => {
@@ -112,12 +123,63 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       if (!r) return;
       w.rows.get(type).delete(id);
       w.tomb.set(id, ++w.seq);
+      // keel's scrub: every row that names it lets it go, each at a fresh seq (a Pin's element_id too).
+      for (const t of TYPES) {
+        const lf = linkFieldsOf(t);
+        for (const row of w.rows.get(t).values()) {
+          let hit = false;
+          for (const [f, d] of Object.entries(lf)) {
+            if (d.kind === 'multi_link' && Array.isArray(row[f]) && row[f].includes(id)) {
+              row[f] = row[f].filter((x) => x !== id);
+              hit = true;
+            } else if (d.kind === 'single_link' && row[f] === id) {
+              row[f] = null;
+              hit = true;
+            }
+          }
+          if (t === 'pin' && row.element_id === id) {
+            row.element_id = null;
+            row.element_type = null;
+            hit = true;
+          }
+          if (hit) row.change_seq = ++w.seq;
+        }
+      }
     },
     handle,
   };
 
   function json(status, body, headers = {}) {
     return { status, headers: { 'content-type': 'application/json', ...cors, 'access-control-expose-headers': 'Retry-After, RateLimit-Reset, Idempotent-Replay', ...headers }, body: body === null ? '' : JSON.stringify(body) };
+  }
+
+  /** A type's link fields, from the schema: { field: { kind, target } } (a Pin's generic pair is its own rule). */
+  function linkFieldsOf(type) {
+    const out = {};
+    for (const [f, d] of Object.entries(FIELD_SCHEMA[type] ?? {})) if ((d.type === 'single_link' || d.type === 'multi_link') && d.target !== 'any') out[f] = { kind: d.type, target: d.target };
+    return out;
+  }
+
+  /** The first link in `fields` that names an element the world does not hold, as keel refuses it, or null. */
+  function badLink(w, type, fields) {
+    const lf = linkFieldsOf(type);
+    for (const [f, v] of Object.entries(fields)) {
+      const d = lf[f];
+      if (!d) continue;
+      const ids = d.kind === 'multi_link' ? (Array.isArray(v) ? v : []) : v === null || v === undefined || v === '' ? [] : [v];
+      for (const id of ids) {
+        if (!w.rows.get(d.target)?.has(id)) return json(400, envelope('invalid_link', `${f} references ${d.target} '${id}': no such element in this world, or none you may link to.`, { param: f, target_type: d.target, target_id: id }));
+      }
+    }
+    return null;
+  }
+
+  /** More link ids across a row's lists than the world's bar: keel's 422, nothing saved. */
+  function overBar(w, type, row) {
+    const lf = linkFieldsOf(type);
+    let n = 0;
+    for (const [f, d] of Object.entries(lf)) if (d.kind === 'multi_link' && Array.isArray(row[f])) n += row[f].length;
+    return n > w.linkBar ? json(422, envelope('invalid_request', `This element would hold more than ${w.linkBar} link ids.`, { limit: 'element_link_ids' })) : null;
   }
 
   function pinCheck(k, w, sent, { onMe = false } = {}) {
@@ -331,6 +393,9 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
         if (body.map && !w.rows.get('map').has(body.map)) return json(400, envelope('invalid_link', 'No such map.', { param: 'map' }));
         const et = typeof body.element_type === 'string' ? body.element_type : null;
         if (body.element_id && (!et || !w.rows.get(et)?.has(body.element_id))) return json(400, envelope('invalid_link', 'No such element.', { param: 'element_id' }));
+      } else {
+        const bad = badLink(w, type, body);
+        if (bad) return bad;
       }
       const row = { ...body, id: nid, type, change_seq: ++w.seq, created_by: k.membership ?? null };
       if (k.kind === 'agent') row.x_review_proposed = { by: k.membership };
@@ -345,12 +410,35 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     if (k.kind === 'person' && k.role === 'contributor' && r && r.created_by !== k.membership) return json(403, envelope('not_author', 'Only its author may change this.'));
     const im = req.headers['if-match'];
     const want = im ? Number(String(im).replace(/^"|"$/g, '')) : null;
+    if (m === 'POST' && parts[2] === 'links' && parts[3]) {
+      // The links route: an atomic merge on one list, If-Match first, then the targets, then the bar.
+      const field = decodeURIComponent(parts[3]);
+      if (linkFieldsOf(type)[field]?.kind !== 'multi_link') return json(422, envelope('invalid_request', `Unknown or non-list link field: ${field}`, { param: field }));
+      if (!r) return json(404, envelope('not_found', 'Not found.'));
+      if (want !== null && want !== r.change_seq) return json(412, { ...envelope('precondition_failed', 'The element changed since that seq.'), current: r });
+      const edit = JSON.parse(req.body ?? '{}');
+      const add = Array.isArray(edit.add) ? edit.add : [];
+      const remove = new Set(Array.isArray(edit.remove) ? edit.remove : []);
+      const bad = badLink(w, type, { [field]: add });
+      if (bad) return bad;
+      if (k.kind === 'agent' && w.proposals) return json(202, { proposal: { id: crypto.randomUUID(), element: id, fields: { [field]: add } } });
+      const list = (Array.isArray(r[field]) ? r[field] : []).filter((x) => !remove.has(x));
+      for (const a of add) if (!list.includes(a)) list.push(a);
+      const over = overBar(w, type, { ...r, [field]: list });
+      if (over) return over;
+      Object.assign(r, { [field]: list, change_seq: ++w.seq });
+      return json(200, r);
+    }
     if (m === 'PATCH') {
       // keel: a patch of an id not live is 404, deleted or never there.
       if (!r) return json(404, envelope('not_found', 'Not found.'));
       if (want !== null && want !== r.change_seq) return json(412, { ...envelope('precondition_failed', 'The element changed since that seq.'), current: r });
       const partial = JSON.parse(req.body ?? '{}');
+      const bad = badLink(w, type, partial);
+      if (bad) return bad;
       if (k.kind === 'agent' && w.proposals) return json(202, { proposal: { id: crypto.randomUUID(), element: id, fields: partial } });
+      const over = overBar(w, type, { ...r, ...partial });
+      if (over) return over;
       Object.assign(r, partial, { change_seq: ++w.seq });
       return json(200, r);
     }
