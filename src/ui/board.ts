@@ -358,7 +358,7 @@ export class BoardPanel implements BoardHooks {
     this.statusRetry.hidden = !b.statusRetry;
     this.statusLine.hidden = !b.status;
     if (b.status && this.view) b.shown();
-    const ask = b.ask && !b.heldMap ? b.ask : null;
+    const ask = b.ask;
     // It saves as you go once a write answers; while the PIN is asked, nothing does yet.
     this.savesLine.querySelector('span')!.hidden = !!b.ask;
     this.ask.hidden = !ask;

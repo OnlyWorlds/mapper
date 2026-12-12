@@ -23,7 +23,7 @@ const NOT_WRITER_NOTE = 'This write key cannot place pins in this world: only it
 const KEY_ERROR = 'This does not look like a world key. A world key starts with ow_r_ or ow_w_.';
 const PLAN_LINE = 'This map has no written size; it is drawn at least 2,000 wide and 2,000 high, larger where its points reach.';
 const TOUCH_EMPTY = 'Press Elements, choose an element and press Place.';
-const LEAVE_HELD = 'A change on this world’s maps is waiting for its PIN, and nothing behind it is saved yet. If you leave, it waits until you come back to this world with the same key.';
+const LEAVE_HELD = 'A change waiting for the PIN is not saved if you leave.';
 const elsewhere = (n, takeOut = false) => `${n} was changed somewhere else since this page read it (another tab, Atlas or someone else). It is shown as it is now; ${takeOut ? 'it was not taken off.' : 'your change was not saved.'}`;
 const PICTURE = 'https://media.onlyworlds.com/worlds/moppetopia/maps/moppetopia.webp';
 
@@ -653,27 +653,77 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await ctx.close();
     });
 
-    // leave. A world released with a write held for its PIN asks first, in the page's own dialog.
+    // leave. Back to another world with a write held for its PIN: asked first, in the page's own
+    // dialog. Stay goes back to the entry drawn without writing over one; Leave drops what waits.
     await part('leave', async () => {
-      const { ctx, page } = await session();
-      await openKey(page, KEYS.OWN, '');
+      const { ctx, page, keel } = await session();
+      // History: another world's entry first (its page asks for a key), then this world by its key.
+      await page.goto(`${base}/?world=${bid(9)}`); // no world OnlyWorlds shows the public: its page asks for a key
+      await page.waitForSelector('#world-key', { timeout: 10_000 });
+      await page.fill('#world-key', KEYS.OWN);
+      await page.click('.key-form .open-key');
+      await page.waitForSelector('#world-pin', { state: 'visible', timeout: 10_000 });
+      await page.click('.key-form .open-pin');
+      await page.click('.key-form .error button', { timeout: 10_000 });
+      await page.waitForSelector('.world-page .map-row', { timeout: 10_000 });
       await openMap(page, PLAN);
       await until(page, () => document.querySelectorAll('.board-row').length > 0);
       await dragRow(page, 'Ada', 400, 1400);
       await until(page, () => !!window.__mapper.board?.ask);
-      await page.evaluate((w) => {
-        history.pushState(null, '', `/?world=${w}`);
-        window.dispatchEvent(new PopStateEvent('popstate'));
-      }, BN);
+      const depth = await page.evaluate(() => history.length);
+      await page.goBack(); // the world's page: the same world, nothing asked
+      await page.waitForSelector('.world-page .map-row', { timeout: 10_000 });
+      const noDialog = (await page.locator('dialog.leave-dialog[open]').count()) === 0;
+      await page.goBack(); // the other world: asked
       const dialog = await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 5000 }).then(() => true, () => false);
-      check(L('going to another world with a write held asks first, saying the cost, Leave and Stay'), dialog && (await text(page, 'dialog.leave-dialog #leave-words')) === LEAVE_HELD && (await text(page, '.leave-stay')) === 'Stay' && (await text(page, '.leave-go')) === 'Leave', await text(page, 'dialog.leave-dialog #leave-words'));
+      check(L('Back to the same world asks nothing; Back to another world with a write held asks, saying what is true, Stay and Leave'), noDialog && dialog && (await text(page, 'dialog.leave-dialog #leave-words')) === LEAVE_HELD && (await text(page, '.leave-stay')) === 'Stay' && (await text(page, '.leave-go')) === 'Leave', await text(page, 'dialog.leave-dialog #leave-words'));
+      check(L('Stay is focused first'), await page.evaluate(() => document.activeElement?.classList.contains('leave-stay')));
       await page.click('.leave-stay');
+      await until(page, (w) => new URL(location.href).searchParams.get('world') === w && !new URL(location.href).searchParams.get('map'), BW, 5000);
       await sleep(300);
-      const after = await page.evaluate(() => ({ q: location.search, on: window.__mapper.board?.on, ask: window.__mapper.board?.ask }));
-      check(L('Stay keeps the board and its address, the PIN still asked'), after.on === true && !!after.ask && after.q.includes(PLAN), JSON.stringify(after));
+      const after = await page.evaluate(() => ({ q: location.search, len: history.length, ask: window.__mapper.board?.ask ?? null }));
+      check(L('Stay puts the page back where it was, by history itself: no entry written over or added'), after.q.includes(BW) && !after.q.includes('map=') && after.len === depth, JSON.stringify(after));
+      await page.goForward();
+      await until(page, (m) => location.search.includes(m), PLAN, 5000);
+      const fwd = await page.evaluate(() => location.search);
+      check(L('Forward still reaches the board: the entry kept'), fwd.includes(PLAN), fwd);
+      await until(page, () => !!window.__mapper.board?.ask);
+      check(L('the held write still waits for its PIN on the board'), (await board(page))?.ask === PIN_ASK);
+      await page.goBack();
+      await page.waitForSelector('.world-page .map-row', { timeout: 10_000 });
+      await page.goBack();
+      await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 5000 });
+      await page.click('.leave-go');
+      await page.waitForSelector('#world-key', { timeout: 10_000 });
+      await sleep(300);
+      check(L('Leave goes, and the write held for the PIN is dropped, nothing sent'), keelPinOf(keel, PLAN, C(0)) === null && keel.log.filter((r) => r.m === 'POST').length === 1);
       await ctx.close();
     });
 
+    // newmap-lost. A New map whose answer and read are both lost: kept on the world, said again after
+    // a route, Cancel reads the Maps again; the Map that landed shows, and no second one is made.
+    await part('newmap-lost', async () => {
+      const { ctx, page, keel } = await session();
+      await openKey(page, KEYS.OWN, WORLD_PIN);
+      keel.fault({ on: (r) => r.m === 'POST' && r.path === '/map/', then: 'lose' });
+      keel.fault({ on: (r) => r.m === 'GET' && /^\/map\/[^/]+\/$/.test(r.path), then: 'drop' });
+      await page.click('.new-map-open');
+      await page.fill('#new-map-name', 'Pier');
+      await page.click('.make-map');
+      await until(page, () => document.querySelector('.new-map-line')?.textContent === 'The map was not confirmed. ' || /not confirm/.test(document.querySelector('.new-map-line')?.textContent ?? ''), null, 15_000);
+      const first = await text(page, '.new-map-form > p.new-map-line');
+      check(L('a New map lost twice says so, with Try again in place of Make the map'), !!first && /not confirm/.test(first) && (await text(page, '.make-map')) === 'Try again', first);
+      await openMap(page, PLAN);
+      await page.goBack();
+      await page.waitForSelector('.world-page .map-row', { timeout: 10_000 });
+      const again = await text(page, '.new-map-form > p.new-map-line');
+      check(L('built again by a route, the form says "The map was not confirmed." with its name kept'), again === 'The map was not confirmed.' && (await page.inputValue('#new-map-name')) === 'Pier' && (await text(page, '.make-map')) === 'Try again', again);
+      const reads = keel.log.filter((r) => r.m === 'GET' && r.path === '/map/').length;
+      await page.click('.cancel-map');
+      await until(page, (n) => [...document.querySelectorAll('.map-row .row-name')].some((e) => e.textContent === n), 'Pier', 10_000);
+      check(L('Cancel drops it and reads the Maps again: the Map that landed shows, one of it'), keel.log.filter((r) => r.m === 'GET' && r.path === '/map/').length > reads && keel.rows(BW, 'map').filter((m) => m.name === 'Pier').length === 1 && (await page.locator('.new-map-form').count()) === 0);
+      await ctx.close();
+    });
     // kinds. A picture map gives a writer no board tools.
     await part('kinds', async () => {
       const { ctx, page } = await session();

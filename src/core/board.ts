@@ -200,6 +200,30 @@ export const PIN_WRONG_LINE = 'That PIN is not right.';
 export const PIN_CANCELLED_LINE = 'The changes waiting were not saved: this world needs its PIN to save them.';
 export const MAP_NEEDS_PIN_LINE = 'The map was not made: this world needs its PIN to save changes.';
 export const PAGE_ERROR_LINE = 'This change was not saved. Open the map again and try once more.';
+/** New map whose answer and read were both lost: Try again checks it, never making a second. */
+export const MAP_LOST_LINE = 'The map was not confirmed.';
+/** New map pressed while a Pin act waits for the PIN: the Map waits behind it. */
+export const MAP_BEHIND_PIN_LINE = 'A change on a map is waiting for the PIN.';
+
+/** What leaving would do, as the board stands: one sentence per kind of change still unconfirmed. */
+export function leaveWords(p: { inFlight: boolean; forPin: number; queued: number; unsettled: number }): string {
+  const some = (n: number) => (n === 1 ? 'A change' : `${n} changes`);
+  const out: string[] = [];
+  if (p.inFlight) out.push('A change is still saving: it finishes on its own.');
+  if (p.forPin) out.push(`${some(p.forPin)} waiting for the PIN ${p.forPin === 1 ? 'is' : 'are'} not saved if you leave.`);
+  if (p.queued) out.push(`${some(p.queued)} waiting to be sent ${p.queued === 1 ? 'is' : 'are'} not saved if you leave.`);
+  if (p.unsettled) out.push(`${some(p.unsettled)} could not be confirmed: if ${p.unsettled === 1 ? 'it was' : 'they were'} saved, the map shows ${p.unsettled === 1 ? 'it' : 'them'} when you open it again.`);
+  return out.join(' ');
+}
+
+/**
+ * Stay, after Back or Forward to another world: how far to go to stand where the page was, from the
+ * entries' depths (the page's own count of presses). Null when the depths cannot tell (no move).
+ */
+export function stayDelta(shownDepth: number, nowDepth: number): number | null {
+  const d = shownDepth - nowDepth;
+  return d === 0 ? null : d;
+}
 
 /** What an act did not do, in the words of its refusal: a move or a place "was not saved", a take out "was not taken off". */
 export type NotDone = 'saved' | 'taken off' | 'undone' | 'made';

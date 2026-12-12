@@ -406,6 +406,79 @@ describe('round two: the seq seen, the PIN kept refused, a gateway, a create set
     expect(keel.log.filter((r) => r.m === 'POST')).toHaveLength(1);
   });
 
+  it('a New map on a world with a PIN is never held: the PIN is asked, then the same create is sent again', async () => {
+    const { board, keel } = setup({ worldPin: '4321' });
+    const first = await board.makeMap('Harbour', 2000);
+    expect('pin' in first).toBe(true);
+    if (!('pin' in first)) return;
+    expect(first.pin.text).toBe(PIN_ASK_LINE);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(board.unconfirmed).toBe(false);
+    expect(board.ask).toBeNull();
+    expect(await board.checkPin('1111')).toBe(PIN_WRONG_LINE);
+    expect(await board.checkPin('4321')).toBeNull();
+    const again = await board.makeMap('Harbour', 2000, first.attempt, 'send');
+    expect('row' in again).toBe(true);
+    const posts = keel.log.filter((r) => r.m === 'POST');
+    expect(posts).toHaveLength(2);
+    expect(posts[0].body).toBe(posts[1].body);
+    expect(posts[0].idem).toBe(posts[1].idem);
+    expect(keel.rows(W, 'map').filter((m) => m.name === 'Harbour')).toHaveLength(1);
+    expect(keel.counted).toBe(1);
+  });
+
+  it('a New map behind a Pin act held for the PIN waits its turn: answering sends the held act, then the Map', async () => {
+    const { board, keel, idle } = setup({ worldPin: '4321' });
+    board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    for (let i = 0; i < 200 && !board.ask; i++) await new Promise((r) => setTimeout(r, 5));
+    const made = board.makeMap('Harbour', 2000);
+    expect(board.waitingForPin).toBe(true);
+    expect(board.pending()).toMatchObject({ forPin: 2, queued: 0 });
+    await board.submitPin('4321');
+    const got = await made;
+    await idle();
+    expect('row' in got).toBe(true);
+    const paths = keel.log.filter((r) => r.m === 'POST' && r.pin === '4321').map((r) => r.path);
+    expect(paths).toEqual(['/pin/', '/map/']);
+  });
+
+  it('pending and abandon: what is on the wire finishes, queued and held acts are dropped unsent', async () => {
+    let gate: (() => void) | null = null;
+    const wrap = (f: typeof fetch) => (async (i: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST' && !gate) await new Promise<void>((r) => (gate = r));
+      return f(i, init);
+    }) as typeof fetch;
+    const { board, keel, idle } = setup({ wrap });
+    const a = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    await new Promise((r) => setTimeout(r, 20));
+    const b = board.place(MAP, { id: BEN, type: 'character', name: 'Ben' }, 200, 200);
+    expect(board.pending()).toEqual({ inFlight: true, forPin: 0, queued: 1, unsettled: 0 });
+    board.abandon();
+    expect(board.busy.has(b)).toBe(false);
+    gate!();
+    await idle();
+    expect(keel.row(W, 'pin', a)).not.toBeNull();
+    expect(keel.row(W, 'pin', b)).toBeNull();
+    expect(keel.log.filter((r) => r.m === 'POST')).toHaveLength(1);
+  });
+
+  it('an unsettled create is never dropped by a PIN ask cancelled (gate 2 P6)', async () => {
+    const { board, keel } = setup({ worldPin: '4321', pin: '4321' });
+    keel.fault({ on: (r) => r.m === 'POST', then: 'lose' });
+    keel.fault({ on: (r) => r.m === 'GET' && r.path.startsWith('/pin/'), then: 'drop' });
+    keel.fault({ on: (r) => r.m === 'GET' && r.path.startsWith('/pin/'), then: 'drop' });
+    const a = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    for (let i = 0; i < 200 && !board.statusRetry; i++) await new Promise((r) => setTimeout(r, 5));
+    keel.fault({ on: (r) => r.m === 'POST', then: { status: 401, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: { code: 'invalid_credentials', param: 'API-Pin', message: 'Incorrect PIN.' } }) } });
+    board.place(MAP, { id: BEN, type: 'character', name: 'Ben' }, 200, 200);
+    for (let i = 0; i < 400 && !board.ask; i++) await new Promise((r) => setTimeout(r, 5));
+    board.place(MAP, { id: BEN, type: 'character', name: 'Ben' }, 300, 300);
+    board.cancelPin();
+    expect(board.busy.has(a)).toBe(true);
+    expect(board.unconfirmed).toBe(true);
+    expect(board.pending().unsettled).toBe(1);
+  }, 30_000);
+
   it('a word said while away from the board is kept when it opens again', async () => {
     let gate: (() => void) | null = null;
     const wrap = (f: typeof fetch) => (async (i: RequestInfo | URL, init?: RequestInit) => {

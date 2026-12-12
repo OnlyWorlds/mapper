@@ -1,7 +1,8 @@
 // A world's board writes: placing, moving and taking out Pins, making a Map, and undoing what
-// landed. It lives at the page's level, one per world and key, and is bound to the world's state
-// the page holds now: an answer that lands after Back, after the route is read again, or after the
-// person went to another world and came back has somewhere to go.
+// landed. It lives and dies with the world's state the page holds (`ws`), not with the view: an
+// answer that lands after Back, or after the route is read again, has somewhere to go. Leaving the
+// world while anything is unconfirmed is asked first by the page, and Leave abandons what was not
+// sent (see `abandon`).
 //
 // One write at a time, in the order acted, each awaited before the next is sent. A Pin with a write
 // queued or in flight takes no act, and Undo does nothing while any write is queued. Every patch and
@@ -10,11 +11,12 @@
 // sent, another hand wrote since, and the write is refused without sending. A lost answer is settled
 // by one read, never by a silent resend (a create's resend carries the same id, key and bytes); a
 // create whose settling read is lost too stays drawn as saving and is settled again at the next act
-// or a Try again. The first write that meets a world's PIN is held, drawn as saving, with the queue
-// behind it, until the PIN is typed and checked once by `/me`; then the same act is sent again.
+// or a Try again. The first Pin write that meets a world's PIN is held, drawn as saving, with the
+// queue behind it, until the PIN is typed and checked once by `/me`; then the same act is sent
+// again. New map is never held: its 401 wrote nothing, so its form asks for the PIN in place.
 import { OwApiError, OwPreconditionFailedError, OwProposedError } from '@onlyworlds/sdk';
 import {
-  elementGoneWords, elsewhereWords, goneWords, MAP_NEEDS_PIN_LINE, mapGoneWords, NO_NAME, NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PAGE_ERROR_LINE, PIN_ASK_LINE, PIN_CANCELLED_LINE,
+  elementGoneWords, elsewhereWords, goneWords, MAP_LOST_LINE, MAP_NEEDS_PIN_LINE, mapGoneWords, NO_NAME, NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PAGE_ERROR_LINE, PIN_ASK_LINE, PIN_CANCELLED_LINE,
   PIN_PERSON_ASK_LINE, PIN_WRONG_LINE, pinWallWords, PROPOSAL_LINE, refusalWords, undoAllowed, UndoStack, type NotDone, type UndoEntry,
 } from '../core/board';
 import { linkId, str } from '../core/rows';
@@ -54,6 +56,8 @@ interface Act {
   run(): Promise<void>;
   /** Taken off the queue unsent (a PIN never given, the page's own error): its saving look goes. */
   drop(why: DropWhy): void;
+  /** An unsettled create's settling: never dropped, only put back to wait (it may have landed). */
+  unsettled?: boolean;
 }
 
 /** The act met the PIN wall's "A PIN is required" (or a PIN refused): it is held, and the PIN asked. */
@@ -96,7 +100,24 @@ export interface CreateAttempt {
 
 type CreateResult = { row: Row } | { gone: number | null } | { lost: true } | { refused: unknown };
 
-export type MapResult = { row: Row } | { words: string; attempt?: CreateAttempt };
+/**
+ * New map's answer: the row; or the words of what did not happen (with the attempt when a check may
+ * still find it landed); or, for a world with a PIN, the PIN to ask for in the form (nothing was
+ * written: the same attempt is sent again once the PIN is taken).
+ */
+export type MapResult = { row: Row } | { words: string; attempt?: CreateAttempt; lost?: boolean } | { pin: PinAsk; attempt: CreateAttempt };
+
+/** What the board still has unconfirmed, for the leave dialog's words. */
+export interface Pending {
+  /** A write is on the wire now; it finishes on its own. */
+  inFlight: boolean;
+  /** Acts held for the PIN (the held one and every one behind it). */
+  forPin: number;
+  /** Acts waiting their turn (nothing held). */
+  queued: number;
+  /** Creates whose answer and read were both lost. */
+  unsettled: number;
+}
 
 export class Board {
   /** Pins being saved, drawn over the store as they will be (a place, a move), by id. */
@@ -116,6 +137,8 @@ export class Board {
   ask: PinAsk | null = null;
   private queue: Act[] = [];
   private running = false;
+  /** The act on the wire now, when it is not held. */
+  private current: Act | null = null;
   private held: Act | null = null;
   /** Creates whose answer and settling read were both lost: drawn as saving, settled again later. */
   private unsettled: Act[] = [];
@@ -125,28 +148,14 @@ export class Board {
   private opening = 0;
   /** The PIN as it was last taken; never sent again once refused. */
   private pin: string | null;
-  private w: BoardWorld;
 
   constructor(
     readonly client: WriteClient,
-    w: BoardWorld,
+    private readonly w: BoardWorld,
     private readonly o: BoardOptions = {},
   ) {
-    this.w = w;
     this.refused = o.refused ?? new Set();
     this.pin = o.pin ?? null;
-  }
-
-  /** The world's state the page holds now for this world and key (a new one after the world is read again). */
-  rebind(w: BoardWorld): void {
-    this.w = w;
-  }
-
-  /** A PIN checked again at the key form for this key: the board saves with it from now on. */
-  takePin(pin: string): void {
-    if (this.pin === pin) return;
-    this.pin = pin;
-    this.client.setPin(pin);
   }
 
   /** The view's redraw, called after every change; answers its own removal. */
@@ -181,9 +190,29 @@ export class Board {
     return this.running || this.queue.length > 0 || this.held !== null || this.unsettled.length > 0;
   }
 
-  /** The held act is New map's: its form asks for the PIN. */
-  get heldMap(): boolean {
-    return !!this.held && this.held.pin === null;
+  /** What is unconfirmed now, by kind: the leave dialog says each. */
+  pending(): Pending {
+    const held = this.held ? 1 + this.queue.filter((a) => !a.unsettled).length : 0;
+    return {
+      inFlight: this.current !== null,
+      forPin: held,
+      queued: this.held ? 0 : this.queue.filter((a) => !a.unsettled).length,
+      unsettled: this.unsettled.length + this.queue.filter((a) => a.unsettled).length,
+    };
+  }
+
+  /**
+   * Leave, asked and answered: the write on the wire finishes on its own (writes take no page signal)
+   * and its answer goes nowhere visible; queued and held acts are dropped, nothing sent; unsettled
+   * creates are left as they are on keel (the next open reads the map fresh).
+   */
+  abandon(): void {
+    const acts = [...(this.held ? [this.held] : []), ...this.queue];
+    this.held = null;
+    this.queue = [];
+    this.ask = null;
+    for (const a of acts) if (!a.unsettled) a.drop('pin');
+    this.changed();
   }
 
   /** The held act waits for the PIN. */
@@ -223,7 +252,7 @@ export class Board {
 
   // ---- the queue
 
-  /** A new act: any create not yet settled is settled again first. */
+  /** A new act: any create not yet settled is settled again first (not while an act is held). */
   private enqueue(act: Act): void {
     this.requeueUnsettled();
     this.queue.push(act);
@@ -232,9 +261,15 @@ export class Board {
   }
 
   private requeueUnsettled(): void {
-    if (!this.unsettled.length) return;
+    if (!this.unsettled.length || this.held) return;
     this.queue.unshift(...this.unsettled);
     this.unsettled = [];
+  }
+
+  /** An act taken off unsent: an unsettled create goes back to wait, anything else is dropped. */
+  private dropOrKeep(a: Act, why: DropWhy): void {
+    if (a.unsettled) this.unsettled.push(a);
+    else a.drop(why);
   }
 
   /** Try again: the creates not yet settled are read again. */
@@ -251,17 +286,20 @@ export class Board {
     try {
       while (this.queue.length && !this.held) {
         const act = this.queue.shift()!;
+        this.current = act;
         try {
           await act.run();
         } catch (e) {
           if (e instanceof PinNeeded) {
             this.held = act;
-            this.ask = { text: this.o.person ? PIN_PERSON_ASK_LINE : PIN_ASK_LINE, error: e.wrong ? PIN_WRONG_LINE : null, checking: false };
+            this.ask = { text: this.askText(), error: e.wrong ? PIN_WRONG_LINE : null, checking: false };
           } else {
             console.error(e);
-            act.drop('error');
+            this.dropOrKeep(act, 'error');
             this.say(PAGE_ERROR_LINE);
           }
+        } finally {
+          this.current = null;
         }
         this.changed();
       }
@@ -277,16 +315,7 @@ export class Board {
    * or throws PinNeeded.
    */
   private trouble(e: unknown, name: string, notDone: NotDone): string {
-    if (e instanceof OwApiError && e.status === 401 && e.param === 'API-Pin') {
-      const wrong = this.client.hasPin;
-      if (wrong) {
-        if (this.pin) this.refused.add(this.pin);
-        this.pin = null;
-        this.client.setPin(null);
-        this.o.onPin?.(null);
-      }
-      throw new PinNeeded(wrong);
-    }
+    if (e instanceof OwApiError && e.status === 401 && e.param === 'API-Pin') throw new PinNeeded(this.pinRefused());
     if (e instanceof OwApiError && e.status === 429 && e.param === 'API-Pin') return pinWallWords(e.retryAfter);
     if (e instanceof OwApiError && (e.status === 401 || e.status === 403)) return refusalWords(name, notDone, 'key');
     if (e instanceof OwApiError && e.status === 429) return refusalWords(name, notDone, 'pause');
@@ -296,39 +325,66 @@ export class Board {
     throw e;
   }
 
-  /** A PIN typed now for the held act: checked once by `/me`, then the same act is sent again. */
-  async submitPin(typed: string): Promise<void> {
-    const ask = this.ask;
-    if (!ask || ask.checking) return;
+  /** The words a PIN is asked with: a co-builder's own, else the world's. */
+  askText(): string {
+    return this.o.person ? PIN_PERSON_ASK_LINE : PIN_ASK_LINE;
+  }
+
+  /**
+   * A write answered "A PIN is required" or "Incorrect PIN": a PIN the client held was refused, so
+   * it is never sent again and the page forgets it. Answers whether one was held (a wrong PIN).
+   */
+  private pinRefused(): boolean {
+    const wrong = this.client.hasPin;
+    if (wrong) {
+      if (this.pin) this.refused.add(this.pin);
+      this.pin = null;
+      this.client.setPin(null);
+      this.o.onPin?.(null);
+    }
+    return wrong;
+  }
+
+  /**
+   * A PIN typed now, checked once by `/me` (never by resending a write): taken by the client when
+   * right. Answers null when taken, else the words to say in the ask.
+   */
+  async checkPin(typed: string): Promise<string | null> {
     const pin = typed.trim();
-    if (!pin) {
-      ask.error = 'Type the PIN first.';
-      return this.changed();
-    }
-    if (this.refused.has(pin)) {
-      ask.error = PIN_WRONG_LINE;
-      return this.changed();
-    }
-    ask.checking = true;
-    ask.error = null;
-    this.changed();
+    if (!pin) return 'Type the PIN first.';
+    if (this.refused.has(pin)) return PIN_WRONG_LINE;
     try {
       await this.client.checkPin(pin);
     } catch (e) {
-      ask.checking = false;
       // A wrong PIN is a 401 that names the PIN; any other 401 is the key itself.
       if (e instanceof OwApiError && e.status === 401 && e.param === 'API-Pin') {
         this.refused.add(pin);
-        ask.error = PIN_WRONG_LINE;
-      } else if (e instanceof OwApiError && (e.status === 401 || e.status === 403)) ask.error = 'OnlyWorlds did not accept this key. Open the world again with a write key.';
-      else if (e instanceof OwApiError && e.status === 429 && e.param === 'API-Pin') ask.error = pinWallWords(e.retryAfter, false);
-      else if (e instanceof LostAnswer) ask.error = 'The PIN check did not reach OnlyWorlds. Try again.';
-      else ask.error = 'OnlyWorlds could not check the PIN. Try again.';
-      return this.changed();
+        return PIN_WRONG_LINE;
+      }
+      if (e instanceof OwApiError && (e.status === 401 || e.status === 403)) return 'OnlyWorlds did not accept this key. Open the world again with a write key.';
+      if (e instanceof OwApiError && e.status === 429 && e.param === 'API-Pin') return pinWallWords(e.retryAfter, false);
+      if (e instanceof LostAnswer) return 'The PIN check did not reach OnlyWorlds. Try again.';
+      return 'OnlyWorlds could not check the PIN. Try again.';
     }
     this.pin = pin;
     this.client.setPin(pin);
     this.o.onPin?.(pin);
+    return null;
+  }
+
+  /** A PIN typed now for the held act: checked once by `/me`, then the same act is sent again. */
+  async submitPin(typed: string): Promise<void> {
+    const ask = this.ask;
+    if (!ask || ask.checking) return;
+    ask.checking = true;
+    ask.error = null;
+    this.changed();
+    const wrong = await this.checkPin(typed);
+    ask.checking = false;
+    if (wrong) {
+      ask.error = wrong;
+      return this.changed();
+    }
     this.ask = null;
     const act = this.held;
     this.held = null;
@@ -337,13 +393,13 @@ export class Board {
     void this.pump();
   }
 
-  /** The PIN not given: the held act and every act behind it are dropped unsent. */
+  /** The PIN not given: the held act and every act behind it are dropped unsent; an unsettled create goes back to wait. */
   cancelPin(): void {
     const acts = [...(this.held ? [this.held] : []), ...this.queue];
     this.held = null;
     this.queue = [];
     this.ask = null;
-    for (const a of acts) a.drop('pin');
+    for (const a of acts) this.dropOrKeep(a, 'pin');
     this.say(PIN_CANCELLED_LINE);
     this.changed();
   }
@@ -467,7 +523,7 @@ export class Board {
       } else if ('lost' in got) {
         // Neither the answer nor a read of it came: it may have landed. It stays drawn as saving,
         // and is read again at the next act or a Try again; it is never made a second time.
-        this.unsettled.push({ pin: id, drop: () => this.done(id), run: async () => settle(await this.settleCreate('pin', a, null)) });
+        this.unsettled.push({ pin: id, unsettled: true, drop: () => this.done(id), run: async () => settle(await this.settleCreate('pin', a, null)) });
         this.say(`The save of ${name} was not confirmed, and OnlyWorlds could not be reached to check. It stays drawn as saving until it is: press Try again.`, true);
       } else {
         const e = got.refused;
@@ -666,10 +722,12 @@ export class Board {
 
   /**
    * New map: made with a minted id and key, 2000 by 2000. Answers the row, or the words of what did
-   * not happen. A lost answer whose read was lost too answers its attempt: pressed again, the same id,
-   * key and bytes are read and, if not there, sent again.
+   * not happen. It is never held: a world's PIN answers `pin` (nothing was written), and the form
+   * asks for it in place and sends the same attempt again (`how: 'send'`). A lost answer whose read
+   * was lost too answers its attempt with `lost`: pressed again (`how: 'settle'`), the same id, key
+   * and bytes are read and, if not there, sent again. Behind a held Pin act it waits its turn.
    */
-  makeMap(name: string, size: number, again?: CreateAttempt): Promise<MapResult> {
+  makeMap(name: string, size: number, again?: CreateAttempt, how: 'send' | 'settle' = again ? 'settle' : 'send'): Promise<MapResult> {
     const id = again?.id ?? crypto.randomUUID();
     const a: CreateAttempt = again ?? { id, key: crypto.randomUUID(), body: { id, name, width: size, height: size } };
     return new Promise((done) => {
@@ -677,7 +735,7 @@ export class Board {
         pin: null,
         drop: (why) => done({ words: why === 'pin' ? MAP_NEEDS_PIN_LINE : 'The map was not made. Try again.', attempt: why === 'error' ? a : undefined }),
         run: async () => {
-          const got = again ? await this.settleCreate('map', a, null) : await this.create('map', a);
+          const got = how === 'settle' ? await this.settleCreate('map', a, null) : await this.create('map', a);
           if ('row' in got) {
             this.w.store.put('map', [got.row]);
             this.w.pinCounts?.set(a.id, 0);
@@ -687,9 +745,13 @@ export class Board {
             return done({ row: got.row });
           }
           if ('gone' in got) return done({ words: 'The map was made, and has since been taken out of the world.' });
-          if ('lost' in got) return done({ words: 'OnlyWorlds did not confirm the map was made, and could not be reached to check. Press Make the map to check again: it is never made twice.', attempt: a });
-          // trouble() throws for the PIN: the act is held, and this promise waits for it.
-          done({ words: this.trouble(got.refused, 'The map', 'made') });
+          if ('lost' in got) return done({ words: MAP_LOST_LINE, attempt: a, lost: true });
+          const e = got.refused;
+          if (e instanceof OwApiError && e.status === 401 && e.param === 'API-Pin') {
+            const wrong = this.pinRefused();
+            return done({ pin: { text: this.askText(), error: wrong ? PIN_WRONG_LINE : null, checking: false }, attempt: a });
+          }
+          done({ words: this.trouble(e, 'The map', 'made') });
         },
       });
     });

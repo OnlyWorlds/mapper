@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clampDrop, clampMove, elementGoneWords, elsewhereWords, goneWords, isWriter, mapGoneWords, needsOwnPin, pinWallWords, refusalWords, placeSpot, roundXY, undoAllowed, UndoStack, UNDO_MAX, undoWords, withDrafts,
+  clampDrop, clampMove, elementGoneWords, elsewhereWords, goneWords, isWriter, mapGoneWords, needsOwnPin, pinWallWords, refusalWords, leaveWords, stayDelta, placeSpot, roundXY, undoAllowed, UndoStack, UNDO_MAX, undoWords, withDrafts,
 } from './board';
 import type { Slice } from './slice';
 import { WorldStore } from './store';
@@ -120,6 +120,26 @@ describe('the refusals’ words', () => {
     expect(pinWallWords(900)).toBe('OnlyWorlds is holding PIN checks on this account after too many wrong PINs. Nothing was saved. Try again in 15 minutes.');
     expect(pinWallWords(30, false)).toBe('OnlyWorlds is holding PIN checks on this account after too many wrong PINs. Try again in 30 s.');
   });
+});
+
+describe('leaving a world: the dialog says only what is true, by state', () => {
+  const none = { inFlight: false, forPin: 0, queued: 0, unsettled: 0 };
+  it('a write on the wire', () => expect(leaveWords({ ...none, inFlight: true })).toBe('A change is still saving: it finishes on its own.'));
+  it('a write on the wire and two acts held for the PIN', () => {
+    expect(leaveWords({ ...none, inFlight: true, forPin: 2 })).toBe('A change is still saving: it finishes on its own. 2 changes waiting for the PIN are not saved if you leave.');
+  });
+  it('one act held for the PIN', () => expect(leaveWords({ ...none, forPin: 1 })).toBe('A change waiting for the PIN is not saved if you leave.'));
+  it('acts waiting their turn', () => expect(leaveWords({ ...none, inFlight: true, queued: 3 })).toBe('A change is still saving: it finishes on its own. 3 changes waiting to be sent are not saved if you leave.'));
+  it('a create not confirmed never says it goes on saving', () => {
+    expect(leaveWords({ ...none, unsettled: 1 })).toBe('A change could not be confirmed: if it was saved, the map shows it when you open it again.');
+  });
+});
+
+describe('Stay after Back or Forward: back to the entry drawn, never writing over one', () => {
+  it('Back one entry: forward one', () => expect(stayDelta(3, 2)).toBe(1));
+  it('Back twice while the dialog was open: forward two', () => expect(stayDelta(3, 1)).toBe(2));
+  it('Forward one: back one', () => expect(stayDelta(1, 2)).toBe(-1));
+  it('depths that cannot tell: no move (nothing written over either)', () => expect(stayDelta(0, 0)).toBeNull());
 });
 
 describe('the Pins being saved, drawn over the slice', () => {
