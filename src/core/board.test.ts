@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clampDrop, clampMove, elementGoneWords, elsewhereWords, goneWords, isWriter, mapGoneWords, needsOwnPin, pinWallWords, refusalWords, leaveWords, stayDelta, placeSpot, roundXY, undoAllowed, UndoStack, UNDO_MAX, undoWords, withDrafts,
+  clampDrop, clampMove, elementGoneWords, elsewhereWords, goneWords, isWriter, mapGoneWords, needsOwnPin, pinWallWords, refusalWords, leaveWords, stayDelta, formAsk, leftWords, placeSpot, roundXY, undoAllowed, UndoStack, UNDO_MAX, undoWords, withDrafts,
 } from './board';
 import type { Slice } from './slice';
 import { WorldStore } from './store';
@@ -132,6 +132,18 @@ describe('leaving a world: the dialog says only what is true, by state', () => {
   it('acts waiting their turn', () => expect(leaveWords({ ...none, inFlight: true, queued: 3 })).toBe('A change is still saving: it finishes on its own. 3 changes waiting to be sent are not saved if you leave.'));
   it('a create not confirmed never says it goes on saving', () => {
     expect(leaveWords({ ...none, unsettled: 1 })).toBe('A change could not be confirmed: if it was saved, the map shows it when you open it again.');
+  });
+});
+
+describe('after Leave, and New map’s ask', () => {
+  it('what Leave dropped, where the board is drawn again', () => {
+    expect(leftWords(1)).toBe('A change was not saved: you chose to leave before it was sent.');
+    expect(leftWords(3)).toBe('3 changes were not saved: you chose to leave before they were sent.');
+  });
+  it('the form’s own ask first; else the board’s, whenever it comes', () => {
+    expect(formAsk('own', 'board')).toEqual({ ask: 'own', own: true });
+    expect(formAsk(null, 'board')).toEqual({ ask: 'board', own: false });
+    expect(formAsk(null, null)).toBeNull();
   });
 });
 

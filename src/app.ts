@@ -28,7 +28,7 @@ import type { ElementInfo, Row } from './core/types';
 import { plural, progressLine, type ReadStep } from './core/words';
 import { Api, asFailure, ENDED_LINE, failureWords, ReadFailure, ReadQueue } from './net/api';
 import { LostAnswer, WriteClient } from './net/write';
-import { BOARD_SIZE, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE } from './core/board';
+import { BOARD_SIZE, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk } from './core/board';
 import { Board, type CreateAttempt, type MapResult } from './work/board';
 import { openHolds } from './net/holds';
 import { button, clear, h, isPhone, typeName } from './ui/dom';
@@ -185,19 +185,13 @@ export class App {
         this.restoring = false;
         return;
       }
-      // A second Back while the dialog is open: the one dialog answers for both.
+      // A second Back while a dialog is open: that dialog answers for both (its Stay goes back to the entry drawn).
       if (this.asking) return;
       const to = this.writer.current().world;
       if (!this.leavesBoard(to)) return void this.route();
-      // Back or Forward to another world with something unconfirmed: asked first. Stay goes back to
-      // the entry drawn by history itself, so no entry is written over.
-      void this.askLeave().then((leave) => {
-        if (leave) return void this.route();
-        const d = stayDelta(this.shownDepth, this.writer.depth());
-        if (d === null) return;
-        this.restoring = true;
-        history.go(d);
-      });
+      // Back or Forward to another world with something unconfirmed: asked first; Leave routes to
+      // the address as it is then.
+      void this.askLeave().then((leave) => leave && void this.route());
     });
     // A write not yet answered: the page asks before it is left (the write itself is never stopped).
     window.addEventListener('beforeunload', (e) => {
@@ -256,7 +250,7 @@ export class App {
         if (leave) {
           board.abandon();
           this.left = true;
-        }
+        } else this.backToShown();
         done(leave);
       };
       const stay = button('Stay', () => end(false), { class: 'leave-stay' });
@@ -270,6 +264,19 @@ export class App {
       stay.focus();
     });
     return this.asking;
+  }
+
+  /**
+   * Stay: whatever moved history while the dialog was open (Back, Forward, a second Back), history
+   * itself goes back to the entry drawn, so no entry is written over. The flag that lets that move
+   * pass unrouted clears itself if no popstate comes (a move that history could not make).
+   */
+  private backToShown(): void {
+    const d = stayDelta(this.shownDepth, this.writer.depth());
+    if (d === null) return;
+    this.restoring = true;
+    window.setTimeout(() => (this.restoring = false), 1000);
+    history.go(d);
   }
 
   private keyQueue(world: string, key: string): ReadQueue {
@@ -331,7 +338,8 @@ export class App {
 
   private replaceAddress(url: string): void {
     try {
-      history.replaceState(null, '', url);
+      // The entry keeps its depth (the page's count of presses), so a Stay can count back across it.
+      history.replaceState({ mapper: 1, map: null, depth: this.writer.depth() }, '', url);
     } catch {
       /* the address stays */
     }
@@ -1473,26 +1481,33 @@ export class App {
         lock(true);
         say(k ? 'Checking whether the map was made.' : 'Making the map.', 'progress');
         const pending = board.makeMap(name, BOARD_SIZE, k?.attempt);
-        if (board.waitingForPin) {
-          // A Pin act waits for the PIN ahead of the Map: asked here, in place.
-          asking = { own: false };
-          say(MAP_BEHIND_PIN_LINE, 'progress');
-          off?.();
-          off = board.on(() => {
-            if (!asking || asking.own) return;
-            const b = board.ask;
-            if (!b) {
-              asking = null;
-              showAsk(null);
-              say('Making the map.', 'progress');
-              return;
-            }
-            showAsk(b.text, b.error, b.checking);
-          });
-          showAsk(board.ask?.text ?? null, board.ask?.error ?? null);
-        }
+        // While the Map waits its turn, the form listens: an act ahead of it that waits for the PIN,
+        // now or later, is asked here, in place; answered, the Map goes on.
+        let waiting = true;
+        const sync = () => {
+          if (!waiting || asking?.own) return;
+          const f = formAsk(null, board.ask);
+          if (f) {
+            asking = { own: false };
+            say(MAP_BEHIND_PIN_LINE, 'progress');
+            showAsk(f.ask.text, f.ask.error, f.ask.checking);
+          } else if (asking) {
+            asking = null;
+            showAsk(null);
+            say('Making the map.', 'progress');
+          }
+        };
+        off?.();
+        off = board.on(sync);
+        sync();
         void pending.then((got) => {
-          if (!asking?.own) showAsk(null);
+          waiting = false;
+          off?.();
+          off = null;
+          if (!asking?.own) {
+            asking = null;
+            showAsk(null);
+          }
           answered(got, name);
         });
       });

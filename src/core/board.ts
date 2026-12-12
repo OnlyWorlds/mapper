@@ -216,6 +216,20 @@ export function leaveWords(p: { inFlight: boolean; forPin: number; queued: numbe
   return out.join(' ');
 }
 
+/** After Leave, where the board is drawn again: what was dropped unsent. */
+export function leftWords(n: number): string {
+  return `${n === 1 ? 'A change was' : `${n} changes were`} not saved: you chose to leave before ${n === 1 ? 'it was' : 'they were'} sent.`;
+}
+
+/**
+ * New map's form, busy: the ask to show. Its own create's (nothing written yet) comes first; else the
+ * board's, whenever an act ahead of the Map waits for the PIN, however late it came to wait.
+ */
+export function formAsk<T>(own: T | null, boardAsk: T | null): { ask: T; own: boolean } | null {
+  if (own) return { ask: own, own: true };
+  return boardAsk ? { ask: boardAsk, own: false } : null;
+}
+
 /**
  * Stay, after Back or Forward to another world: how far to go to stand where the page was, from the
  * entries' depths (the page's own count of presses). Null when the depths cannot tell (no move).

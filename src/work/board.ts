@@ -16,7 +16,7 @@
 // again. New map is never held: its 401 wrote nothing, so its form asks for the PIN in place.
 import { OwApiError, OwPreconditionFailedError, OwProposedError } from '@onlyworlds/sdk';
 import {
-  elementGoneWords, elsewhereWords, goneWords, MAP_LOST_LINE, MAP_NEEDS_PIN_LINE, mapGoneWords, NO_NAME, NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PAGE_ERROR_LINE, PIN_ASK_LINE, PIN_CANCELLED_LINE,
+  elementGoneWords, elsewhereWords, goneWords, leftWords, MAP_LOST_LINE, MAP_NEEDS_PIN_LINE, mapGoneWords, NO_NAME, NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PAGE_ERROR_LINE, PIN_ASK_LINE, PIN_CANCELLED_LINE,
   PIN_PERSON_ASK_LINE, PIN_WRONG_LINE, pinWallWords, PROPOSAL_LINE, refusalWords, undoAllowed, UndoStack, type NotDone, type UndoEntry,
 } from '../core/board';
 import { linkId, str } from '../core/rows';
@@ -211,7 +211,13 @@ export class Board {
     this.held = null;
     this.queue = [];
     this.ask = null;
-    for (const a of acts) if (!a.unsettled) a.drop('pin');
+    let dropped = 0;
+    for (const a of acts) {
+      if (!a.unsettled) dropped++;
+      this.dropOrKeep(a, 'pin');
+    }
+    // Said where the board is drawn again (a Leave that lands back on this world); kept creates keep Try again.
+    if (dropped) this.say(leftWords(dropped), this.unsettled.length > 0);
     this.changed();
   }
 
@@ -400,7 +406,7 @@ export class Board {
     this.queue = [];
     this.ask = null;
     for (const a of acts) this.dropOrKeep(a, 'pin');
-    this.say(PIN_CANCELLED_LINE);
+    this.say(PIN_CANCELLED_LINE, this.unsettled.length > 0);
     this.changed();
   }
 

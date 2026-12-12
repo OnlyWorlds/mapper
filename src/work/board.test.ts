@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { keelFetch, playedKeel } from '../../walk/keel.mjs';
-import { NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PIN_ASK_LINE, PIN_PERSON_ASK_LINE, PIN_WRONG_LINE, elsewhereWords, goneWords } from '../core/board';
+import { formAsk, NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PIN_ASK_LINE, PIN_PERSON_ASK_LINE, PIN_WRONG_LINE, elsewhereWords, goneWords } from '../core/board';
 import { seqOf, WorldStore } from '../core/store';
 import { ReadQueue } from '../net/api';
 import { LostAnswer, WriteClient, writeFetch } from '../net/write';
@@ -442,6 +442,52 @@ describe('round two: the seq seen, the PIN kept refused, a gateway, a create set
     expect(paths).toEqual(['/pin/', '/map/']);
   });
 
+  it('New map pressed while a Pin write is on the wire that then meets the PIN: the board’s ask is there for the form (gate 3 P8)', async () => {
+    let gate: (() => void) | null = null;
+    const wrap = (f: typeof fetch) => (async (i: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST' && gate === null) await new Promise<void>((r) => (gate = r));
+      return f(i, init);
+    }) as typeof fetch;
+    const { board, keel } = setup({ worldPin: '4321', wrap });
+    board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(board.waitingForPin).toBe(false); // what the form sees at its submit
+    let settled = false;
+    const made = board.makeMap('Quay', 2000).then((got) => ((settled = true), got));
+    const seen: (string | null)[] = [];
+    const off = board.on(() => seen.push(formAsk(null, board.ask)?.ask.text ?? null));
+    gate!();
+    for (let i = 0; i < 200 && !board.ask; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(settled).toBe(false);
+    expect(seen).toContain(PIN_ASK_LINE);
+    await board.submitPin('4321');
+    const got = await made;
+    off();
+    expect('row' in got).toBe(true);
+    expect(keel.log.filter((r) => r.m === 'POST' && r.pin === '4321').map((r) => r.path)).toEqual(['/pin/', '/map/']);
+  });
+
+  it('Leave that lands back on the same world keeps a working board: unsettled creates kept with Try again, the dropped act said', async () => {
+    const { board, keel } = setup({ worldPin: '4321', pin: '4321' });
+    keel.fault({ on: (r) => r.m === 'POST', then: 'lose' });
+    keel.fault({ on: (r) => r.m === 'GET' && r.path.startsWith('/pin/'), then: 'drop' });
+    keel.fault({ on: (r) => r.m === 'GET' && r.path.startsWith('/pin/'), then: 'drop' });
+    const a = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    for (let i = 0; i < 200 && !board.statusRetry; i++) await new Promise((r) => setTimeout(r, 5));
+    keel.fault({ on: (r) => r.m === 'POST', then: { status: 401, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: { code: 'invalid_credentials', param: 'API-Pin', message: 'Incorrect PIN.' } }) } });
+    board.place(MAP, { id: BEN, type: 'character', name: 'Ben' }, 200, 200);
+    for (let i = 0; i < 400 && !board.ask; i++) await new Promise((r) => setTimeout(r, 5));
+    board.abandon();
+    expect(board.busy.has(a)).toBe(true);
+    expect(board.pending()).toEqual({ inFlight: false, forPin: 0, queued: 0, unsettled: 1 });
+    expect(board.status).toBe('A change was not saved: you chose to leave before it was sent.');
+    expect(board.statusRetry).toBe(true);
+    board.retry();
+    for (let i = 0; i < 400 && board.unconfirmed; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(board.busy.has(a)).toBe(false);
+    expect(keel.rows(W, 'pin').filter((p) => p.element_id === ADA)).toHaveLength(1);
+  }, 30_000);
+
   it('pending and abandon: what is on the wire finishes, queued and held acts are dropped unsent', async () => {
     let gate: (() => void) | null = null;
     const wrap = (f: typeof fetch) => (async (i: RequestInfo | URL, init?: RequestInit) => {
@@ -477,6 +523,8 @@ describe('round two: the seq seen, the PIN kept refused, a gateway, a create set
     expect(board.busy.has(a)).toBe(true);
     expect(board.unconfirmed).toBe(true);
     expect(board.pending().unsettled).toBe(1);
+    // The kept create keeps its Try again.
+    expect(board.statusRetry).toBe(true);
   }, 30_000);
 
   it('a word said while away from the board is kept when it opens again', async () => {
