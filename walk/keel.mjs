@@ -15,6 +15,18 @@
 //   - an AI seat's create is 201 marked `x_review_proposed`; its patch in a world that takes its
 //     writes as proposals is 202 `{proposal}`; a contributor's write on another's Pin is 403;
 //   - `invalid_link` (400, `param` the field) when a Pin names a Map or an element not in the world.
+// For a sign-in (an account token, `Authorization: Bearer ow_a_...`):
+//   - GET /account/worlds lists the worlds the account owns or is a member of, each row with `role`
+//     (owner or collaborator) and, for a member, `member_role`; a world is read on the token with
+//     `?world=` by its owner or a member;
+//   - POST /account/worlds/{id}/keys mints a world key (owner: the owner's key; member: a person's key
+//     at their role), never replayed: a second mint under the same Idempotency-Key makes a second key;
+//     a member's write key while their account has no PIN is 409 `pin_required`;
+//   - GET /account/worlds/{id}/keys/made?key= names the key a mint under that key made (revoked or
+//     not), one 404 for anything else; DELETE /account/worlds/{id}/keys/{keyId} revokes it (204, a
+//     revoked one too), and a revoked key then answers 401 `key_revoked`;
+//   - DELETE /account/tokens/{id} revokes the token: its unkept keys go with it, unless the account
+//     holds another live token of the same client, which takes them; a revoked or ended token is 401.
 // Faults are queued by the walk: `keel.fault({ on, then })`, used once each (see `handle`).
 
 const TYPES = ['ability', 'character', 'collective', 'construct', 'creature', 'event', 'family', 'institution', 'language', 'law', 'location', 'map', 'marker', 'narrative', 'object', 'phenomenon', 'pin', 'relation', 'species', 'title', 'trait', 'zone'];
@@ -22,7 +34,7 @@ const TYPES = ['ability', 'character', 'collective', 'construct', 'creature', 'e
 const envelope = (code, message, extra = {}) => ({ error: { code, message, type: code, ...extra } });
 
 /**
- * worlds: [{ id, name, pin, proposals, rows: { type: [row] } }]
+ * worlds: [{ id, name, pin, proposals, owner, members: { account: { role, membership } }, rows: { type: [row] } }]
  * keys:   { key: { world, scope, kind, role, account, membership } }
  * accounts: { account: { pin } }  (a person's own PIN; an owner's account holds the wall's count)
  */
@@ -33,7 +45,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     let seq = w.seqStart ?? 100;
     for (const t of TYPES) rows.set(t, new Map());
     for (const [t, list] of Object.entries(w.rows ?? {})) for (const r of list) rows.get(t).set(r.id, { ...r, type: t, change_seq: r.change_seq ?? ++seq });
-    W.set(w.id, { id: w.id, name: w.name ?? 'Played', pin: w.pin ?? null, proposals: !!w.proposals, rows, tomb: new Map(), seq });
+    W.set(w.id, { id: w.id, name: w.name ?? 'Played', pin: w.pin ?? null, proposals: !!w.proposals, public: !!w.public, owner: w.owner ?? null, members: w.members ?? {}, rows, tomb: new Map(), seq });
   }
   const acc = new Map(Object.entries(accounts).map(([k, v]) => [k, { pin: v.pin ?? null, wrong: new Set(), heldUntil: 0 }]));
   const accOf = (name) => {
@@ -43,10 +55,32 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
   const idem = new Map();
   const faults = [];
   const log = [];
+  /** Account tokens, by the token: { id, account, client, revoked }. */
+  const tokens = new Map();
+  /** Keys minted on a token, in order: { id, key, world, account, token, idem, revoked }. */
+  const minted = [];
   const keel = {
     worlds: W,
     keys,
     log,
+    tokens,
+    minted,
+    /** A sign-in's token for an account, as the exchange answers it. */
+    newToken(account, client = 'mapper') {
+      const n = tokens.size + 1;
+      const token = `ow_a_${account.replace(/[^a-z0-9]/gi, '').padEnd(8, 'x')}${String(n).padStart(32, '0')}`;
+      tokens.set(token, { id: `tok-${n}`, account, client, revoked: false });
+      return { token, id: `tok-${n}` };
+    },
+    /** The token works no more (it ended by itself): its next call is a 401, its keys stay. */
+    endToken(token) {
+      const t = tokens.get(token);
+      if (t) t.ended = true;
+    },
+    /** Keys minted and still live. */
+    liveKeys() {
+      return minted.filter((k) => !k.revoked);
+    },
     /** Requests that wrote (or tried to), in order: `${method} ${path}`. */
     writes: [],
     /** PIN checks that counted against an account (a wrong PIN, on a write or on /me). */
@@ -117,7 +151,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     const u = new URL(req.url);
     const m = req.method.toUpperCase();
     const p = u.pathname.replace(/^\/api\/v2/, '');
-    const entry = { m, path: p, q: u.search, pin: req.headers['api-pin'] ?? null, key: req.headers['api-key'] ?? null, ifMatch: req.headers['if-match'] ?? null, idem: req.headers['idempotency-key'] ?? null, body: req.body ?? null, at: Date.now() };
+    const entry = { m, path: p, q: u.search, pin: req.headers['api-pin'] ?? null, key: req.headers['api-key'] ?? null, bearer: (req.headers.authorization ?? '').replace(/^Bearer /, '') || null, ifMatch: req.headers['if-match'] ?? null, idem: req.headers['idempotency-key'] ?? null, body: req.body ?? null, at: Date.now() };
     log.push(entry);
     if (m === 'OPTIONS') return { status: 204, headers: { ...cors, 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' }, body: '' };
     const f = faults.findIndex((x) => x.on(entry));
@@ -137,11 +171,91 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     return fault?.delayMs ? { ...answer, delayMs: fault.delayMs } : answer;
   }
 
-  function route(m, p, u, req, entry) {
+  /** The account's place in a world: owner, a member at a role, or none. */
+  function placeIn(w, accountName) {
+    if (!w || !accountName) return null;
+    if (w.owner === accountName) return { role: 'owner' };
+    const mem = w.members[accountName];
+    return mem ? { role: 'collaborator', member_role: mem.role, membership: mem.membership ?? `mem-${accountName}` } : null;
+  }
+
+  /** A request on an account token: the account's worlds, a world read on the token, a key's mint, lookup and revoke, the token's own revoke. */
+  function account(m, p, u, req, bearer) {
+    const t = bearer ? tokens.get(bearer) : null;
+    if (!t || t.revoked || t.ended) return json(401, envelope(t ? 'key_revoked' : 'invalid_credentials', 'This token works no more.'));
+    if (m !== 'GET') keel.writes.push(`${m} ${p}`);
+    const parts = p.split('/').filter(Boolean);
+    if (parts[0] === 'account' && parts[1] === 'tokens' && parts[2] && m === 'DELETE') {
+      if (decodeURIComponent(parts[2]) !== t.id) return json(404, envelope('not_found', 'No such token.'));
+      t.revoked = true;
+      // Its unkept keys: another live token of the same client takes them, else they go with it.
+      const heir = [...tokens.entries()].find(([, o]) => o !== t && !o.revoked && !o.ended && o.account === t.account && o.client === t.client);
+      for (const k of minted) {
+        if (k.token !== bearer || k.revoked) continue;
+        if (heir) k.token = heir[0];
+        else {
+          k.revoked = true;
+          keys[k.key].revoked = true;
+        }
+      }
+      return json(204, null);
+    }
+    if (parts[0] === 'account' && parts[1] === 'worlds' && !parts[2]) {
+      const rows = [];
+      for (const w of W.values()) {
+        const at = placeIn(w, t.account);
+        if (at) rows.push({ id: w.id, name: w.name, role: at.role, ...(at.member_role ? { member_role: at.member_role } : {}), public_read: !!w.public, keys: [] });
+      }
+      return json(200, { data: rows });
+    }
+    if (parts[0] === 'account' && parts[1] === 'worlds' && parts[3] === 'keys') {
+      const w = W.get(decodeURIComponent(parts[2]));
+      const at = placeIn(w, t.account);
+      if (!at) return json(404, envelope('not_found', 'World not found.'));
+      if (m === 'POST' && !parts[4]) {
+        const body = JSON.parse(req.body ?? '{}');
+        const scope = body.scope === 'read' ? 'read' : 'write';
+        if (at.role !== 'owner' && scope === 'write' && !accOf(t.account).pin) return json(409, envelope('pin_required', 'Set an account PIN first: a write key for a membership needs one.'));
+        const n = minted.length + 1;
+        const id = `key-${n}`;
+        const key = `ow_${scope === 'write' ? 'w' : 'r'}_minted${String(n).padStart(30, '0')}`;
+        const person = at.role !== 'owner';
+        keys[key] = { world: w.id, scope, kind: person ? 'person' : 'owner', role: person ? at.member_role : 'owner', account: t.account, membership: person ? at.membership : null };
+        minted.push({ id, key, world: w.id, account: t.account, token: bearer, idem: req.headers['idempotency-key'] ?? null, revoked: false, keep: !!body.keep, scope });
+        return json(201, { id, name: body.name ?? '', last4: key.slice(-4), scope: scope.toUpperCase(), last_used_at: null, revoked: false, key, kept: !!body.keep });
+      }
+      if (m === 'GET' && parts[4] === 'made') {
+        const want = u.searchParams.get('key');
+        const k = minted.find((x) => x.world === w.id && x.account === t.account && want && x.idem === want);
+        if (!k) return json(404, envelope('not_found', 'Not found.'));
+        return json(200, { id: k.id, name: '', last4: k.key.slice(-4), scope: k.scope.toUpperCase(), last_used_at: null, revoked: k.revoked, kept: k.keep });
+      }
+      if (m === 'DELETE' && parts[4]) {
+        const k = minted.find((x) => x.world === w.id && x.id === decodeURIComponent(parts[4]) && (at.role === 'owner' || x.account === t.account));
+        if (!k) return json(404, envelope('not_found', 'No such key.'));
+        k.revoked = true;
+        keys[k.key].revoked = true;
+        return json(204, null);
+      }
+      return json(405, envelope('method_not_allowed', 'Not here.'));
+    }
+    // A world read on the token: its owner or a member, as the owner reads it here (no slices played).
+    const world = u.searchParams.get('world');
+    const w = W.get(world);
+    const at = placeIn(w, t.account);
+    if (!at) return json(404, envelope('not_found', 'World not found.'));
+    if (m !== 'GET') return json(403, envelope('permission_error', 'A token reads a world; its writes go on a world key.'));
+    return route(m, p, u, { ...req, headers: { ...req.headers, authorization: undefined } }, null, { world: w.id });
+  }
+
+  function route(m, p, u, req, entry, reader = null) {
     const key = req.headers['api-key'];
+    const bearer = (req.headers.authorization ?? '').replace(/^Bearer /, '') || null;
+    if (bearer || p.startsWith('/account/')) return account(m, p, u, req, bearer);
     const k = key ? keys[key] : null;
     if (key && !k) return json(401, envelope('invalid_credentials', 'Invalid API key.'));
-    const worldId = k?.world ?? u.searchParams.get('world');
+    if (k?.revoked) return json(401, envelope('key_revoked', 'This key was revoked.'));
+    const worldId = k?.world ?? reader?.world ?? u.searchParams.get('world');
     const w = W.get(worldId);
     if (!w) return json(404, envelope('not_found', 'World not found.'));
     const parts = p.split('/').filter(Boolean);
@@ -156,6 +270,8 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       return json(200, { world: { id: w.id, name: w.name }, scope: k.scope, kind: k.kind, role: k.role, membership: k.membership ?? null, character: null, lenses: [], lenses_from: 'none' });
     }
     if (parts[0] === 'world') {
+      // A world read with no key and no token: only a public one answers.
+      if (!k && !reader && !w.public) return json(404, envelope('not_found', 'World not found.'));
       const types = {};
       for (const t of TYPES) types[t] = w.rows.get(t).size;
       return json(200, { id: w.id, name: w.name, counts: { total: Object.values(types).reduce((a, b) => a + b, 0), types } });
@@ -166,7 +282,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     const id = parts[1] ?? null;
 
     if (m === 'GET') {
-      if (!k && !w.public) return json(404, envelope('not_found', 'World not found.'));
+      if (!k && !w.public && !reader) return json(404, envelope('not_found', 'World not found.'));
       if (id) {
         const r = table.get(id);
         if (r) return json(200, r);

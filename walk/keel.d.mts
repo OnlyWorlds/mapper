@@ -1,10 +1,27 @@
 // Types for the played keel, as the unit tests use it (walk/keel.mjs).
 type KeelRow = { id: string } & Record<string, unknown>;
+export interface MintedRow {
+  id: string;
+  key: string;
+  world: string;
+  account: string;
+  token: string;
+  idem: string | null;
+  revoked: boolean;
+  keep: boolean;
+  scope: string;
+}
 export interface PlayedKeel {
-  log: { m: string; path: string; q: string; pin: string | null; key: string | null; ifMatch: string | null; idem: string | null; body: string | null; at: number }[];
+  log: { m: string; path: string; q: string; pin: string | null; key: string | null; bearer: string | null; ifMatch: string | null; idem: string | null; body: string | null; at: number }[];
   writes: string[];
   counted: number;
-  fault(f: { on: (req: { m: string; path: string; idem: string | null; body: string | null }) => boolean; then: unknown; delayMs?: number }): void;
+  keys: Record<string, { world: string; scope: string; kind: string; role: string; account: string; membership?: string | null; revoked?: boolean }>;
+  tokens: Map<string, { id: string; account: string; client: string; revoked: boolean; ended?: boolean }>;
+  minted: MintedRow[];
+  newToken(account: string, client?: string): { token: string; id: string };
+  endToken(token: string): void;
+  liveKeys(): MintedRow[];
+  fault(f: { on: (req: { m: string; path: string; q: string; idem: string | null; body: string | null; key: string | null; bearer: string | null }) => boolean; then: unknown; delayMs?: number }): void;
   clearFaults(): void;
   row(world: string, type: string, id: string): KeelRow | null;
   rows(world: string, type: string): KeelRow[];
@@ -12,7 +29,7 @@ export interface PlayedKeel {
   deleteDirect(world: string, type: string, id: string): void;
 }
 export function playedKeel(o: {
-  worlds?: { id: string; name?: string; pin?: string | null; proposals?: boolean; seqStart?: number; rows?: Record<string, Record<string, unknown>[]> }[];
+  worlds?: { id: string; name?: string; pin?: string | null; proposals?: boolean; seqStart?: number; owner?: string; members?: Record<string, { role: string; membership?: string }>; rows?: Record<string, Record<string, unknown>[]> }[];
   keys?: Record<string, { world: string; scope: string; kind: string; role: string; account: string; membership?: string | null }>;
   accounts?: Record<string, { pin?: string | null }>;
 }): PlayedKeel;
