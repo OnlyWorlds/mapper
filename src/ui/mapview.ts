@@ -73,6 +73,8 @@ export interface MapStatus {
   notes: string[];
   /** What a `by-kind` layout map does not place: its own line, never the map's failure (unplaced.ts's words). */
   count: { text: string; cls: string; retry?: () => void } | null;
+  /** How the picture was made, for a person who asks: said under the List, never over the map. */
+  about?: string[];
 }
 
 interface Stats {
@@ -1211,18 +1213,6 @@ export class MapView implements ModeHost {
     if (s) {
       const o = outLine(s);
       if (o) line(o, 'out');
-      // A size written as 0 or below is said as such: the file holds it, the drawing cannot use it.
-      const notAbove0 = [this.reading.width, this.reading.height].some((n) => n !== null && n <= 0);
-      const lead = notAbove0 ? 'This map\'s written size is not above 0' : 'This map has no written size';
-      if (s.frame.from === 'picture') line(`${lead}; it takes its picture's size.`);
-      else if (s.frame.from === 'points') line(`${lead}; its frame is measured from its points.`);
-      else if (s.frame.from === 'plan') {
-        // One side written (above 0), the other missing: said as one side, never as no size at all.
-        const written = [this.reading.width, this.reading.height].filter((n) => n !== null && n > 0).length;
-        line(written === 1 ? 'This map’s written size is missing on one side; that side is drawn at least 2,000 long, longer where its points reach.' : `${lead}; it is drawn at least 2,000 wide and 2,000 high, larger where its points reach.`);
-      }
-      else if (s.frame.from === 'none' && notAbove0) line(`${lead}; it is drawn on a stand-in frame.`);
-      if (this.reading.depth !== null && s.zMax !== null && s.zMax > this.reading.depth) line(`Some points stand higher than the map's depth of ${this.reading.depth}; they are drawn where written.`);
     }
     for (const n of this.status.notes) line(n, 'note');
     const c = this.status.count;
@@ -1230,7 +1220,33 @@ export class MapView implements ModeHost {
       if (c.retry) box.append(h('p', { class: `${c.cls} unplaced`, role: 'alert' }, c.text + ' ', button('Try again', c.retry, { class: 'retry' })));
       else line(c.text, `${c.cls} unplaced`);
     }
+    this.renderAbout();
     this.layoutChanged();
+  }
+
+  /**
+   * How the picture was made, said under the List rather than over the map: the frame a map with no
+   * written size takes, points above its depth, and what the page hands in (`status.about`).
+   */
+  private aboutLines(): string[] {
+    const out: string[] = [];
+    const s = this.scene;
+    if (s) {
+      // A size written as 0 or below is said as such: the file holds it, the drawing cannot use it.
+      const notAbove0 = [this.reading.width, this.reading.height].some((n) => n !== null && n <= 0);
+      const lead = notAbove0 ? 'This map’s written size is not above 0' : 'This map has no written size';
+      if (s.frame.from === 'picture') out.push(`${lead}; it takes its picture’s size.`);
+      else if (s.frame.from === 'points') out.push(`${lead}; it is sized to fit its pins and zones.`);
+      else if (s.frame.from === 'plan') {
+        // One side written (above 0), the other missing: said as one side, never as no size at all.
+        const written = [this.reading.width, this.reading.height].filter((n) => n !== null && n > 0).length;
+        out.push(written === 1 ? 'This map’s written size is missing on one side; that side is drawn at least 2,000 long, longer where its pins and zones reach.' : `${lead}; it is drawn at least 2,000 wide and 2,000 high, larger where its pins and zones reach.`);
+      }
+      else if (s.frame.from === 'none' && notAbove0) out.push(`${lead}; it is drawn at a size of its own.`);
+      if (this.reading.depth !== null && s.zMax !== null && s.zMax > this.reading.depth) out.push(`Some of its pins and zones stand higher than the map’s depth of ${this.reading.depth}; they are drawn where written.`);
+    }
+    out.push(...(this.status.about ?? []));
+    return out;
   }
 
   /** The overlays changed size (a status line, the element head's maps): keep the selection clear. */
@@ -1370,7 +1386,8 @@ export class MapView implements ModeHost {
   private keepClear(): void {
     const s = this.scene;
     if (!s || (!this.camera && !this.is3d)) return;
-    const pin = [...this.selection].map((id) => s.byId.get(id)).find((it): it is PinItem => it?.kind === 'pin');
+    const pins = [...this.selection].map((id) => s.byId.get(id)).filter((it): it is PinItem => it?.kind === 'pin');
+    const pin = pins[0];
     if (!pin) return;
     const root = this.root.getBoundingClientRect();
     const top = this.els.head.getBoundingClientRect().bottom - root.top;
@@ -1381,20 +1398,31 @@ export class MapView implements ModeHost {
       if (p.top - root.top > this.view.h * 0.3) bottom = p.top - root.top;
       else right = p.left - root.left;
     }
+    // The zoom column (beside an open card, at its left) is kept off the selected Pins too.
+    const z = this.root.querySelector<HTMLElement>('.zoom')?.getBoundingClientRect();
+    const zoom = z && z.width > 0 ? [z.left - root.left, z.top - root.top, z.right - root.left, z.bottom - root.top] : null;
     if (bottom - top < 60 || right < 60) return;
     const tx = right / 2;
     const ty = (top + bottom) / 2;
     const m = 24;
+    const clear = (x: number, y: number) => x >= m && x <= right - m && y >= top + m && y <= bottom - m
+      && !(zoom && x >= zoom[0] - m && x <= zoom[2] + m && y >= zoom[1] - m && y <= zoom[3] + m);
     if (this.surface && this.is3d) {
       const sf = this.surface;
       const p = sf.project(pin.x, pin.y, pin.z);
-      if (p && p[0] >= m && p[0] <= right - m && p[1] >= top + m && p[1] <= bottom - m) return;
+      if (p && clear(p[0], p[1])) return;
       this.place3d(() => (p ? sf.nudge(pin.x, pin.y, pin.z, p[0], p[1], tx, ty) : sf.centreOn(pin.x, pin.y, pin.z)));
       return;
     }
     if (!this.camera) return;
-    const [sx, sy] = toScreen(this.camera, this.view, pin.x, pin.y);
-    if (sx >= m && sx <= right - m && sy >= top + m && sy <= bottom - m) return;
+    // Every selected Pin (a press over several selects them all): their box is kept in the free part,
+    // its middle on the free part's middle.
+    const pts = pins.map((p) => toScreen(this.camera!, this.view, p.x, p.y));
+    const x0 = Math.min(...pts.map((q) => q[0])), x1 = Math.max(...pts.map((q) => q[0]));
+    const y0 = Math.min(...pts.map((q) => q[1])), y1 = Math.max(...pts.map((q) => q[1]));
+    if (x0 >= m && x1 <= right - m && y0 >= top + m && y1 <= bottom - m && pts.every((q) => clear(q[0], q[1]))) return;
+    const sx = (x0 + x1) / 2;
+    const sy = (y0 + y1) / 2;
     this.camera = { ...this.camera, cx: this.camera.cx + (sx - tx) / this.camera.s, cy: this.camera.cy - (sy - ty) / this.camera.s };
     this.settled = true;
     this.scheduleRest(0);
@@ -1554,7 +1582,8 @@ export class MapView implements ModeHost {
       return { el, name: info.name ?? 'An element this reader cannot see', type, where: this.unsaved ? null : where };
     });
     rows.sort((a, b) => byName(a.name, b.name));
-    box.append(h('h2', {}, `On this map (${rows.length})`));
+    // How the picture was made first, so it is in reach however many rows follow.
+    box.append(this.aboutBox, h('h2', {}, `${this.unsaved ? 'On this picture' : 'On this map'} (${rows.length})`));
     const ul = h('ul', { class: 'rows list-rows' });
     for (const r of rows) {
       const b = button('', () => this.selectElement(r.el, true), { class: 'row' });
@@ -1562,6 +1591,17 @@ export class MapView implements ModeHost {
       ul.append(h('li', {}, b));
     }
     box.append(ul);
+    this.renderAbout();
+  }
+
+  /** The List's last part: how the picture was made, redrawn alone so a status line never moves a focus in the List. */
+  private aboutBox: HTMLElement = h('div', { class: 'about' });
+
+  private renderAbout(): void {
+    const box = this.aboutBox;
+    clear(box);
+    const about = this.aboutLines();
+    if (about.length) box.append(h('h2', {}, this.unsaved ? 'About this picture' : 'About this map'), ...about.map((t) => h('p', { class: 'note' }, t)));
   }
 
   private toggleLines(): void {

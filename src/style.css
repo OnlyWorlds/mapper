@@ -10,6 +10,10 @@
   --border: #d9d6cd;
   --accent: #b4441a;
   --hover: #0e7490;
+  /* A link under the pointer: darker than at rest (7.0:1 on the ground). */
+  --link-hover: #0a5a6e;
+  /* The globe beside a world's name, in light: a darker cyan than the brand's, 5.05:1 on the ground. */
+  --globe: #0b6f99;
   --error: #a3261b;
   --map-bg: #e6e3db;
   --map-frame: #f7f6f2;
@@ -39,6 +43,7 @@
     --border: #33373e;
     --accent: #f08a5d;
     --hover: #5ccbe0;
+    --link-hover: #3fb3c9;
     --error: #ff8a7a;
     --map-bg: #0f1012;
     --map-frame: #1a1c20;
@@ -73,8 +78,11 @@ button {
   min-height: 2.25rem;
 }
 button:hover { border-color: var(--muted); }
-button:focus-visible, a:focus-visible, input:focus-visible, canvas:focus-visible { outline: 2px solid var(--hover); outline-offset: 2px; }
-a { color: var(--hover); }
+button:focus-visible, a:focus-visible, input:focus-visible, canvas:focus-visible, summary:focus-visible { outline: 2px solid var(--hover); outline-offset: 2px; }
+/* One link look: underlined at rest (touch has no hover), a darker colour under the pointer. */
+/* (A link with a class of its own, a world's card or a row in the globe's menu, keeps its own look.) */
+a { color: var(--hover); text-decoration: underline; text-underline-offset: 3px; }
+a:not([class]):hover { color: var(--link-hover); }
 h1 { font-size: 1.45rem; margin: 0.2rem 0 0.6rem; font-weight: 600; }
 h2 { font-size: 1.1rem; margin: 0.2rem 0 0.4rem; font-weight: 600; }
 h3 { font-size: 0.95rem; margin: 0.8rem 0 0.3rem; font-weight: 600; color: var(--muted); }
@@ -136,8 +144,9 @@ label { font-weight: 600; font-size: 0.95rem; }
 .zoom button { min-width: 2.4rem; background: var(--overlay); }
 .panel { position: absolute; top: 8px; right: 8px; bottom: 8px; width: min(22rem, 40vw); overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem 0.8rem; box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12); }
 .mapview.panel-open .zoom { right: calc(min(22rem, 40vw) + 16px); }
-/* A peek is one line: beside the map it is only as tall as that line. */
-.mapview.peeking .panel { bottom: auto; }
+/* A peek is one line: beside the map it is only as tall as that line, and never taller than the window
+   (a press over several Pins lists them all; the list scrolls inside). */
+.mapview.peeking .panel { bottom: auto; max-height: calc(100% - 16px); }
 /* The card never covers the bar's controls: beside an open card the top block keeps to the left. */
 .mapview.panel-open .top { right: calc(min(22rem, 40vw) + 16px); }
 .card-bar { display: flex; justify-content: flex-end; }
@@ -151,6 +160,17 @@ label { font-weight: 600; font-size: 0.95rem; }
 .lost { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--overlay); padding: 0.6rem 0.9rem; border-radius: 8px; border: 1px solid var(--border); }
 .readout { position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 80px); background: var(--overlay); border: 1px solid var(--border); border-radius: 6px; padding: 0.25rem 0.5rem; font: 12px/1.35 var(--mono); }
 .world-name { overflow-wrap: anywhere; }
+/* The globe after a world's name says what it does, in one word beside it, in the globe's own ink. */
+.world-name .ow-waymark__mark { align-items: center; gap: 0.3rem; }
+.waymark-word { font-size: 0.85rem; font-weight: 400; line-height: 1.2; white-space: nowrap; }
+/* In light the brand's cyan is too faint on the ground (1.88:1): a darker cyan, and light tiles under it.
+   Every globe takes it, the element card's too (which has no word beside it): its contrast matters more
+   than one look. */
+@media (prefers-color-scheme: light) {
+  .ow-waymark__mark { --ow-waymark-ink: var(--globe); --ow-waymark-hover-tile: var(--surface-2); --ow-waymark-open-tile: #e3ecef; }
+}
+/* The globe's focus is the same teal outline as every other press. */
+.ow-waymark .ow-waymark__mark:focus-visible { outline: 2px solid var(--hover); outline-offset: 2px; }
 
 /* The home: one line of head, the sort, then a grid of world cards per section (the dashboard's
    worlds page: as many columns as fit at 240px, one on a phone); the page never scrolls sideways. */
@@ -168,9 +188,10 @@ label { font-weight: 600; font-size: 0.95rem; }
 button.quiet { background: none; border-color: transparent; color: var(--muted); padding: 0.2rem 0.3rem; min-height: 2rem; }
 button.quiet:hover, button.quiet:focus-visible { border-color: transparent; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 .how { margin: 0.4rem 0 0; max-width: 42rem; }
-.how summary { display: inline-block; cursor: pointer; color: var(--hover); font-size: 0.9rem; list-style: none; padding: 0.15rem 0; }
+/* "How sign-in works" opens in place, and looks as every link does: underlined at rest, darker under the pointer. */
+.how summary { display: inline-block; cursor: pointer; color: var(--hover); font-size: 0.9rem; list-style: none; padding: 0.15rem 0; text-decoration: underline; text-underline-offset: 3px; }
 .how summary::-webkit-details-marker { display: none; }
-.how summary:hover, .how summary:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+.how summary:hover { color: var(--link-hover); }
 .how p { margin: 0.2rem 0 0.4rem; }
 .said:not([hidden]) { display: block; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.8rem 0; max-width: 42rem; }
 /* The sort: one segmented pair, both edged as presses, the chosen one filled. */
@@ -238,6 +259,8 @@ button.signin:hover { border-color: var(--text); }
 .links3d-offer p { margin-top: 0.3rem; }
 .links3d .status-page p, .links3d-offer p { overflow-wrap: anywhere; }
 .cancel-row { margin: 0.4rem 0; }
+.links3d .way-back { margin: 0 0 0.6rem; }
+.links3d-offer .long3d { margin-top: 0.2rem; }
 .held3d { margin: 0.1rem 0; }
 .held3d button { margin-left: 0.2rem; }
 

@@ -8,7 +8,7 @@ import { flatHold } from './hold';
 import { readMap } from './kinds';
 import { layOut, type Links3dInput } from './layout3d';
 import {
-  ceilingWords3d, CHANGE_LINE, EMPTY_LINE, FAILED_LINE, floorWords3d, FRESH_LINE, HEAD, keptWords, KIND_WORDS, layingWords, LOST_LINE, MADE_UP_MAP, madeUp, newCount,
+  ceilingWords3d, EMPTY_LINE, FAILED_LINE, floorWords3d, HEAD, KEPT_DEVICE_LINE, KEPT_PAGE_LINE, keptWords, KIND_WORDS, longWords3d, LONG_AT, OFFER_BUTTON, layingWords, LOST_LINE, MADE_UP_MAP, madeUp, newCount,
   NO_PLATE_LINE, NO_STORE_LINE, NOT_KEPT_LINE, OFFER_WORDS, OLD_LINE, pictureFrom, readAtWords, readingWords, roundPoints, spaceOf, STOPPED_LINE, UNSAVED_LINE,
 } from './links3d';
 import { holdRefusal } from './refusal';
@@ -224,7 +224,6 @@ describe('the hold refused', () => {
 
 describe('the words', () => {
   it('say each state plainly, with no dash', () => {
-    expect(FRESH_LINE).toBe('Laid out from nothing.');
     expect(keptWords(0)).toBe('Kept the picture you last saw here; 0 placed new.');
     expect(keptWords(1234)).toBe('Kept the picture you last saw here; 1,234 placed new.');
     expect(readAtWords(new Date(2026, 10, 16, 9, 4))).toBe('Read at 09:04; a reload reads again.');
@@ -232,18 +231,23 @@ describe('the words', () => {
     expect(layingWords(2500, 3)).toBe('Laying out the 2,500 elements read, 3 s so far.');
     expect(ceilingWords3d()).toBe('This world holds more than 10,000 elements you can see, too many for the mapper to lay out here.');
     expect(HEAD).toBe('By links, in 3D (not saved)');
-    expect(KIND_WORDS).toBe('a layout · 3D · not saved');
+    expect(KIND_WORDS).toBe('a layout · 3D');
+    expect(OFFER_BUTTON).toBe('Draw one now');
     expect(floorWords3d(0)).toBeNull();
-    expect(floorWords3d(1)).toBe('1 element you can see links to no other and is on no plate, so it stands on the floor beside the picture.');
-    expect(floorWords3d(1234)).toBe('1,234 elements you can see link to no other and are on no plate, so they stand on the floor beside the picture.');
+    expect(floorWords3d(1)).toBe('1 element links to nothing here, so it stands beside the picture.');
+    expect(floorWords3d(1234)).toBe('1,234 elements link to nothing here, so they stand beside the picture.');
+    expect(longWords3d(null)).toBeNull();
+    expect(longWords3d(LONG_AT - 1)).toBeNull();
+    expect(longWords3d(8901)).toBe('This world has 8,901 elements you can see: drawing them can take a minute or more.');
     expect(OLD_LINE).toBe('The layout method has changed since the picture you last saw here, so that picture was dropped and this one was laid out from nothing.');
-    const all = [OLD_LINE, floorWords3d(1)!, floorWords3d(2)!, FRESH_LINE, keptWords(3), LOST_LINE, NO_STORE_LINE, NOT_KEPT_LINE, NO_PLATE_LINE, EMPTY_LINE, FAILED_LINE, STOPPED_LINE, UNSAVED_LINE, CHANGE_LINE, OFFER_WORDS, ceilingWords3d(), HEAD];
+    const all = [OLD_LINE, floorWords3d(1)!, floorWords3d(2)!, keptWords(3), KEPT_DEVICE_LINE, KEPT_PAGE_LINE, longWords3d(9000)!, LOST_LINE, NO_STORE_LINE, NOT_KEPT_LINE, NO_PLATE_LINE, EMPTY_LINE, FAILED_LINE, STOPPED_LINE, UNSAVED_LINE, OFFER_WORDS, ceilingWords3d(), HEAD];
     for (const w of all) {
       expect(w).not.toMatch(/[—–]/);
       expect(w).not.toMatch(/every element/i);
     }
     expect(EMPTY_LINE).toBe('Nothing to lay out for you here.');
-    expect(UNSAVED_LINE).toBe('Not saved: the mapper writes nothing. Atlas saves a layout.');
-    expect(CHANGE_LINE).toBe('The method is not final; this device keeps the picture still meanwhile.');
+    expect(UNSAVED_LINE).toBe('To keep a layout, save one in Atlas.');
+    // Not saved is said once, in the title: not in the press, the kind word or the line.
+    for (const w of [OFFER_BUTTON, KIND_WORDS, UNSAVED_LINE]) expect(w).not.toMatch(/not saved/i);
   });
 });

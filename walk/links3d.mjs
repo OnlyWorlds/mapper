@@ -7,20 +7,21 @@ import { chromium, firefox } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { serve } from './serve.mjs';
 
-const UNSAVED = 'Not saved: the mapper writes nothing. Atlas saves a layout.';
-const CHANGE = 'The method is not final; this device keeps the picture still meanwhile.';
-const FRESH = 'Laid out from nothing.';
+const UNSAVED = 'To keep a layout, save one in Atlas.';
+const KEPT_HERE = 'This device keeps the picture, so the next press draws it the same while the method stays the same, and places only what is new.';
+/** A fresh picture says nothing beside its press "Lay out again from nothing". */
+const FRESH = '';
 const LOST = 'No kept picture could be used, so this one was laid out from nothing.';
 const OLD = 'The layout method has changed since the picture you last saw here, so that picture was dropped and this one was laid out from nothing.';
-const onFloor = (n) => `${n} ${n === 1 ? 'element' : 'elements'} you can see ${n === 1 ? 'links' : 'link'} to no other and ${n === 1 ? 'is' : 'are'} on no plate, so ${n === 1 ? 'it stands' : 'they stand'} on the floor beside the picture.`;
+const onFloor = (n) => `${n} ${n === 1 ? 'element links' : 'elements link'} to nothing here, so ${n === 1 ? 'it stands' : 'they stand'} beside the picture.`;
 const kept = (n) => `Kept the picture you last saw here; ${n} placed new.`;
 const CEILING = 'This world holds more than 10,000 elements you can see, too many for the mapper to lay out here.';
-const NO_PLATE = 'The world’s map was too large to use (more than 10,000 pins), so this picture has no plate: its pinned elements are laid out with the rest.';
+const NO_PLATE = 'This world has more than 10,000 pins, so its maps are not used: its pinned elements are laid out with the rest.';
 const EMPTY = 'Nothing to lay out for you here.';
 const STOPPED = 'Stopped. Nothing was drawn.';
 const HEAD = 'By links, in 3D (not saved)';
-const KIND = 'a layout · 3D · not saved';
-const OFFER = 'Draw one now (not saved)';
+const KIND = 'a layout · 3D';
+const OFFER = 'Draw one now';
 
 const lid = (w, n) => `${w.slice(0, 8)}-${w.slice(0, 4)}-7${w.slice(1, 4)}-8${w.slice(1, 4)}-${String(n).padStart(12, '0')}`;
 const LW = '88888888-8888-7888-8888-888888888888'; // the world: 8 Characters, 4 Locations, a Map pinning 4
@@ -187,6 +188,13 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
   const drawn = () => waitUntil(page, () => !!window.__mapper?.links3d && window.__mapper.scene?.complete === true);
   const heldLine = async () => ((await page.locator('.held3d').count()) ? (await page.locator('.held3d').first().innerText()).replace(/\s*Lay out again from nothing\s*$/, '').trim() : null);
   const statusText = async () => (await page.locator('.status').count() ? await page.locator('.status').first().innerText() : '');
+  const aboutText = async () => {
+    const list = page.locator('.bar button[aria-controls="panel"]');
+    await list.click();
+    const t = (await page.locator('.maplist .about').count()) ? (await page.locator('.maplist .about').innerText()).trim() : '';
+    await list.click();
+    return t;
+  };
   const boxText = async () => ((await page.locator('.links3d .status-page').count()) ? (await page.locator('.links3d .status-page').innerText()).trim() : null);
   const wholeReads = (from) => sent.slice(from).filter((u) => {
     const type = u.pathname.split('/')[3];
@@ -233,6 +241,8 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
   const offer = page.locator('.links3d-offer button.links3d-press');
   check(`${vp} links3d a world's page offers "${OFFER}"`, (await offer.count()) === 1 && (await offer.innerText()).trim() === OFFER, `${await offer.count()} buttons`);
   await snap('offer');
+  const edgeOf = (sel) => page.evaluate((q) => Math.round(document.querySelector(q)?.getBoundingClientRect().left ?? -1), sel);
+  const worldEdge = await edgeOf('.world-name');
 
   // 2. The press: pushed, the running line with its count and time, and Cancel; all fit on a phone.
   const histBefore = await page.evaluate(() => history.length);
@@ -244,6 +254,8 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
   check(`${vp} links3d the press writes &layout=by-links-3d by pushState`, (await where()) === `?world=${LW}&layout=by-links-3d` && (await page.evaluate(() => history.length)) === histBefore + 1, `${await where()}`);
   check(`${vp} links3d while it reads, the running line counts elements and time, with Cancel`, running && (await page.locator('button.cancel3d').count()) === 1, String(await page.locator('.running3d').textContent().catch(() => null)));
   check(`${vp} links3d the page's head names it, and says it is not saved`, (await page.locator('.links3d h1').innerText()) === HEAD && (await page.locator('.links3d').innerText()).includes(UNSAVED));
+  const drawEdge = await edgeOf('.links3d h1');
+  check(`${vp} links3d the running page keeps the world page's left edge, and its way back is the map views' Back press`, worldEdge > 0 && Math.abs(drawEdge - worldEdge) <= 1 && (await page.locator('.links3d button.back').innerText()) === 'Back' && (await page.locator('.links3d .crumb a').count()) === 0 && !(await page.locator('.links3d').innerText()).includes('method is not final'), JSON.stringify({ worldEdge, drawEdge }));
   if (phone) {
     const fit = await page.evaluate(() => {
       const r = (s) => document.querySelector(s)?.getBoundingClientRect();
@@ -265,9 +277,18 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
   const unplacedLine = async () => ((await page.locator('.status .unplaced').count()) ? (await page.locator('.status .unplaced').first().innerText()).trim() : null);
   check(`${vp} links3d one line says how many stand on the floor: "${onFloor(2)}"`, (await unplacedLine()) === onFloor(2) && (await page.locator('.status .unplaced').count()) === 1, String(await unplacedLine()));
   check(`${vp} links3d the world's map is the plate: its four pinned elements stand at their Pins`, first?.plate === 4, JSON.stringify({ plate: first?.plate }));
-  check(`${vp} links3d a first press says "${FRESH}"`, (await heldLine()) === FRESH, String(await heldLine()));
+  check(`${vp} links3d a first press says nothing beside its press to lay out again`, (await heldLine()) === FRESH && (await page.locator('.held3d button.again3d').count()) === 1, String(await heldLine()));
   check(`${vp} links3d the bar names the map and its kind`, (await page.locator('.map-name').innerText()) === HEAD && (await page.locator('.kind').innerText()) === KIND, `${await page.locator('.kind').innerText()}`);
-  check(`${vp} links3d the lines say Atlas saves a layout, the method may change, and when the world was read`, (await statusText()).includes(UNSAVED) && (await statusText()).includes(CHANGE) && /Read at \d\d:\d\d; a reload reads again\./.test(await statusText()), (await statusText()).slice(0, 400));
+  if (phone) {
+    // Every line over the picture is read whole at 390 by 844: no box cut at its edge.
+    const fit = await page.evaluate(() => [...document.querySelectorAll('.top .status, .top .extra')].filter((b) => b.getClientRects().length).map((b) => ({ box: b.className, sh: b.scrollHeight, ch: b.clientHeight })));
+    check(`${vp} links3d on a phone every line over the picture fits whole`, fit.length > 0 && fit.every((b) => b.sh <= b.ch + 1), JSON.stringify(fit));
+  }
+  const notSaved = (await page.locator('.mapview .top').innerText()).match(/not saved/gi)?.length ?? 0;
+  check(`${vp} links3d "not saved" is said once, in the title; the line says Atlas keeps a layout`, notSaved === 1 && (await statusText()).includes(UNSAVED), `${notSaved} times: ${(await page.locator('.mapview .top').innerText()).slice(0, 300)}`);
+  check(`${vp} links3d no machine's words over the map: no method note, no read time, no floor or plate`, !/method|Read at|floor|plate|Laid out from nothing/i.test(await page.locator('.mapview .top').innerText()), (await page.locator('.mapview .top').innerText()).slice(0, 300));
+  const about1 = await aboutText();
+  check(`${vp} links3d under the List, how the picture was made: when the world was read, and that this device keeps it`, /Read at \d\d:\d\d; a reload reads again\./.test(about1) && about1.includes(KEPT_HERE), about1.slice(0, 300));
   // The world's page already read every Pin for its counts (4 fit one read): the press reads them no more.
   check(`${vp} links3d it reads each element type keel counts above 0 once, and the Pins no more`, JSON.stringify([...reads1].sort()) === JSON.stringify(['character', 'location']), JSON.stringify(reads1));
   const on3d = await waitUntil(page, () => window.__mapper.view3d?.state === 'on', null, 30_000);
@@ -390,6 +411,9 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
   // 4. Back to the world's maps: the made-up Map is in no list and no count.
   await page.locator('button.back').click();
   await page.waitForSelector('.map-row', { timeout: 10_000 }).catch(() => {});
+  // The focus is given a frame after the scroll settles: a phone's browser may give that frame late.
+  await waitUntil(page, () => document.activeElement?.matches('button.links3d-press') ?? false, null, 3000);
+  check(`${vp} links3d Back gives the focus to Draw one now again`, await page.evaluate(() => document.activeElement?.matches('button.links3d-press') ?? false), await page.evaluate(() => document.activeElement?.className ?? null));
   const rows = await page.locator('.map-row .row-name').allInnerTexts();
   check(`${vp} links3d Back returns to the world's maps, which hold only the world's own`, (await where()) === `?world=${LW}` && JSON.stringify(rows) === '["Coast"]', `${await where()} ${JSON.stringify(rows)}`);
   check(`${vp} links3d the world's Pin count is its own`, (await page.locator('.map-row .row-meta').first().innerText()).includes('4 pins'), await page.locator('.map-row .row-meta').first().innerText());
@@ -418,9 +442,9 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
     const atBefore = (await holdOf(KEY))?.at ?? 0;
     await page.waitForTimeout(20);
     await page.locator('.held3d button.again3d').click();
-    await waitUntil(page, () => document.querySelector('.held3d')?.textContent?.startsWith('Laid out from nothing.') === true, null, 20_000);
+    await waitUntil(page, () => window.__mapper?.links3d?.from === 'nothing' && window.__mapper.scene?.complete === true, null, 20_000);
     await drawn();
-    check(`${vp} links3d Lay out again from nothing says "${FRESH}"`, (await heldLine()) === FRESH && (await info())?.from === 'nothing', String(await heldLine()));
+    check(`${vp} links3d Lay out again from nothing says nothing beside its press`, (await heldLine()) === FRESH && (await info())?.from === 'nothing', String(await heldLine()));
     const h2 = await holdOf(KEY);
     check(`${vp} links3d Lay out again from nothing replaces the hold`, !!h2 && h2.at > atBefore, `${atBefore} -> ${h2?.at}`);
     const floor2 = await page.evaluate(() => window.__mapper.floor3d);
@@ -542,7 +566,7 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
     await drawn();
     const big = await info();
     check(`${vp} links3d a world of 2,000 richly linked elements draws`, big?.nodes === 2000, JSON.stringify({ nodes: big?.nodes }));
-    check(`${vp} links3d the next press says the dropped picture no more: "${FRESH}"`, (await heldLine()) === FRESH && big?.from === 'nothing', String(await heldLine()));
+    check(`${vp} links3d the next press says the dropped picture no more`, (await heldLine()) === FRESH && big?.from === 'nothing', String(await heldLine()));
     console.log(`  links3d ${which} measure: Slow, ${big?.nodes} elements: layout in the worker ${big?.layoutMs?.toFixed(1)} ms, build ${big?.buildMs?.toFixed(1)} ms`);
   }
 
@@ -557,6 +581,21 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
   const leftAt = sent.length;
   await page.waitForTimeout(3500);
   check(`${vp} links3d Back while it reads returns to the maps, draws nothing and reads on no further`, (await where()) === `?world=${LW}` && (await page.evaluate(() => window.__mapper.scene)) === null && (await info()) === null && (await page.locator('.map-row').count()) === 1 && wholeReads(leftAt).length === 0, `${await where()} ${JSON.stringify(wholeReads(leftAt))}`);
+  if (phone) {
+    // The no-plate line over the picture, on a phone: every line still read whole.
+    await page.goto(`${base}/?world=${PINBIG}&layout=by-links-3d`);
+    await drawn();
+    const fitNp = await page.evaluate(() => [...document.querySelectorAll('.top .status, .top .extra')].filter((b) => b.getClientRects().length).map((b) => ({ box: b.className, sh: b.scrollHeight, ch: b.clientHeight })));
+    check(`${vp} links3d on a phone, with the no-plate line over the picture, every line fits whole`, (await statusText()).includes(NO_PLATE) && fitNp.length > 0 && fitNp.every((b) => b.sh <= b.ch + 1), JSON.stringify(fitNp));
+    await page.goto(`${base}/?world=${LW}`);
+    await page.waitForSelector('.links3d-offer button.links3d-press', { timeout: 20_000 });
+  }
+  // The running page's own Back press, while it still reads.
+  await page.locator('.links3d-offer button.links3d-press').click();
+  await waitUntil(page, () => !!document.querySelector('.links3d button.back'), null, 10_000);
+  await page.locator('.links3d button.back').click();
+  await page.waitForSelector('.links3d-offer button.links3d-press', { timeout: 20_000 }).catch(() => {});
+  check(`${vp} links3d the running page's Back press returns to the world's maps`, (await where()) === `?world=${LW}` && (await page.locator('.map-row').count()) === 1, await where());
   state.slow = null;
 
   if (!phone) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AddressWriter, formatAddress, parseAddress, type HistoryLike, type Timers } from './address';
+import { AddressWriter, backPlace, formatAddress, parseAddress, type HistoryLike, type Timers } from './address';
 
 class FakeHistory implements HistoryLike {
   entries: { state: unknown; url: string }[];
@@ -127,6 +127,37 @@ describe('the home’s sort in the address', () => {
     const g = new FakeHistory(`?world=${W}`);
     new AddressWriter(g, () => g.url).setSort('maps');
     expect(g.url).toBe(`?world=${W}`);
+  });
+});
+
+describe('a world page’s place, carried on the entry its press opens', () => {
+  const place = { open: ['maps'], row: M1, y: 4781, top: 200, draw: false };
+  it('rides on the pushed entry, not in the address, and is read only for its own world', () => {
+    const h = new FakeHistory(`?world=${W}`);
+    const w = new AddressWriter(h, () => h.url);
+    w.push({ ...w.current(), map: M1 }, M1, { world: W, place });
+    expect(h.url).toBe(`?world=${W}&map=${M1}`);
+    const left = w.state();
+    expect(backPlace(left, W)).toEqual(place);
+    expect(backPlace(left, 'another world')).toBeNull();
+    // The entry left behind carries nothing: a visit from the home or a reload finds no place there.
+    h.back();
+    expect(backPlace(w.state(), W)).toBeNull();
+  });
+
+  it('stays on the map entry through its own replaces (Flat, a camera, a marked map)', () => {
+    const h = new FakeHistory(`?world=${W}`);
+    const w = new AddressWriter(h, () => h.url);
+    w.push({ ...w.current(), map: M1 }, M1, { world: W, place });
+    w.setView(M1, true);
+    w.markShown(M1);
+    expect(backPlace(w.state(), W)).toEqual(place);
+  });
+
+  it('reads a malformed place as none', () => {
+    expect(backPlace({ mapper: 1, map: null, depth: 1, back: { world: W, place: { open: 'maps', row: 3, y: 'x' } } }, W)).toBeNull();
+    expect(backPlace({ mapper: 1, map: null, depth: 1, back: { world: W, place: { open: ['maps', 7], row: 3, y: 10 } } }, W)).toEqual({ open: ['maps'], row: null, y: 10, top: null, draw: false });
+    expect(backPlace(null, W)).toBeNull();
   });
 });
 

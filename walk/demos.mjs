@@ -12,7 +12,7 @@ const BASE = 'https://www.onlyworlds.com/api/v2';
 const WORLDS = [
   { id: '0695db52-5433-7332-8000-db7fe10da375', words: 'a small demo world' },
   { id: '49501a68-179b-4a3c-8eaf-7f46f73d5fd2', words: 'a large one, an island of city plans' },
-  { id: '721d154b-43f3-4cc1-b7b4-7ea2b83c401e', words: "a novel's route, mapped" },
+  { id: '721d154b-43f3-4cc1-b7b4-7ea2b83c401e', words: 'a novel’s route, mapped' },
 ];
 
 const read = async (url) => {
