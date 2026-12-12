@@ -467,25 +467,51 @@ describe('round two: the seq seen, the PIN kept refused, a gateway, a create set
     expect(keel.log.filter((r) => r.m === 'POST' && r.pin === '4321').map((r) => r.path)).toEqual(['/pin/', '/map/']);
   });
 
-  it('Leave that lands back on the same world keeps a working board: unsettled creates kept with Try again, the dropped act said', async () => {
-    const { board, keel } = setup({ worldPin: '4321', pin: '4321' });
-    keel.fault({ on: (r) => r.m === 'POST', then: 'lose' });
-    keel.fault({ on: (r) => r.m === 'GET' && r.path.startsWith('/pin/'), then: 'drop' });
-    keel.fault({ on: (r) => r.m === 'GET' && r.path.startsWith('/pin/'), then: 'drop' });
-    const a = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
-    for (let i = 0; i < 200 && !board.statusRetry; i++) await new Promise((r) => setTimeout(r, 5));
-    keel.fault({ on: (r) => r.m === 'POST', then: { status: 401, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: { code: 'invalid_credentials', param: 'API-Pin', message: 'Incorrect PIN.' } }) } });
-    board.place(MAP, { id: BEN, type: 'character', name: 'Ben' }, 200, 200);
-    for (let i = 0; i < 400 && !board.ask; i++) await new Promise((r) => setTimeout(r, 5));
+  /**
+   * An unsettled create on the queue behind an act held for the PIN (gate 3 R3's own case): Ada's
+   * create lost twice; Ben's create on the wire for 300 ms, then "Incorrect PIN"; a third act
+   * enqueued meanwhile puts Ada's settle (lost again first) on the queue behind Ben's.
+   */
+  async function unsettledQueuedBehindHeld() {
+    const s = setup({ worldPin: '4321', pin: '4321' });
+    s.keel.fault({ on: (r) => r.m === 'POST', then: 'lose' });
+    s.keel.fault({ on: (r) => r.m === 'GET' && r.path.startsWith('/pin/'), then: 'drop' });
+    const a = s.board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    for (let i = 0; i < 200 && !s.board.statusRetry; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(s.board.pending().unsettled).toBe(1);
+    s.keel.fault({ on: (r) => r.m === 'GET' && r.path.startsWith('/pin/'), then: 'drop' });
+    s.keel.fault({ on: (r) => r.m === 'POST', then: { status: 401, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: { code: 'invalid_credentials', param: 'API-Pin', message: 'Incorrect PIN.' } }), delayMs: 300 } });
+    s.board.place(MAP, { id: BEN, type: 'character', name: 'Ben' }, 200, 200);
+    for (let i = 0; i < 200 && !s.board.pending().inFlight; i++) await new Promise((r) => setTimeout(r, 1));
+    await new Promise((r) => setTimeout(r, 30));
+    s.board.place(MAP, { id: BEN, type: 'character', name: 'Ben' }, 300, 300);
+    // Ada's settle is on the queue now, not waiting apart.
+    expect(s.board.pending()).toEqual({ inFlight: true, forPin: 0, queued: 1, unsettled: 1 });
+    for (let i = 0; i < 400 && !s.board.ask; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(s.board.pending()).toEqual({ inFlight: false, forPin: 2, queued: 0, unsettled: 1 });
+    return { ...s, a };
+  }
+
+  it('Leave that lands back on the same world keeps a working board: an unsettled create on the queue kept once with Try again, the dropped acts said (gate 3 R3, R6)', async () => {
+    const { board, keel, a } = await unsettledQueuedBehindHeld();
     board.abandon();
     expect(board.busy.has(a)).toBe(true);
     expect(board.pending()).toEqual({ inFlight: false, forPin: 0, queued: 0, unsettled: 1 });
-    expect(board.status).toBe('A change was not saved: you chose to leave before it was sent.');
+    expect(board.status).toBe('2 changes were not saved: you chose to leave before they were sent.');
     expect(board.statusRetry).toBe(true);
+    // A second Leave on the same board, and a PIN cancel after it: still kept once.
+    board.abandon();
+    board.cancelPin();
+    expect(board.pending().unsettled).toBe(1);
+    // Nothing is sent by itself after Leave.
+    const n = keel.log.length;
+    await new Promise((r) => setTimeout(r, 200));
+    expect(keel.log.length).toBe(n);
     board.retry();
     for (let i = 0; i < 400 && board.unconfirmed; i++) await new Promise((r) => setTimeout(r, 5));
     expect(board.busy.has(a)).toBe(false);
     expect(keel.rows(W, 'pin').filter((p) => p.element_id === ADA)).toHaveLength(1);
+    expect(keel.log.filter((r) => r.m === 'POST' && r.path === '/pin/' && JSON.parse(String(r.body)).element_id === ADA)).toHaveLength(1);
   }, 30_000);
 
   it('pending and abandon: what is on the wire finishes, queued and held acts are dropped unsent', async () => {
@@ -525,6 +551,28 @@ describe('round two: the seq seen, the PIN kept refused, a gateway, a create set
     expect(board.pending().unsettled).toBe(1);
     // The kept create keeps its Try again.
     expect(board.statusRetry).toBe(true);
+  }, 30_000);
+
+  it('a PIN cancel that keeps an unsettled create from the queue keeps its Try again (gate 3 R5)', async () => {
+    const { board, a } = await unsettledQueuedBehindHeld();
+    board.cancelPin();
+    expect(board.busy.has(a)).toBe(true);
+    expect(board.pending()).toEqual({ inFlight: false, forPin: 0, queued: 0, unsettled: 1 });
+    expect(board.statusRetry).toBe(true);
+  }, 30_000);
+
+  it('Leave with nothing to drop (only an unsettled create) says no new word and keeps its Try again', async () => {
+    const { board, keel } = setup();
+    keel.fault({ on: (r) => r.m === 'POST', then: 'lose' });
+    keel.fault({ on: (r) => r.m === 'GET' && r.path.startsWith('/pin/'), then: 'drop' });
+    board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    for (let i = 0; i < 200 && !board.statusRetry; i++) await new Promise((r) => setTimeout(r, 5));
+    const word = board.status;
+    expect(word).toMatch(/not confirmed/);
+    board.abandon();
+    expect(board.status).toBe(word);
+    expect(board.statusRetry).toBe(true);
+    expect(board.pending().unsettled).toBe(1);
   }, 30_000);
 
   it('a word said while away from the board is kept when it opens again', async () => {
