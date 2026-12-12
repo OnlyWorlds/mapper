@@ -426,6 +426,34 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     await ctx.close();
   });
 
+  // promote-out. A sketch made an element, signed out while the element is on the wire: the element is
+  // made, its Pin never sent, and the home says it was made but not placed.
+  if (!phone) await part('promote-out', async () => {
+    const { keel, ctx, page, errors } = await session({ account: 'own' });
+    await signInTo(page, OWN_W);
+    await page.click('.new-sketch');
+    await page.waitForSelector('#sketch-name', { state: 'visible', timeout: 5000 });
+    await page.fill('#sketch-name', 'Wren');
+    await page.press('#sketch-name', 'Enter');
+    await until(page, () => window.__mapper.board.sketches.some((k) => k.name === 'Wren'));
+    const k = (await board(page)).sketches.find((x) => x.name === 'Wren');
+    const at = await screenOf(page, k.x, k.y);
+    await page.mouse.click(at.x, at.y);
+    await page.waitForSelector('.sketch-card .type-row[data-type="character"]', { timeout: 5000 });
+    // The element's create held on the wire, so the sign-out comes while it is unanswered.
+    keel.fault({ on: (r) => r.m === 'POST' && r.path === '/character/', then: null, delayMs: 2500 });
+    await page.click('.sketch-card .type-row[data-type="character"]');
+    await until(page, () => window.__mapper.board?.saving.length === 2);
+    await toHome(page);
+    await page.click('button.signout');
+    if (await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 3000 }).then(() => true, () => false)) await page.click('dialog.leave-dialog .leave-go');
+    const said = await until(page, (t) => (document.querySelector('.home .said')?.textContent ?? '').includes(t), 'Wren was made, but not placed on this map. Sign in again to place it.', 15_000);
+    const wren = keel.rows(OWN_W, 'character').filter((r) => r.name === 'Wren');
+    check(L('signed out while a promote’s element is on the wire: the element made, its Pin never sent, the home says so'), said && wren.length === 1 && !pinsOf(keel, OWN_W).some((p) => p.element_id === wren[0]?.id), `${await text(page, '.home .said')} / ${wren.length} made, ${pinsOf(keel, OWN_W).length} pins`);
+    check(L('no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
+    await ctx.close();
+  });
+
   if (!phone) await part('ended', async () => {
     const { keel, ctx, page, errors, asked } = await session({ account: 'own' });
     await signInTo(page, OWN_W);

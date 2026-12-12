@@ -408,7 +408,29 @@ export async function boardLinkWalk({ browser, which, vp, opts, check, base, onl
   await part('reload', async () => {
     const { ctx, page, errors } = await session();
     await open(page);
+    // The leave guard, read as lane C found it can be read in both engines: a close that runs the
+    // page's beforeunload (Playwright's Firefox raises no prompt on page.reload(), even for a bare page),
+    // and a synthetic cancelable beforeunload, with a sketch and without one.
+    const synthetic = () => page.evaluate(() => {
+      const e = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(e);
+      return e.defaultPrevented;
+    });
+    const none = await synthetic();
     await newSketch(page, 'Kite');
+    const held = await synthetic();
+    check(L('the leave guard: a cancelable beforeunload is cancelled while a sketch stands, and not before'), held === true && none === false, JSON.stringify({ none, held }));
+    const prompts = [];
+    const onDialog = (d) => {
+      prompts.push(d.type());
+      d.dismiss().catch(() => {});
+    };
+    page.on('dialog', onDialog);
+    await page.close({ runBeforeUnload: true });
+    for (let i = 0; i < 40 && !prompts.length; i++) await sleep(100);
+    await sleep(300);
+    check(L('closing the page with a sketch asks first, and Stay keeps the page and its sketch'), prompts.includes('beforeunload') && !page.isClosed() && (await board(page))?.sketchCount === 1, JSON.stringify({ prompts, closed: page.isClosed() }));
+    page.off('dialog', onDialog);
     page.on('dialog', (d) => d.accept().catch(() => {}));
     await page.reload({ waitUntil: 'load' }).catch(() => {});
     await open(page);
