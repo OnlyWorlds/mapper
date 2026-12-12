@@ -2,7 +2,8 @@
 // (the only origin that offers Sign in) against real keel, on one crew account, at a desk.
 //   1. The walk's own token (a password sign-in, never printed), the account's worlds read on it, and
 //      one world the account owns chosen; a write key of the walk's own is minted on it for the
-//      teardown, its id recorded.
+//      teardown, its id recorded; three Characters seeded on that key to place (a crew world may hold
+//      no elements), each recorded by its id before it is sent.
 //   2. Sign in on the mapper through keel's sign-in page (the login typed, never printed) and its
 //      consent page when asked; the world opened from its card.
 //   3. New map (the world's PIN typed where it is asked); three elements placed, one moved, its move
@@ -12,8 +13,8 @@
 //      as it was left. One change (a move, then its undo), so this sign-in makes its own key.
 //   5. Sign out, from the home. Read back with the walk's own calls: that key answers 401 on /me, and
 //      that token 401 on /account.
-// In a finally: the Pins and the Map the walk made, deleted by their recorded ids on the walk's key and
-// read back gone; every key and token the page made, still live, revoked by its recorded id and read
+// In a finally: the Pins, the Map and the seeded Characters, deleted by their recorded ids on the
+// walk's key and read back gone; every key and token the page made, still live, revoked by its recorded id and read
 // back 401; the walk's key, then its token, revoked by id and read back 401. Every id is written to
 // .scratch/live-board-signin-ids.json as it is made, so a walk cut short leaves its record.
 //
@@ -74,7 +75,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---- the record: every id the walk or the page makes, written as it is made
 mkdirSync('.scratch/live', { recursive: true });
 const RECORD = '.scratch/live-board-signin-ids.json';
-const made = { world: null, map: null, pins: [], pageKeys: [], pageTokens: [], walkKey: null, walkToken: null };
+const made = { world: null, characters: [], map: null, pins: [], pageKeys: [], pageTokens: [], walkKey: null, walkToken: null };
 const keep = () => writeFileSync(RECORD, JSON.stringify(made, null, 2));
 keep();
 /** Secrets by id, in memory only: the page's keys and tokens (for their read-back), the walk's own. */
@@ -86,7 +87,8 @@ const keel = PLAYED
   ? playedKeel({
       worlds: [{
         id: PW, name: 'Walker’s harbour', owner: 'walker', pin: PLAYED_PIN,
-        rows: { map: [], character: ['Ada', 'Ben', 'Cy', 'Dee', 'Eve'].map((name, i) => ({ id: `0196d0c4-0000-7000-8000-${String(100 + i).padStart(12, '0')}`, name })) },
+        // As the crew's walk world is kept: no Characters (the walk seeds its own), one Location, so the list opens on another type.
+        rows: { map: [], location: [{ id: '0196d0c4-0000-7000-8000-000000000200', name: 'Harbour' }] },
       }],
       accounts: { walker: { pin: PLAYED_PIN } },
       cors: { 'access-control-allow-origin': PROD, 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' },
@@ -164,7 +166,13 @@ async function cleanup() {
       out.push([made.map, d.status, (await direct('GET', `/map/${made.map}/`, { key: secret.walkKey })).status]);
     }
     check('teardown: every Pin and the Map the walk made deleted by id and read back gone', out.every((r) => r[2] === 404 || r[2] === 410), JSON.stringify(out));
-  } else if (made.map || made.pins.length) check('teardown: the walk has a key to delete what it made', false, `left: map ${made.map}, pins ${made.pins.join(', ')}`);
+    const chars = [];
+    for (const id of made.characters) {
+      const d = await direct('DELETE', `/character/${id}/`, { key: secret.walkKey });
+      chars.push([id, d.status, (await direct('GET', `/character/${id}/`, { key: secret.walkKey })).status]);
+    }
+    if (chars.length) check('teardown: every Character the walk seeded deleted by id and read back gone', chars.every((r) => r[2] === 404 || r[2] === 410), JSON.stringify(chars));
+  } else if (made.map || made.pins.length || made.characters.length) check('teardown: the walk has a key to delete what it made', false, `left: map ${made.map}, pins ${made.pins.join(', ')}, characters ${made.characters.join(', ')}`);
   // The page's keys and tokens, still live, revoked by their recorded ids.
   for (const id of made.pageKeys) {
     const key = secret.keys.get(id);
@@ -207,6 +215,17 @@ try {
   made.walkKey = wk.json.id;
   secret.walkKey = wk.json.key;
   keep();
+  // Three Characters of the walk's own to place (the world may hold none), each recorded by its id
+  // before it is sent, so a lost answer is torn down too.
+  const SEED = ['Ada', 'Ben', 'Cy'];
+  for (const name of SEED) {
+    const id = crypto.randomUUID();
+    made.characters.push(id);
+    keep();
+    const c = await direct('POST', '/character/', { key: secret.walkKey, body: { id, name } });
+    if (c.status !== 201) throw new Error(`the Character ${name} was not made (${c.status})`);
+  }
+  check('three Characters seeded on the walk’s key, each recorded by its id', made.characters.length === 3);
 
   // ---- the browser
   browser = await (which === 'firefox' ? firefox : chromium).launch();
@@ -381,11 +400,13 @@ try {
   check('New map: a Map 2000 by 2000 in the world, its page a board, on a key the sign-in made', mapRead.status === 200 && mapRead.json?.width === 2000 && (await board())?.on === true && made.pageKeys.length === 1, `${mapRead.status}, ${asked ? 'its PIN asked in the form' : 'no PIN asked'}, ${made.pageKeys.length} key(s) made`);
   await shot('made');
 
-  await until(() => document.querySelectorAll('.board-row:not(.on-map)').length >= 3);
-  const names = await page.evaluate(() => [...document.querySelectorAll('.board-row:not(.on-map) .row-name')].slice(0, 3).map((n) => n.textContent));
+  // The list on Characters, and the walk's three by their ids (the world's own elements left alone).
+  await page.selectOption('#board-type', 'character');
+  const seeded = await until((ids) => ids.every((id) => !!document.querySelector(`.board-row[data-el="${id}"]`)), made.characters);
+  if (!seeded) throw new Error('the seeded Characters are not in the list');
   const spots = [[400, 1400], [800, 1400], [1200, 1400]];
   for (let i = 0; i < 3; i++) {
-    const row = page.locator('.board-row:not(.on-map)', { hasText: names[i] }).first();
+    const row = page.locator(`.board-row[data-el="${made.characters[i]}"]`);
     await row.scrollIntoViewIfNeeded();
     const b = await row.boundingBox();
     await drag({ x: b.x + b.width / 2, y: b.y + b.height / 2 }, await screenOf(spots[i][0], spots[i][1]));
