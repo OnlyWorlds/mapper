@@ -12,7 +12,7 @@ import { seqOf, WorldStore } from '../core/store';
 import type { Row } from '../core/types';
 import { ReadQueue } from '../net/api';
 import { WriteClient } from '../net/write';
-import { Board } from './board';
+import { Board, type BoardOptions } from './board';
 
 const W = '0195e100-0000-7000-8000-000000000001';
 const MAP = '0195e100-0000-7000-8000-000000000002';
@@ -25,7 +25,7 @@ const OWNER = 'ow_w_owner000000000000000000000000';
 const BASE = 'https://www.onlyworlds.com/api/v2';
 const FRAME = { w: 2000, h: 2000 };
 
-function setup({ linkBar = 5000, wrap = (f: typeof fetch) => f } = {}) {
+function setup({ linkBar = 5000, wrap = (f: typeof fetch) => f, opts = {} as BoardOptions } = {}) {
   const keel = playedKeel({
     worlds: [{
       id: W, name: 'Link world', linkBar, rows: {
@@ -42,7 +42,7 @@ function setup({ linkBar = 5000, wrap = (f: typeof fetch) => f } = {}) {
   for (const t of ['map', 'character', 'location', 'creature']) store.put(t, keel.rows(W, t));
   const lists = new Map<string, Row[]>([['character', keel.rows(W, 'character')]]);
   const world = { store, pinCounts: new Map<string, number>([[MAP, 0]]), elements: new Map<string, unknown>(), meta: { counts: { types: { pin: 0, map: 1, character: 2, relation: 0 } as Record<string, unknown> } }, lists };
-  const board = new Board(client, world, {});
+  const board = new Board(client, world, opts);
   board.open();
   let reread = 0;
   board.rereadPins = () => void reread++;
@@ -145,7 +145,7 @@ describe('a sketch made an element, then placed', () => {
     expect(store.get(made.id)).toBeTruthy();
     expect(board.sketchCount()).toBe(0);
     expect(board.drafts.size).toBe(0);
-    expect(board.madeLine).toEqual({ words: madeNotPlacedWords('Wren'), place: { mapId: MAP, el: { id: made.id, type: 'character', name: 'Wren' }, x: 640, y: 480 } });
+    expect(board.madeLine).toEqual({ words: madeNotPlacedWords('Wren'), mapId: MAP, place: { mapId: MAP, el: { id: made.id, type: 'character', name: 'Wren' }, x: 640, y: 480 } });
     expect(board.undoTop).toBeNull();
     const id = board.placeMade();
     await idle();
@@ -159,7 +159,7 @@ describe('a sketch made an element, then placed', () => {
     keel.fault({ on: (r) => r.m === 'POST' && r.path === '/pin/', then: () => (keel.deleteDirect(W, 'map', MAP), null) });
     board.promote(MAP, k.id, 'character', FRAME);
     await idle();
-    expect(board.madeLine).toEqual({ words: madeMapGoneWords('Wren'), place: null });
+    expect(board.madeLine).toEqual({ words: madeMapGoneWords('Wren'), mapId: MAP, place: null });
     expect(board.mapsGone.has(MAP)).toBe(true);
     expect(board.sketchCount()).toBe(0);
   });
@@ -201,6 +201,61 @@ describe('a sketch made an element, then placed', () => {
     expect(keel.rows(W, 'character').filter((r) => r.name === 'Wren')).toHaveLength(1);
     expect(keel.rows(W, 'pin')).toHaveLength(1);
     expect(board.busy.size).toBe(0);
+  });
+});
+
+describe('a promote cut short', () => {
+  it('a sign-out while the element is on the wire: no Pin is sent, and the late words reach the page', async () => {
+    const late: string[] = [];
+    const { board, keel } = setup({ opts: { onMadeAfterEnd: (w) => late.push(w) } });
+    keel.fault({ on: (r) => r.m === 'POST' && r.path === '/character/', then: null, delayMs: 100 });
+    const k = board.addSketch(MAP, 'Wren', 10, 10)!;
+    board.promote(MAP, k.id, 'character', FRAME);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(board.end('Sign in again to keep placing.')).toBe(0);
+    await board.idle();
+    await new Promise((r) => setTimeout(r, 150));
+    expect(keel.rows(W, 'character').filter((r) => r.name === 'Wren')).toHaveLength(1);
+    expect(keel.rows(W, 'pin')).toHaveLength(0);
+    expect(late).toEqual([madeNotPlacedWords('Wren', true)]);
+    expect(board.madeLine).toEqual({ words: madeNotPlacedWords('Wren', true), mapId: MAP, place: null });
+  });
+  it('a sign-out with the promote queued: the sketch comes back before the sketches are counted', async () => {
+    const { board, keel } = setup();
+    keel.fault({ on: (r) => r.m === 'POST' && r.path === '/pin/', then: null, delayMs: 200 });
+    board.place(MAP, { id: BEN, type: 'character', name: 'Ben' }, 5, 5);
+    const k = board.addSketch(MAP, 'Wren', 10, 10)!;
+    board.promote(MAP, k.id, 'character', FRAME);
+    expect(board.sketchCount()).toBe(0);
+    board.end('Sign in again to keep placing.');
+    expect(board.sketchCount()).toBe(1);
+    await board.idle();
+    expect(keel.rows(W, 'character').filter((r) => r.name === 'Wren')).toHaveLength(0);
+  });
+  it('a Leave while the element is on the wire: no Pin is queued; the element stays made and unplaced', async () => {
+    const { board, keel } = setup();
+    keel.fault({ on: (r) => r.m === 'POST' && r.path === '/character/', then: null, delayMs: 100 });
+    const k = board.addSketch(MAP, 'Wren', 10, 10)!;
+    board.promote(MAP, k.id, 'character', FRAME);
+    await new Promise((r) => setTimeout(r, 20));
+    board.abandon();
+    await board.idle();
+    await new Promise((r) => setTimeout(r, 150));
+    expect(keel.rows(W, 'character').filter((r) => r.name === 'Wren')).toHaveLength(1);
+    expect(keel.rows(W, 'pin')).toHaveLength(0);
+    expect(board.madeLine?.words).toBe(madeNotPlacedWords('Wren'));
+  });
+  it('Place it with the tools off takes no act and keeps the line', async () => {
+    const { board, keel, idle } = setup();
+    keel.fault({ on: (r) => r.m === 'POST' && r.path === '/pin/', then: { status: 400, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: { code: 'invalid_request', message: 'No.' } }) } });
+    const k = board.addSketch(MAP, 'Wren', 10, 10)!;
+    board.promote(MAP, k.id, 'character', FRAME);
+    await idle();
+    expect(board.madeLine?.place).not.toBeNull();
+    board.off = 'The tools are off.';
+    expect(board.placeMade()).toBe('');
+    expect(board.madeLine?.words).toBe(madeNotPlacedWords('Wren'));
+    expect(keel.rows(W, 'pin')).toHaveLength(0);
   });
 });
 

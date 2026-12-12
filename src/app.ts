@@ -92,6 +92,8 @@ interface WorldState {
   lists: Map<string, Row[]>;
   /** A New map whose answer and read were both lost: its name and attempt, until checked or cancelled. */
   mapAttempt: { name: string; attempt: CreateAttempt } | null;
+  /** Said once on the world's page: sketches dropped because the person no longer builds this world. */
+  dropped?: string | null;
 }
 
 const HOME: Address = { world: null, type: null, element: null, map: null, at: null, measure: false };
@@ -172,6 +174,8 @@ export class App {
   private expiry: (() => void) | null = null;
   /** Sketches dropped by the last sign-out or end of a sign-in, said with its line. */
   private sketchesDropped = 0;
+  /** A promote's element made but not placed when the sign-in went: said with its line. */
+  private madeDropped: string[] = [];
   /** Leaving a board's page: its view stops listening and Undo is emptied (its writes go on). */
   private leaveBoard: (() => void) | null = null;
   /**
@@ -403,9 +407,12 @@ export class App {
     const s = this.session;
     let dropped = 0;
     const boards = [...this.boards];
-    // The sketches of this sign-in's worlds go with it (the world read on the token is forgotten below).
-    this.sketchesDropped = boards.reduce((n, b) => n + b.sketchCount(), 0);
     for (const b of boards) dropped += b.end(line);
+    // Counted after the end: a queued promote's sketch comes back as its act is dropped. The sketches of
+    // this sign-in's worlds go with it (the world read on the token is forgotten below), and a promote cut
+    // short says its element was made but not placed.
+    this.sketchesDropped = boards.reduce((n, b) => n + b.sketchCount(), 0);
+    this.madeDropped = boards.flatMap((b) => (b.madeLine ? [b.madeLine.words] : []));
     this.boards.clear();
     const minter = this.minter;
     this.minter = null;
@@ -463,9 +470,32 @@ export class App {
   /** A sign-in's line, with the sketches it dropped said after it. */
   private withSketches(line: string, why: 'signed-out' | 'ended'): string {
     const n = this.sketchesDropped;
+    const made = this.madeDropped;
     this.sketchesDropped = 0;
-    return n ? `${line} ${sketchesDroppedWords(n, why)}` : line;
+    this.madeDropped = [];
+    return [line, ...made, ...(n ? [sketchesDroppedWords(n, why)] : [])].join(' ');
   }
+
+  /**
+   * Words that arrive after a sign-in went (a promote's element landing late): added to the home's line
+   * when the home is drawn, else to the line the home says next.
+   */
+  private lateLine(words: string): void {
+    const said = this.writer.current().world ? null : document.querySelector<HTMLElement>('.home .said');
+    if (said && !said.hidden && said.textContent) {
+      said.textContent = `${said.textContent} ${words}`;
+      return;
+    }
+    if (said) {
+      said.textContent = words;
+      said.hidden = false;
+      return;
+    }
+    this.lateWords.push(words);
+  }
+
+  /** Late words not yet said: the home says them after its line. */
+  private lateWords: string[] = [];
 
   /** The page is leaving: its token is revoked as it goes, then its keys by their ids. */
   pageHidden(): void {
@@ -629,8 +659,9 @@ export class App {
   private home(gen: number, error: string | null): void {
     document.title = 'OnlyWorlds mapper';
     const signal = this.leave.signal;
-    const notice = this.notice;
+    const notice = [this.notice, ...this.lateWords].filter(Boolean).join(' ') || null;
     this.notice = null;
+    this.lateWords = [];
     this.homeGrids = new Map();
     this.noMatch = null;
     this.homeSort = this.writer.current().sort === 'maps' ? 'maps' : 'az';
@@ -1216,9 +1247,18 @@ export class App {
     };
   }
 
+  /** The sketches dropped when the person no longer builds this world: said once, on its page. */
+  private droppedNote(ws: WorldState): HTMLElement | null {
+    const d = ws.dropped;
+    ws.dropped = null;
+    return d ? h('p', { class: 'note sketches-dropped' }, d) : null;
+  }
+
   private async ensureWorld(id: string, gen: number): Promise<WorldState | null> {
     const reader = this.readerFor(id);
     if (this.world && this.world.id === id && this.world.reader === reader) return this.world;
+    // Sketches on the world's board before it is read again: if the new reading gives no board, they are said dropped.
+    const sketched = this.world?.id === id ? this.world.board?.sketchCount() ?? 0 : 0;
     if (this.world) this.release(this.world.api);
     this.world = null;
     const account = reader === 'account' ? this.accountRow(id) : null;
@@ -1295,6 +1335,7 @@ export class App {
         signedIn: true,
         askFirst: person,
         off: person && this.pinRequired ? PIN_REQUIRED_LINE : null,
+        onMadeAfterEnd: (words) => this.lateLine(words),
         onOff: () => {
           // The account has no PIN of its own: every co-builder board of this sign-in stays off.
           if (person && this.minter === minter) this.pinRequired = true;
@@ -1303,6 +1344,7 @@ export class App {
       });
       this.boards.add(ws.board);
     }
+    if (sketched && (!ws.board || ws.board.off)) ws.dropped = sketchesDroppedWords(sketched, 'writer');
     // The Maps list the home read on the token is handed over: a press from the home reads it once.
     const held = reader === 'account' ? this.homeMaps.get(id) : undefined;
     if (held) {
@@ -1468,6 +1510,7 @@ export class App {
       this.worldHeading(ws),
       this.readerNote(ws),
       this.keyNote && ws.reader === 'key' ? h('p', { class: 'note' }, this.keyNote) : null,
+      this.droppedNote(ws),
       status, countLine,
       h('section', { class: 'maps-part', 'aria-labelledby': 'maps-h' },
         h('h2', { id: 'maps-h' }, 'Maps', mapsCount), ws.board && !ws.board.off ? this.newMap(ws, gen) : null, mapsWords, list),

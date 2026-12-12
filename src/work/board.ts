@@ -59,6 +59,11 @@ export interface BoardOptions {
   off?: string | null;
   /** The tools went off (the mint answered `pin_required`): the page draws the map again without them. */
   onOff?: (line: string) => void;
+  /**
+   * A promote's element landed after the sign-in ended (its create was on the wire at the sign-out or
+   * the key's end): its Pin is never sent, and these words go where the page now is (the home).
+   */
+  onMadeAfterEnd?: (words: string) => void;
 }
 
 /** Why an act left the queue unsent. */
@@ -185,8 +190,10 @@ export class Board {
   /** Maps the board knows are gone (a refusal named them): a promote there sends nothing. */
   readonly mapsGone = new Set<string>();
   /** A promote's element made but not placed: its words, and where Place it puts it (none after a sign-out or a Map gone). */
-  madeLine: { words: string; place: { mapId: string; el: { id: string; type: string; name: string }; x: number; y: number } | null } | null = null;
+  madeLine: { words: string; mapId: string; place: { mapId: string; el: { id: string; type: string; name: string }; x: number; y: number } | null } | null = null;
   private madeShown = false;
+  /** Each Leave answered: a promote whose element lands after one queues no Pin (what was not sent is dropped). */
+  private left = 0;
   /** The open board page reads its Map's Pins again (an element left the world and keel cleared Pins that named it). */
   rereadPins: (() => void) | null = null;
 
@@ -254,6 +261,7 @@ export class Board {
    * creates are left as they are on keel (the next open reads the map fresh).
    */
   abandon(): void {
+    this.left++;
     const acts = [...(this.held ? [this.held] : []), ...this.queue];
     this.held = null;
     this.queue = [];
@@ -1008,6 +1016,7 @@ export class Board {
     const a1: CreateAttempt = { id: elId, key: crypto.randomUUID(), body: { id: elId, name } };
     const a2: CreateAttempt = { id: pinId, key: crypto.randomUUID(), body: { id: pinId, name, map: mapId, element_type: type, element_id: elId, x, y } };
     const opening = this.opening;
+    const leftAt = this.left;
     const el = { id: elId, type, name };
     this.sketches.set(mapId, (this.sketches.get(mapId) ?? []).filter((k) => k.id !== sketchId));
     this.drafts.set(pinId, { ...a2.body, id: pinId, type: 'pin' });
@@ -1026,7 +1035,7 @@ export class Board {
     /** The element is in the world and not on this map: the disc leaves, the line says so. */
     const madeNotPlaced = (words: string, place: boolean) => {
       this.done(pinId);
-      this.madeLine = { words, place: place ? { mapId, el, x, y } : null };
+      this.madeLine = { words, mapId, place: place ? { mapId, el, x, y } : null };
       this.madeShown = false;
     };
 
@@ -1074,6 +1083,15 @@ export class Board {
         this.draftBodies.delete(elId);
         this.busy.delete(elId);
         if (this.mapsGone.has(mapId)) return madeNotPlaced(madeMapGoneWords(name), false);
+        // Landed after the sign-in ended: no Pin is sent, and the page (now the home) is told.
+        if (this.endedLine !== null) {
+          const words = madeNotPlacedWords(name, true);
+          madeNotPlaced(words, false);
+          this.o.onMadeAfterEnd?.(words);
+          return;
+        }
+        // Landed after a Leave: the element stays made and unplaced; its Pin was never queued, so it is not sent.
+        if (this.left !== leftAt) return madeNotPlaced(madeNotPlacedWords(name), true);
         // Step 2 is queued only now, next in line.
         this.queue.unshift(step2);
       } else if ('gone' in got) {
@@ -1106,8 +1124,10 @@ export class Board {
   placeMade(): string {
     const m = this.madeLine;
     if (!m?.place) return '';
-    this.madeLine = null;
-    return this.place(m.place.mapId, m.place.el, m.place.x, m.place.y);
+    const id = this.place(m.place.mapId, m.place.el, m.place.x, m.place.y);
+    // The line goes only when the act was taken (with the tools off, it stays, and its press is off).
+    if (id) this.madeLine = null;
+    return id;
   }
 
   /** An element made here: the store, the elements list and the world's counts learn it. */
