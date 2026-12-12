@@ -92,7 +92,9 @@ export class BoardPanel implements BoardHooks {
     };
     this.type = PLACEABLE.find((t) => (counted(t) ?? 0) > 0) ?? 'character';
     this.typeSelect = h('select', { id: 'board-type', class: 'board-type' });
-    for (const t of PLACEABLE) {
+    // Types with elements first, then the ones keel counts at 0, each group in the standard's order.
+    const order = [...PLACEABLE.filter((t) => counted(t) !== 0), ...PLACEABLE.filter((t) => counted(t) === 0)];
+    for (const t of order) {
       const n = counted(t);
       const opt = h('option', { value: t }, n !== null ? `${typeName(t)} (${n.toLocaleString('en-US')})` : typeName(t));
       if (t === this.type) opt.selected = true;

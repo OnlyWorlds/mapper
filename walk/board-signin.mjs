@@ -14,7 +14,7 @@ import { playedKeel } from './keel.mjs';
 
 const PROD = 'https://maps.onlyworlds.com';
 const CALLBACK = `${PROD}/signin/callback`;
-const PIN_ASK = 'This world has a PIN. Type it to save changes.';
+const PIN_ASK = 'Type your OnlyWorlds PIN to save changes in this world.';
 const PIN_PERSON_ASK = 'Type your OnlyWorlds PIN to save changes in this world.';
 const PIN_REQUIRED = 'Set a PIN on your OnlyWorlds account to save maps in worlds you help build. Once it is set, sign out here and sign in again.';
 const KEY_END = 'Your sign-in ended, so the mapper signed you out. Sign in again to go on.';
@@ -31,6 +31,8 @@ const PLAN = { [OWN_W]: sid(10), [PIN_W]: sid(11), [TEAM_W]: sid(12) };
 const C = (w, n) => `${w.slice(0, 24)}${String(100 + n).padStart(12, '0')}`;
 const NAMES = ['Ada', 'Ben', 'Cy', 'Dee'];
 const WORLD_PIN = '2468';
+/** An owner's write key for Teamhold (another account's world): pasted while signed in as another. */
+const TEAM_KEY = 'ow_w_teamowner00000000000000000000000001';
 const CO_PIN = '1357';
 
 function makeKeel() {
@@ -44,6 +46,7 @@ function makeKeel() {
       world(PIN_W, 'Pinfold', { owner: 'own', pin: WORLD_PIN }),
       world(TEAM_W, 'Teamhold', { owner: 'boss', members: { co: { role: 'co_builder', membership: 'mem-co' }, con: { role: 'contributor', membership: 'mem-con' }, gst: { role: 'guest', membership: 'mem-gst' }, np: { role: 'co_builder', membership: 'mem-np' } } }),
     ],
+    keys: { [TEAM_KEY]: { world: TEAM_W, scope: 'write', kind: 'owner', role: 'owner', account: 'boss' } },
     accounts: { own: { pin: WORLD_PIN }, co: { pin: CO_PIN }, con: { pin: '1111' }, gst: { pin: '2222' }, np: { pin: null } },
     cors: { 'access-control-allow-origin': PROD, 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' },
   });
@@ -187,7 +190,8 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     const ada = pinsOf(keel, OWN_W).find((p) => p.element_id === C(OWN_W, 0));
     const key = keel.minted[0]?.key;
     check(L('two placed: one key made at the first change, every write on it, no PIN sent'), pinsOf(keel, OWN_W).length === 2 && mintsOf(keel).length === 1 && pinPosts(keel).every((e) => e.key === key && e.pin === null), `${pinsOf(keel, OWN_W).length} pins, ${mintsOf(keel).length} mints`);
-    check(L('the mint asks a write key not kept past the token'), JSON.stringify(JSON.parse(mintsOf(keel)[0]?.body ?? '{}')) === JSON.stringify({ scope: 'write', keep: false }), mintsOf(keel)[0]?.body);
+    const mintBody = JSON.parse(mintsOf(keel)[0]?.body ?? '{}');
+    check(L('the mint asks a write key not kept past the token, named by the tool and the browser (never a secret or a person)'), mintBody.scope === 'write' && mintBody.keep === false && /^Maps, signed in on (Chrome|Firefox)$/.test(mintBody.name ?? '') && keel.minted[0]?.name === mintBody.name, mintsOf(keel)[0]?.body);
     check(L('no write goes on the token'), keel.log.filter((e) => e.m !== 'GET' && e.m !== 'OPTIONS' && e.bearer && !e.path.startsWith('/account/')).length === 0);
     if (!phone && ada) {
       await dragPin(page, { x: ada.x, y: ada.y }, { x: ada.x + 200, y: ada.y - 150 });
@@ -195,7 +199,7 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
       const moved = keel.row(OWN_W, 'pin', ada.id);
       check(L('a Pin moved on the key'), Math.abs(moved.x - ada.x - 200) <= 6 && Math.abs(moved.y - ada.y + 150) <= 6, JSON.stringify([moved.x, moved.y]));
       const u = await board(page);
-      check(L('Undo names the move'), u?.undo === 'Undo moving Ada', u?.undo);
+      check(L('Undo names the move, and where it goes back to'), u?.undo === `Undo moving Ada back to ${ada.x}, ${ada.y}`, u?.undo);
       await page.click('.undo');
       await idle(page);
       const back = keel.row(OWN_W, 'pin', ada.id);
@@ -203,6 +207,84 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     }
     await snap('owner');
     check(L('no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
+    await ctx.close();
+  });
+
+
+  // notes1. The world page's head says who is signed in, with Sign out, as the home's does; its Sign
+  // out signs out from there.
+  if (!phone) await part('worldhead', async () => {
+    const { ctx, page, errors } = await session({ account: 'own' });
+    await signInTo(page, OWN_W);
+    await page.click('button.back');
+    await page.waitForSelector('.world-page', { timeout: 10_000 });
+    const head = await page.evaluate(() => {
+      const a = document.querySelector('.world-page .world-head .account');
+      return { who: a?.querySelector('.who')?.textContent ?? null, out: a?.querySelector('button.signout')?.textContent ?? null, crumb: !!document.querySelector('.world-page .world-head .crumb a'), top: a ? Math.round(a.getBoundingClientRect().top) : null };
+    });
+    check(L('the world page’s head says "Signed in as …" with Sign out, as the home does'), /^Signed in as \S+/.test(head.who ?? '') && head.out === 'Sign out' && head.crumb && head.top !== null && head.top < 120, JSON.stringify(head));
+    await page.click('.world-page .world-head button.signout');
+    const out = await until(page, () => !window.__mapper?.signedIn && !!document.querySelector('.home-head'), null, 15_000);
+    check(L('Sign out on the world page signs out and lands on the home'), out && errors.length === 0, errors.join(' | '));
+    await ctx.close();
+  });
+
+
+  // Sign out with a change still waiting (held for the PIN) asks first, as Sign in does: Stay keeps the
+  // sign-in and the change; Leave signs out.
+  if (!phone) await part('signout-asks', async () => {
+    const { ctx, page, errors } = await session({ account: 'own' });
+    await signInTo(page, PIN_W);
+    await page.waitForSelector('.board-row', { timeout: 10_000 });
+    await place(page, 'Ada', 500, 500);
+    await until(page, (t) => window.__mapper.board?.ask === t, PIN_ASK);
+    await page.click('button.back');
+    await page.waitForSelector('.world-page .world-head button.signout', { timeout: 10_000 });
+    await page.click('.world-page .world-head button.signout');
+    const asked = await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 5000 }).then(() => true, () => false);
+    check(L('Sign out with a change waiting asks first, as Sign in does'), asked && (await page.evaluate(() => !!window.__mapper?.signedIn)));
+    const words = asked ? await page.evaluate(() => ({ said: document.querySelector('#leave-words')?.textContent ?? '', go: document.querySelector('dialog.leave-dialog .leave-go')?.textContent ?? '' })) : null;
+    check(L('its dialog says "if you sign out", and its press reads Sign out'), !!words && words.said.includes('not saved if you sign out.') && !words.said.includes('if you leave') && words.go === 'Sign out', JSON.stringify(words));
+    if (asked) {
+      await page.click('dialog.leave-dialog .leave-stay');
+      await sleep(300);
+      check(L('Stay keeps the sign-in'), await page.evaluate(() => !!window.__mapper?.signedIn));
+      await page.click('.world-page .world-head button.signout');
+      await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 5000 });
+      await page.click('dialog.leave-dialog .leave-go');
+      const out = await until(page, () => !window.__mapper?.signedIn && !!document.querySelector('.home-head'), null, 15_000);
+      check(L('Leave signs out'), out && errors.length === 0, errors.join(' | '));
+    }
+    await ctx.close();
+  });
+
+
+  // A pasted key's board while signed in: Sign out does not end it, so it never asks about it; its
+  // waiting change goes on saving on the key after the sign-out.
+  if (!phone) await part('signout-keyboard', async () => {
+    const { keel, ctx, page, errors } = await session({ account: 'own' });
+    await signInTo(page, OWN_W);
+    await toHome(page);
+    await page.fill('#world-key', TEAM_KEY);
+    await page.click('.key-form .open-key');
+    await page.waitForSelector('#world-pin', { state: 'visible', timeout: 10_000 });
+    await page.click('.key-form .open-pin');
+    await page.waitForSelector('.world-page .map-row', { timeout: 10_000 });
+    await page.click(`button.map-row[data-map="${PLAN[TEAM_W]}"]`);
+    await page.waitForSelector('.board-row', { timeout: 10_000 });
+    keel.fault({ on: (r) => r.m === 'POST' && r.path === '/pin/', then: null, delayMs: 2000 });
+    await place(page, 'Ada', 500, 500);
+    await until(page, () => window.__mapper.board?.saving.length === 1);
+    await place(page, 'Ben', 900, 900);
+    await page.click('button.back');
+    await page.waitForSelector('.world-page .world-head button.signout', { timeout: 10_000 });
+    await page.click('.world-page .world-head button.signout');
+    const asked = await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 1500 }).then(() => true, () => false);
+    const out = await until(page, () => !window.__mapper?.signedIn, null, 15_000);
+    check(L('a pasted key’s board with changes waiting: Sign out does not ask, and signs out'), !asked && out, JSON.stringify({ asked, out }));
+    for (let i = 0; i < 40 && pinsOf(keel, TEAM_W).length < 2; i++) await sleep(200);
+    const saved = pinsOf(keel, TEAM_W).length;
+    check(L('the key board’s changes go on saving on the key after the sign-out'), saved === 2 && errors.length === 0, `${saved} pins, ${errors.join(' | ')}`);
     await ctx.close();
   });
 
@@ -326,6 +408,10 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     await toHome(page);
     const t0 = keel.log.length;
     await page.click('button.signout');
+    // A change still waits: Sign out asks first, and Leave goes on with it.
+    const askedFirst = await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 3000 }).then(() => true, () => false);
+    check(L('Sign out from the home with changes waiting asks first'), askedFirst);
+    if (askedFirst) await page.click('dialog.leave-dialog .leave-go');
     const done = await until(page, (t) => (document.querySelector('.home .said')?.textContent ?? '').includes(t), SIGNED_OUT, 15_000);
     // The home's own reads (its cards' maps) go on meanwhile; the writes and revokes are what is read here.
     const after = keel.log.slice(t0).filter((e) => e.m !== 'OPTIONS' && e.m !== 'GET').map((e) => `${e.m} ${e.path}`);

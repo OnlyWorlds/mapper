@@ -81,31 +81,36 @@ export function clampMove(from: { x: number; y: number }, to: { x: number; y: nu
 }
 
 /**
- * Place without a drag: the view's centre, stepped right by a Pin's diameter within the frame and
- * wrapping to the next row down, until the spot covers no other Pin. `step` is the diameter in map
- * units (at least 1). Answers the centre itself when the frame has no free spot.
+ * Place without a drag: the view's centre, stepped right by a Pin's diameter and wrapping to the next
+ * row down, until the spot covers no other Pin; every spot stays half a diameter inside the frame
+ * (d/2 to w - d/2, d/2 to h - d/2), so a Pin is never drawn on the plan's edge or off it. `step` is
+ * the diameter in map units (at least 1). A frame narrower than a diameter uses its middle on that
+ * axis. Answers the start itself when no spot is free.
  */
 export function placeSpot(centre: { x: number; y: number }, taken: readonly { x: number; y: number }[], frame: Pick<Frame, 'w' | 'h'>, step: number): [number, number] {
   const d = Math.max(1, step);
   const w = Math.floor(frame.w);
   const h = Math.floor(frame.h);
-  const [cx, cy] = clampDrop(centre.x, centre.y, frame);
+  const lo = d / 2;
+  const band = (v: number, size: number) => (size < d ? size / 2 : Math.min(size - lo, Math.max(lo, v)));
   const covers = (x: number, y: number) => taken.some((p) => Math.hypot(p.x - x, p.y - y) < d);
-  let x = cx;
-  let y = cy;
+  const sx = band(centre.x, w);
+  const sy = band(centre.y, h);
+  let x = sx;
+  let y = sy;
   const cols = Math.max(1, Math.floor(w / d) + 1);
   const rows = Math.max(1, Math.floor(h / d) + 1);
   for (let i = 0; i < cols * rows + cols; i++) {
     const [rx, ry] = roundXY(x, y);
     if (!covers(rx, ry)) return [rx, ry];
     x += d;
-    if (x > w) {
-      x = 0;
+    if (x > w - lo) {
+      x = band(0, w);
       y -= d;
-      if (y < 0) y = h;
+      if (y < lo) y = band(h, h);
     }
   }
-  return [cx, cy];
+  return roundXY(sx, sy);
 }
 
 /** One act that landed, for Undo. */
@@ -206,7 +211,8 @@ export const NEW_MAP = 'New map';
 export const MAKE_MAP = 'Make the map';
 export const NAME_MAP_LINE = 'Name the map.';
 export const TAKE_OFF = 'Take off this map';
-export const STAYS_LINE = 'The element stays in the world.';
+/** Beside Take off this map: what it costs, before the press (a take off is not undone). */
+export const STAYS_LINE = 'The element stays in the world. This cannot be undone.';
 export const PLACE = 'Place';
 export const ON_THIS_MAP = 'On this map';
 /** The list's toggle in the bar: one name for the list, its heading and its action agree with it. */
@@ -218,14 +224,31 @@ export const NOT_CONFIRMED_LINE = 'The save was not confirmed. The map shows wha
 /** The save's answer was lost, and the read after it too: the page knows nothing new. */
 export const NOT_CONFIRMED_UNREAD_LINE = 'The save was not confirmed, and the map could not be read again. It may be out of date: open the map again to check.';
 export const PROPOSAL_LINE = 'OnlyWorlds took this as a proposal for the world’s owner to review. It is not on the map.';
+/**
+ * The PIN has one name per road: signed in, owner or co-builder alike, and on a co-builder's pasted
+ * key, it is "your OnlyWorlds PIN"; on an owner's pasted key, "the OnlyWorlds PIN of the world's
+ * owner" (asked as optional in the key form: "if one is set").
+ */
+export function pinName(own: boolean): string {
+  return own ? 'your OnlyWorlds PIN' : 'the OnlyWorlds PIN of the world’s owner';
+}
 export const PIN_PERSON_LABEL = 'Your OnlyWorlds PIN';
-export const PIN_OWNER_LABEL = 'This world’s PIN, if it has one';
-export const PIN_ASK_LINE = 'This world has a PIN. Type it to save changes.';
-/** A co-builder's ask: their own account PIN, never the world's (B9's words). */
+export const PIN_OWNER_LABEL = 'The OnlyWorlds PIN of the world’s owner, if one is set';
+/** An owner's pasted key whose first save met a PIN. */
+export const PIN_ASK_LINE = 'Type the OnlyWorlds PIN of the world’s owner to save changes.';
+/** Signed in (owner or co-builder), or a co-builder's pasted key: their own account PIN. */
 export const PIN_PERSON_ASK_LINE = 'Type your OnlyWorlds PIN to save changes in this world.';
-export const PIN_WRONG_LINE = 'That PIN is not right.';
-export const PIN_CANCELLED_LINE = 'The changes waiting were not saved: this world needs its PIN to save them.';
-export const MAP_NEEDS_PIN_LINE = 'The map was not made: this world needs its PIN to save changes.';
+export const PIN_WRONG_LINE = 'That PIN is not right. Type it again.';
+/** The PIN not given: the acts waiting were dropped unsent. */
+export function pinCancelledWords(own: boolean): string {
+  return `The changes waiting were not saved: saving them needs ${pinName(own)}.`;
+}
+/** New map's create met the PIN and the PIN was not given. */
+export function mapNeedsPinWords(own: boolean): string {
+  return `The map was not made: saving it needs ${pinName(own)}.`;
+}
+/** A writer's Maps part with no map in it yet. */
+export const NO_MAPS_WRITER_LINE = 'No maps in this world yet. Make one with New map.';
 export const PAGE_ERROR_LINE = 'This change was not saved. Open the map again and try once more.';
 /** New map whose answer and read were both lost: Try again checks it, never making a second. */
 export const MAP_LOST_LINE = 'The map was not confirmed.';
@@ -259,13 +282,13 @@ export function droppedWords(n: number, why: 'signed-out' | 'ended'): string {
 }
 
 /** What leaving would do, as the board stands: one sentence per kind of change still unconfirmed. */
-export function leaveWords(p: { inFlight: boolean; forPin: number; queued: number; unsettled: number; sketches?: number }): string {
+export function leaveWords(p: { inFlight: boolean; forPin: number; queued: number; unsettled: number; sketches?: number }, act: 'leave' | 'sign out' = 'leave'): string {
   const some = (n: number) => (n === 1 ? 'A change' : `${n} changes`);
   const out: string[] = [];
-  if (p.sketches) out.push(sketchesLeaveWords(p.sketches));
+  if (p.sketches) out.push(sketchesLeaveWords(p.sketches, act));
   if (p.inFlight) out.push('A change is still saving: it finishes on its own.');
-  if (p.forPin) out.push(`${some(p.forPin)} waiting for the PIN ${p.forPin === 1 ? 'is' : 'are'} not saved if you leave.`);
-  if (p.queued) out.push(`${some(p.queued)} waiting to be sent ${p.queued === 1 ? 'is' : 'are'} not saved if you leave.`);
+  if (p.forPin) out.push(`${some(p.forPin)} waiting for the PIN ${p.forPin === 1 ? 'is' : 'are'} not saved if you ${act}.`);
+  if (p.queued) out.push(`${some(p.queued)} waiting to be sent ${p.queued === 1 ? 'is' : 'are'} not saved if you ${act}.`);
   if (p.unsettled) out.push(`${some(p.unsettled)} could not be confirmed: if ${p.unsettled === 1 ? 'it was' : 'they were'} saved, the map shows ${p.unsettled === 1 ? 'it' : 'them'} when you open it again.`);
   return out.join(' ');
 }
@@ -317,10 +340,33 @@ export function elementGoneWords(name: string): string {
   return `${name} was not placed: it is no longer in the world.`;
 }
 
-/** The Undo press: "Undo moving Ada", "Undo placing Ada". */
-export function undoWords(e: Pick<UndoEntry, 'act' | 'name' | 'link'>): string {
+/**
+ * The Undo press: "Undo placing Ada"; a move says where it goes back to, "Undo moving Ada back to
+ * 1000, 2000", so two elements of one name are told apart; a link names both ends.
+ */
+export function undoWords(e: Pick<UndoEntry, 'act' | 'name' | 'from' | 'link'>): string {
   if (e.act === 'link') return `Undo linking ${e.name} and ${e.link?.otherName ?? NO_NAME}`;
+  if (e.act === 'move' && e.from) return `Undo moving ${e.name} back to ${Math.round(e.from.x)}, ${Math.round(e.from.y)}`;
   return `Undo ${e.act === 'move' ? 'moving' : 'placing'} ${e.name}`;
+}
+
+/**
+ * Place's middle, in screen pixels: the middle of the part of the plan in view that the bar and an
+ * open sheet leave free, `inset` in from the plan's edge so a Pin is never drawn off it. Where none of
+ * the plan is in that part, the middle of the plan itself (still on it). Rects are [x0, y0, x1, y1].
+ */
+export function visibleMiddle(free: readonly number[], plan: readonly number[], inset: number): [number, number] {
+  const px0 = Math.min(plan[0], plan[2]), px1 = Math.max(plan[0], plan[2]);
+  const py0 = Math.min(plan[1], plan[3]), py1 = Math.max(plan[1], plan[3]);
+  const x0 = Math.max(free[0], px0), x1 = Math.min(free[2], px1);
+  const y0 = Math.max(free[1], py0), y1 = Math.min(free[3], py1);
+  const mid = (a: number, b: number, lo: number, hi: number) => {
+    const m = (a + b) / 2;
+    const l = lo + inset, h = hi - inset;
+    return l <= h ? Math.min(h, Math.max(l, m)) : (lo + hi) / 2;
+  };
+  if (x0 >= x1 || y0 >= y1) return [(px0 + px1) / 2, (py0 + py1) / 2];
+  return [mid(x0, x1, px0, px1), mid(y0, y1, py0, py1)];
 }
 
 /** A refusal the board has no words of its own for, in the person's words and with the one thing to do. */
@@ -396,8 +442,8 @@ export function sketchesDroppedWords(n: number, why: 'board' | 'gone' | 'writer'
 }
 
 /** The leave dialog's line for sketches. */
-export function sketchesLeaveWords(n: number): string {
-  return n === 1 ? 'A sketch is not kept: it goes when you leave.' : `${n} sketches are not kept: they go when you leave.`;
+export function sketchesLeaveWords(n: number, act: 'leave' | 'sign out' = 'leave'): string {
+  return n === 1 ? `A sketch is not kept: it goes when you ${act}.` : `${n} sketches are not kept: they go when you ${act}.`;
 }
 
 // ---- a promote's words (a sketch made an element, then placed)

@@ -23,6 +23,20 @@ export interface MintedKey {
   key: string;
 }
 
+/**
+ * The name a minted key carries on the world's keys list, beside its token's "Maps on Chrome": the
+ * tool and the browser, read from the user agent. Never a secret, never a person's name.
+ */
+export function keyName(ua: string): string {
+  const browser = /Edg\/|EdgiOS\/|EdgA\//.test(ua) ? 'Edge'
+    : /OPR\//.test(ua) ? 'Opera'
+    : /Firefox\/|FxiOS\//.test(ua) ? 'Firefox'
+    : /Chrome\/|CriOS\//.test(ua) ? 'Chrome'
+    : /Safari\//.test(ua) ? 'Safari'
+    : null;
+  return browser ? `Maps, signed in on ${browser}` : 'Maps, signed in';
+}
+
 /** A mint lost this many times running gives up (each one asked after and swept). */
 export const MINT_TRIES = 2;
 
@@ -115,7 +129,7 @@ export class Minter {
       const idempotencyKey = crypto.randomUUID();
       try {
         this.sent++;
-        const got = await queue.run(() => this.#client.mintWorldKey(world, { scope: 'write', keep: false, idempotencyKey }));
+        const got = await queue.run(() => this.#client.mintWorldKey(world, { scope: 'write', name: keyName(globalThis.navigator?.userAgent ?? ''), keep: false, idempotencyKey }));
         const k: MintedKey = { world, id: got.id, key: got.key };
         if (this.#closed) {
           // The sign-in ended while it was made: taken back by its id at once, never used.

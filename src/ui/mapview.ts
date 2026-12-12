@@ -26,7 +26,7 @@ import { readTheme, Renderer, type Theme } from '../view/render';
 import type { Surface3D } from '../view/three3d';
 import { button, clear, h, isPhone, typeName } from './dom';
 import { makeModes, SLOP, type ModeHost, type ModeName } from './modes';
-import { clampDrop, clampMove, ELEMENTS_TOGGLE, SKETCH_NAME_LABEL, STAYS_LINE, TAKE_OFF, type Sketch } from '../core/board';
+import { clampDrop, clampMove, ELEMENTS_TOGGLE, SKETCH_NAME_LABEL, STAYS_LINE, TAKE_OFF, visibleMiddle, type Sketch } from '../core/board';
 import { PIN_R } from '../view/render';
 
 /**
@@ -766,7 +766,18 @@ export class MapView implements ModeHost {
       if (p.top - root.top > this.view.h * 0.3) bottom = p.top - root.top;
       else right = p.left - root.left;
     }
-    const [x, y] = toMap(this.camera, this.view, Math.max(0, right) / 2, (Math.max(0, top) + bottom) / 2);
+    // The middle of the part of the plan in that free part (a phone's open sheet covers its lower half),
+    // a Pin's radius in from the plan's edge: never on the edge, never off the plan.
+    const f = this.scene?.frame;
+    const free = [0, Math.max(0, top), Math.max(0, right), bottom];
+    let sx = free[2] / 2;
+    let sy = (free[1] + free[3]) / 2;
+    if (f) {
+      const a = toScreen(this.camera, this.view, 0, 0);
+      const b = toScreen(this.camera, this.view, f.w, f.h);
+      [sx, sy] = visibleMiddle(free, [a[0], a[1], b[0], b[1]], PIN_R + 4);
+    }
+    const [x, y] = toMap(this.camera, this.view, sx, sy);
     return { x, y };
   }
 

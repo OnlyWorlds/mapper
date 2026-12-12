@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   droppedWords, isSignedInWriter, KEY_REFUSED_LINE, keyWords, PIN_REQUIRED_LINE, signedInPerson,
-  clampDrop, clampMove, elementGoneWords, elsewhereWords, goneWords, isWriter, mapGoneWords, needsOwnPin, pinWallWords, refusalWords, leaveWords, stayDelta, formAsk, leftWords, placeSpot, roundXY, undoAllowed, UndoStack, UNDO_MAX, undoWords, withDrafts,
+  clampDrop, clampMove, elementGoneWords, elsewhereWords, goneWords, isWriter, mapGoneWords, needsOwnPin, pinWallWords, refusalWords, leaveWords, stayDelta, formAsk, leftWords, placeSpot, roundXY, undoAllowed, UndoStack, UNDO_MAX, undoWords, withDrafts, mapNeedsPinWords, pinCancelledWords, PIN_ASK_LINE, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_WRONG_LINE, STAYS_LINE, visibleMiddle,
 } from './board';
 import type { Slice } from './slice';
 import { WorldStore } from './store';
@@ -99,11 +99,11 @@ describe('Place without a drag', () => {
   it('steps right by a Pin’s diameter until it covers no other', () => {
     expect(placeSpot({ x: 1000, y: 1000 }, [{ x: 1000, y: 1000 }, { x: 1020, y: 1000 }], frame, 20)).toEqual([1040, 1000]);
   });
-  it('wraps to the next row down at the right edge, within the frame', () => {
-    expect(placeSpot({ x: 1990, y: 1000 }, [{ x: 1990, y: 1000 }], frame, 20)).toEqual([0, 980]);
+  it('wraps to the next row down, half a Pin inside the frame', () => {
+    expect(placeSpot({ x: 1990, y: 1000 }, [{ x: 1990, y: 1000 }], frame, 20)).toEqual([10, 980]);
   });
-  it('a centre outside the frame starts on its edge', () => {
-    expect(placeSpot({ x: -500, y: 5000 }, [], frame, 20)).toEqual([0, 2000]);
+  it('a centre outside the frame starts half a Pin inside its edge', () => {
+    expect(placeSpot({ x: -500, y: 5000 }, [], frame, 20)).toEqual([10, 1990]);
   });
 });
 
@@ -132,8 +132,51 @@ describe('Undo: ownSeq and the refusal', () => {
     expect(u.entries().every((e) => e.pin === 'b')).toBe(true);
   });
   it('words', () => {
-    expect(undoWords({ act: 'move', name: 'Ada' })).toBe('Undo moving Ada');
+    expect(undoWords({ act: 'move', name: 'Host C', from: { x: 1000, y: 2000 } })).toBe('Undo moving Host C back to 1000, 2000');
     expect(undoWords({ act: 'place', name: 'Ada' })).toBe('Undo placing Ada');
+  });
+});
+
+describe('the PIN, one name per road', () => {
+  it('an owner’s pasted key: the OnlyWorlds PIN of the world’s owner, if one is set', () => {
+    expect(PIN_OWNER_LABEL).toBe('The OnlyWorlds PIN of the world’s owner, if one is set');
+    expect(PIN_ASK_LINE).toBe('Type the OnlyWorlds PIN of the world’s owner to save changes.');
+    expect(pinCancelledWords(false)).toBe('The changes waiting were not saved: saving them needs the OnlyWorlds PIN of the world’s owner.');
+    expect(mapNeedsPinWords(false)).toBe('The map was not made: saving it needs the OnlyWorlds PIN of the world’s owner.');
+  });
+  it('signed in, or a co-builder’s key: your OnlyWorlds PIN', () => {
+    expect(PIN_PERSON_ASK_LINE).toBe('Type your OnlyWorlds PIN to save changes in this world.');
+    expect(pinCancelledWords(true)).toBe('The changes waiting were not saved: saving them needs your OnlyWorlds PIN.');
+    expect(mapNeedsPinWords(true)).toBe('The map was not made: saving it needs your OnlyWorlds PIN.');
+  });
+  it('a wrong one says what to do', () => expect(PIN_WRONG_LINE).toBe('That PIN is not right. Type it again.'));
+  it('a take off says its cost', () => expect(STAYS_LINE).toBe('The element stays in the world. This cannot be undone.'));
+});
+
+describe('Place’s steps stay half a Pin inside the plan', () => {
+  it('twenty Places from the middle: each clear of the others, none on or past the edge', () => {
+    const frame = { w: 2000, h: 2000 };
+    const d = 70;
+    const taken: { x: number; y: number }[] = [];
+    for (let i = 0; i < 20; i++) taken.push((([x, y]) => ({ x, y }))(placeSpot({ x: 1000, y: 1000 }, taken, frame, d)));
+    expect(taken.every((p) => p.x >= d / 2 && p.x <= frame.w - d / 2 && p.y >= d / 2 && p.y <= frame.h - d / 2)).toBe(true);
+    expect(taken.every((p, i) => taken.every((q, j) => i === j || Math.hypot(p.x - q.x, p.y - q.y) >= d))).toBe(true);
+  });
+  it('a start on the edge is brought half a Pin inside', () => {
+    expect(placeSpot({ x: 1000, y: 2000 }, [], { w: 2000, h: 2000 }, 70)).toEqual([1000, 1965]);
+  });
+});
+
+describe('Place’s middle: the part of the plan in view', () => {
+  // A phone: 390 wide; the bar to y 120, the sheet from y 420; the plan drawn from y 300 to 690.
+  it('is the middle of the plan’s part above the sheet, not of the free part', () => {
+    expect(visibleMiddle([0, 120, 390, 420], [0, 690, 390, 300], 10)).toEqual([195, 360]);
+  });
+  it('stays a Pin’s radius inside the plan', () => {
+    expect(visibleMiddle([0, 120, 390, 305], [0, 690, 390, 300], 10)).toEqual([195, 310]);
+  });
+  it('is the plan’s own middle when none of it is in view', () => {
+    expect(visibleMiddle([0, 0, 390, 200], [0, 690, 390, 300], 10)).toEqual([195, 495]);
   });
 });
 
@@ -171,6 +214,7 @@ describe('leaving a world: the dialog says only what is true, by state', () => {
     expect(leaveWords({ ...none, inFlight: true, forPin: 2 })).toBe('A change is still saving: it finishes on its own. 2 changes waiting for the PIN are not saved if you leave.');
   });
   it('one act held for the PIN', () => expect(leaveWords({ ...none, forPin: 1 })).toBe('A change waiting for the PIN is not saved if you leave.'));
+  it('said for a Sign out', () => expect(leaveWords({ ...none, forPin: 1, queued: 2 }, 'sign out')).toBe('A change waiting for the PIN is not saved if you sign out. 2 changes waiting to be sent are not saved if you sign out.'));
   it('acts waiting their turn', () => expect(leaveWords({ ...none, inFlight: true, queued: 3 })).toBe('A change is still saving: it finishes on its own. 3 changes waiting to be sent are not saved if you leave.'));
   it('a create not confirmed never says it goes on saving', () => {
     expect(leaveWords({ ...none, unsettled: 1 })).toBe('A change could not be confirmed: if it was saved, the map shows it when you open it again.');
