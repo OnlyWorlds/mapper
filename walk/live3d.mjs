@@ -64,8 +64,11 @@ for (const [vp, opts] of [
     await page.goto(`${BASE}/?world=${world}&map=${map}`);
     const on = await page.waitForFunction(() => window.__mapper?.view3d?.state === 'on', null, { timeout: 60_000 }).then(() => true, () => false);
     await page.waitForFunction(() => window.__mapper.scene?.complete, null, { timeout: 120_000 }).catch(() => {});
-    // A ground with no picture (Blood Meridian's) draws its Zones only, and the page says so.
-    const bare = (await page.textContent('.status')).includes('it has no picture');
+    // A ground with no picture (Blood Meridian's) draws its Zones only, and the page says so, in About
+    // under the List (drawn once the List is open).
+    await page.click('.bar button[aria-controls="panel"]');
+    const bare = ((await page.locator('.maplist .about').textContent({ timeout: 5_000 }).catch(() => '')) ?? '').includes('It has no picture');
+    await page.click('.bar button[aria-controls="panel"]');
     const pic = bare || (await page.waitForFunction(() => window.__mapper.view3d?.picture, null, { timeout: 60_000 }).then(() => true, () => false));
     await page.waitForTimeout(500);
     const zones = (await page.evaluate(() => window.__mapper.scene?.counts.zones)) ?? 0;
