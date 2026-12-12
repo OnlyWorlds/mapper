@@ -60,6 +60,18 @@ export interface ReadSoFar {
 /** The element's name until its body is read, and once every read has landed and it was not served. */
 export const NOT_READ_YET = 'Not read yet';
 export const NOT_SEEN = 'An element this reader cannot see';
+/** A body served with an empty name: read and seen, so never said as one this reader cannot see. */
+export const NO_NAME = 'An element with no name';
+
+/**
+ * What an element is called: its name; else, for a body served with no name, NO_NAME; else
+ * NOT_READ_YET while the Map's reads have not all landed, and NOT_SEEN only once they have.
+ */
+export function nameWords(info: { name: string | null; served: boolean }, complete: boolean): string {
+  if (info.name) return info.name;
+  if (info.served) return NO_NAME;
+  return complete ? NOT_SEEN : NOT_READ_YET;
+}
 
 /**
  * The count line while a Map's reads have not all landed: only what is counted whole is said as a

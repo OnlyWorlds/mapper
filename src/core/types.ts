@@ -95,4 +95,6 @@ export interface ElementInfo {
   hidden: boolean;
   /** Served as a stub (`known_of: true`). */
   knownOf: boolean;
+  /** Its body is held: read and served, with or without a name. */
+  served: boolean;
 }

@@ -195,6 +195,8 @@ button.quiet:hover, button.quiet:focus-visible { border-color: transparent; colo
 .how summary::before { content: ''; display: inline-block; width: 0; height: 0; border-style: solid; border-width: 0.3em 0 0.3em 0.45em; border-color: transparent transparent transparent currentColor; margin-right: 0.4em; vertical-align: 0.05em; transition: transform 0.15s ease; }
 .how[open] summary::before { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .how summary::before { transition: none; } }
+/* Forced colours paint every border, the transparent ones too, which makes the triangle a square: keep its three clear sides clear, the fourth in the system's link colour, as the words are drawn. */
+@media (forced-colors: active) { .how summary::before { forced-color-adjust: none; border-color: transparent transparent transparent LinkText; } }
 .how summary:hover { color: var(--link-hover); }
 .how p { margin: 0.2rem 0 0.4rem; }
 .said:not([hidden]) { display: block; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.8rem 0; max-width: 42rem; }

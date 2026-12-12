@@ -449,6 +449,18 @@ for (const [vp, opts] of [
     await page.click('.how summary');
     await page.waitForTimeout(300);
     const shutAgain = await turnSign();
+    // Under forced colours (Windows High Contrast) every border is painted the system colour, the
+    // clear ones too, unless the sign keeps them: still a triangle, in the words' colour. Chromium only
+    // (Playwright emulates forced colours there).
+    if (which === 'chromium') {
+      const fc = await ctx.newPage();
+      await fc.emulateMedia({ forcedColors: 'active' });
+      await fc.goto(`${site.url}/`);
+      await fc.waitForSelector('.how summary');
+      const forced = await fc.evaluate(() => { const s = document.querySelector('.how summary'); const b = getComputedStyle(s, '::before'); return { media: matchMedia('(forced-colors: active)').matches, clear: [b.borderTopColor, b.borderRightColor, b.borderBottomColor], side: b.borderLeftColor, ink: getComputedStyle(s).color }; });
+      await fc.close();
+      check(`${vp} under forced colours "How sign-in works" keeps a triangle: three clear sides, the fourth in its words' colour`, forced.media && forced.clear.every((c) => c === 'rgba(0, 0, 0, 0)') && forced.side === forced.ink, JSON.stringify(forced));
+    }
     check(`${vp} "How sign-in works" has a turn sign in its own ink that turns when it opens in place, and back when it shuts`, !!shut && shut.content !== 'none' && shut.w > 0 && shut.h > 0 && shut.colour === shut.ink && !shut.open && shut.turn === 'none' && opened.open && opened.turn !== 'none' && !shutAgain.open && shutAgain.turn === 'none', JSON.stringify({ shut, opened, shutAgain }));
     // The globe beside a world's name: its word, and its ink at 3:1 or more on the ground in both schemes.
     const globe = async () => page.evaluate(() => {

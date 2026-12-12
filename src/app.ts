@@ -1037,8 +1037,7 @@ export class App {
     // place depends on where the person came from: it rides on the entry a press here opened, and is
     // put back only when the history leaves that entry for this page (Back, or Back again after
     // Forward). Come by the way home or a link, the page stands as it first does. A reload of the map
-    // keeps the place, since it rides on that entry: Back after it still finds it (a reload of this
-    // page itself is placed by the browser).
+    // keeps the place, since it rides on that entry: Back after it still finds it.
     const place = backPlace(this.left, ws.id);
     this.left = null;
     if (place?.open.includes('maps')) open.add(list);
@@ -1436,8 +1435,8 @@ export class App {
       measure: this.writer.current().measure,
       infoOf: (id: string): ElementInfo => {
         const b = byId.get(id);
-        if (!b) return { id, type: null, name: null, hidden: false, knownOf: false };
-        return { id, type: typeof b.type === 'string' ? b.type : null, name: str(b, 'name'), hidden: b.hidden === true, knownOf: b.known_of === true };
+        if (!b) return { id, type: null, name: null, hidden: false, knownOf: false, served: false };
+        return { id, type: typeof b.type === 'string' ? b.type : null, name: str(b, 'name'), hidden: b.hidden === true, knownOf: b.known_of === true, served: true };
       },
       pinRow: (id: string) => pinById.get(id),
       pictureSized: () => {},
@@ -1565,8 +1564,8 @@ export class App {
   infoOf(ws: WorldState, id: string): ElementInfo {
     const b = ws.store.get(id);
     const t = ws.store.typeOf(id) ?? null;
-    if (!b) return { id, type: null, name: null, hidden: false, knownOf: false };
-    return { id, type: t, name: str(b, 'name'), hidden: b.hidden === true, knownOf: b.known_of === true };
+    if (!b) return { id, type: null, name: null, hidden: false, knownOf: false, served: false };
+    return { id, type: t, name: str(b, 'name'), hidden: b.hidden === true, knownOf: b.known_of === true, served: true };
   }
 
   private async mapPage(ws: WorldState, a: Address, gen: number, element: string | null, header: HTMLElement | null): Promise<void> {

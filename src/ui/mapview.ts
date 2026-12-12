@@ -20,7 +20,7 @@ import { placeLabels, type Placed } from '../core/labels';
 import { byName } from '../core/rows';
 import type { Scene } from '../core/scene';
 import type { ElementInfo, Item, ItemKind, LabelItem, LineItem, PinItem, Row, ZoneItem } from '../core/types';
-import { countsLine, elementsLine, NOT_READ_YET, NOT_SEEN, outLine, partialCountsLine, plural, type ReadSoFar } from '../core/words';
+import { countsLine, elementsLine, nameWords, outLine, partialCountsLine, plural, type ReadSoFar } from '../core/words';
 import { Picture } from '../view/picture';
 import { readTheme, Renderer, type Theme } from '../view/render';
 import type { Surface3D } from '../view/three3d';
@@ -1120,15 +1120,15 @@ export class MapView implements ModeHost {
       return n ?? 'A pin that places nothing';
     }
     const info = this.host.infoOf(element);
-    return info.name ?? this.unnamed();
+    return this.called(info);
   }
 
   /**
-   * An element with no name read: "Not read yet" while the Map's reads have not all landed (its body
-   * may be in a read still to come), and "cannot see" only once they have and it was not served.
+   * What an element is called (`nameWords`): its name; a body served with no name says so; else "Not
+   * read yet" while the Map's reads have not all landed, and "cannot see" only once they have.
    */
-  private unnamed(): string {
-    return this.unsaved || this.scene?.complete ? NOT_SEEN : NOT_READ_YET;
+  private called(info: ElementInfo): string {
+    return nameWords(info, this.unsaved || !!this.scene?.complete);
   }
 
   itemWords(id: string): string {
@@ -1297,7 +1297,7 @@ export class MapView implements ModeHost {
         name?.focus({ preventScroll: true });
       }, { class: 'details' });
       card.append(h('div', { class: 'peek-bar' },
-        h('h2', { class: 'peek-name' }, info.name ?? this.unnamed(), h('span', { class: 'type' }, ` · ${typeName(type)}`)),
+        h('h2', { class: 'peek-name' }, this.called(info), h('span', { class: 'type' }, ` · ${typeName(type)}`)),
         details,
         button('Close', () => this.closeCard(), { class: 'close' })));
       this.showPanel();
@@ -1330,7 +1330,7 @@ export class MapView implements ModeHost {
     const pins = mine.filter((i): i is PinItem => i.kind === 'pin');
     const zones = mine.filter((i): i is ZoneItem => i.kind === 'zone');
     const type = info.type ?? pins[0]?.elementType ?? (zones.length ? 'zone' : null);
-    const name = h('h2', { class: 'el-name' }, info.name ?? this.unnamed());
+    const name = h('h2', { class: 'el-name' }, this.called(info));
     const block = h('div', { class: 'block' }, name, h('p', { class: 'type' }, typeName(type)));
     if (info.name && type) {
       try {
@@ -1407,7 +1407,7 @@ export class MapView implements ModeHost {
       const info = this.host.infoOf(el);
       const type = info.type ?? (first.kind === 'pin' ? first.elementType : 'zone');
       const where = first.kind === 'pin' ? `${first.x}, ${first.y}` : first.shape === 'line' ? 'a line' : 'an area';
-      return { el, name: info.name ?? this.unnamed(), type, where: this.unsaved ? null : where };
+      return { el, name: this.called(info), type, where: this.unsaved ? null : where };
     });
     rows.sort((a, b) => byName(a.name, b.name));
     // How the picture was made first, so it is in reach however many rows follow.
