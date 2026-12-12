@@ -82,6 +82,15 @@ interface WorldState {
   onWait: (line: string | null) => void;
 }
 
+/** How this document was loaded: `reload`, `back_forward`, `navigate` (or `prerender`). */
+function navigationType(): string {
+  try {
+    return (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type ?? 'navigate';
+  } catch {
+    return 'navigate';
+  }
+}
+
 const HOME: Address = { world: null, type: null, element: null, map: null, at: null, measure: false };
 
 /** The line while a 429 is waited out: a visitor's budget, or the account's. */
@@ -328,8 +337,13 @@ export class App {
     }
   }
 
+  /** The document's first route: only it can be a reload's. */
+  private firstRoute = true;
+  private routed = 0;
+
   async route(): Promise<void> {
     if (this.exchanging) return;
+    if (this.routed++ > 0) this.firstRoute = false;
     const gen = ++this.gen;
     const a = this.writer.current();
     this.teardown();
@@ -1017,8 +1031,12 @@ export class App {
     // A long part folds after its first rows, so the part below it is in reach (Sikelia: 214 maps above its
     // Layouts); its "All N" press opens the rest in place and stays open through the redraws that follow.
     const open = new Set<HTMLElement>();
-    // Back from a map pressed here: the parts open as they were, the pressed row where it stood.
-    const place = this.writer.place();
+    // Back from a map pressed here: the parts open as they were, the pressed row where it stood. The
+    // place is used once: taken off the entry as it is read, so leaving the page any other way (the
+    // way home, the globe's links, the address) and coming back never puts back an old row; and a
+    // reload of the page is the browser's to place, never the kept row's.
+    const place = this.firstRoute && navigationType() === 'reload' ? null : this.writer.place();
+    this.writer.clearPlace();
     if (place?.open.includes('maps')) open.add(list);
     if (place?.open.includes('layouts')) open.add(layoutList);
     const keep = (row: HTMLElement | null) => this.writer.keepPlace({
@@ -1026,6 +1044,7 @@ export class App {
       row: row?.dataset.map ?? null,
       y: window.scrollY,
       top: row ? row.getBoundingClientRect().top : null,
+      draw: !row,
     });
     const section = h('section', { class: 'intro world-page column' },
       h('p', { class: 'crumb' }, this.link('OnlyWorlds mapper', { ...HOME, sort: this.homeSort === 'maps' ? 'maps' : null })),
@@ -1050,8 +1069,19 @@ export class App {
       const row = place.row ? [...section.querySelectorAll<HTMLElement>('button.map-row')].find((b) => b.dataset.map === place.row) : null;
       if (row && place.top !== null && place.top !== undefined) window.scrollTo(0, window.scrollY + row.getBoundingClientRect().top - place.top);
       else window.scrollTo(0, place.y);
-      if (row && placed === null) row.focus({ preventScroll: true });
+      const first = placed === null;
       placed = window.scrollY;
+      // The focus goes back to the press that left (the row, or Draw one now), and only once the
+      // scroll has settled with that press in the window: never to a press the person cannot see.
+      if (!first || (!row && !place.draw)) return;
+      requestAnimationFrame(() => {
+        if (gen !== this.gen) return;
+        // Found again: a redraw (the pin counts landing) may have drawn the rows anew meanwhile.
+        const press = place.row ? [...section.querySelectorAll<HTMLElement>('button.map-row')].find((b) => b.dataset.map === place.row) : section.querySelector<HTMLElement>('button.links3d-press');
+        if (!press) return;
+        const r = press.getBoundingClientRect();
+        if (r.bottom > 0 && r.top < window.innerHeight) press.focus({ preventScroll: true });
+      });
     };
     const draw = (focusAfter?: HTMLElement) => {
       // The keyboard's place, kept through the redraw: a row by its map, or a part's All press by its part.
@@ -1061,7 +1091,8 @@ export class App {
       const keepMore = onRow?.classList.contains('more') ? onRow.closest('ul') : null;
       clear(list);
       clear(layoutList);
-      const maps = ws.store.ofType('map');
+      // The rows the home's count takes (a row whose id is not an id is counted on neither).
+      const maps = ws.store.ofType('map').filter((m) => isId(m.id));
       const readings = maps.map((m) => readMap(m, maps));
       readings.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
       const isLayout = (r: MapReading) => r.kind === 'layout' || r.kind === 'layout3d';
@@ -1316,10 +1347,11 @@ export class App {
         // Over the map, only what is not saved; how the picture was made and kept, under the List.
         // Where it is kept is said only where it is: the device's (the public's), this page's (an
         // account's or a key's), or nowhere when there is no storage (its own line says so).
+        // The no-plate line says what is left out, so it stays over the map.
         const notes: string[] = [UNSAVED_LINE];
+        if (pins === null) notes.push(NO_PLATE_LINE);
         const keptLine = !key || hold.state === 'no-store' ? null : isPublicKey(key) ? KEPT_DEVICE_LINE : KEPT_PAGE_LINE;
         const about: string[] = [readAtWords(new Date(readAt)), ...(keptLine ? [keptLine] : [])];
-        if (pins === null) about.push(NO_PLATE_LINE);
         if (hold.state === 'no-store') about.push(NO_STORE_LINE);
         let buildMs: number;
         try {

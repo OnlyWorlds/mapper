@@ -162,10 +162,14 @@ label { font-weight: 600; font-size: 0.95rem; }
 /* The globe after a world's name says what it does, in one word beside it, in the globe's own ink. */
 .world-name .ow-waymark__mark { align-items: center; gap: 0.3rem; }
 .waymark-word { font-size: 0.85rem; font-weight: 400; line-height: 1.2; white-space: nowrap; }
-/* In light the brand's cyan is too faint on the ground (1.88:1): a darker cyan, and light tiles under it. */
+/* In light the brand's cyan is too faint on the ground (1.88:1): a darker cyan, and light tiles under it.
+   Every globe takes it, the element card's too (which has no word beside it): its contrast matters more
+   than one look. */
 @media (prefers-color-scheme: light) {
   .ow-waymark__mark { --ow-waymark-ink: var(--globe); --ow-waymark-hover-tile: var(--surface-2); --ow-waymark-open-tile: #e3ecef; }
 }
+/* The globe's focus is the same teal outline as every other press. */
+.ow-waymark .ow-waymark__mark:focus-visible { outline: 2px solid var(--hover); outline-offset: 2px; }
 
 /* The home: one line of head, the sort, then a grid of world cards per section (the dashboard's
    worlds page: as many columns as fit at 240px, one on a phone); the page never scrolls sideways. */

@@ -142,8 +142,19 @@ describe('a world page’s place, kept for Back', () => {
     expect(w.place()).toBeNull();
     expect(w.depth()).toBe(1);
     h.back();
-    expect(w.place()).toEqual({ open: ['maps'], row: M1, y: 4781, top: 200 });
+    expect(w.place()).toEqual({ open: ['maps'], row: M1, y: 4781, top: 200, draw: false });
     expect(w.depth()).toBe(0);
+  });
+
+  it('is dropped by clearPlace, the rest of the entry kept', () => {
+    const h = new FakeHistory(`?world=${W}`);
+    const w = new AddressWriter(h, () => h.url);
+    w.keepPlace({ open: [], row: null, y: 0, top: null, draw: true });
+    expect(w.place()).toEqual({ open: [], row: null, y: 0, top: null, draw: true });
+    w.clearPlace();
+    expect(w.place()).toBeNull();
+    expect(h.state).toEqual({ mapper: 1, map: null, depth: 0 });
+    expect(h.url).toBe(`?world=${W}`);
   });
 
   it('reads a malformed place as none', () => {
@@ -152,7 +163,7 @@ describe('a world page’s place, kept for Back', () => {
     h.replaceState({ mapper: 1, map: null, depth: 0, place: { open: 'maps', row: 3, y: 'x' } }, '');
     expect(w.place()).toBeNull();
     h.replaceState({ mapper: 1, map: null, depth: 0, place: { open: ['maps', 7], row: 3, y: 10 } }, '');
-    expect(w.place()).toEqual({ open: ['maps'], row: null, y: 10, top: null });
+    expect(w.place()).toEqual({ open: ['maps'], row: null, y: 10, top: null, draw: false });
   });
 });
 

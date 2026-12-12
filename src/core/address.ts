@@ -114,12 +114,14 @@ export interface Place {
   y: number;
   /** The pressed row's top in the window, in CSS pixels, or null: Back stands the row there again. */
   top?: number | null;
+  /** The press was "Draw one now": Back gives the focus to it again. */
+  draw?: boolean;
 }
 
 function placeOf(v: unknown): Place | null {
   const p = entry(v)?.place;
   if (!p || typeof p !== 'object' || !Array.isArray(p.open) || !Number.isFinite(p.y)) return null;
-  return { open: p.open.filter((x): x is string => typeof x === 'string'), row: typeof p.row === 'string' ? p.row : null, y: p.y, top: Number.isFinite(p.top) ? p.top : null };
+  return { open: p.open.filter((x): x is string => typeof x === 'string'), row: typeof p.row === 'string' ? p.row : null, y: p.y, top: Number.isFinite(p.top) ? p.top : null, draw: p.draw === true };
 }
 
 export interface HistoryLike {
@@ -190,6 +192,22 @@ export class AddressWriter {
       this.hist.replaceState(state, '');
     } catch {
       /* refused by the engine: Back opens the page as it first stood */
+    }
+  }
+
+  /**
+   * Drop the kept place from this entry: once it has been put back (it is used once), and when the
+   * page is left any other way than a row's press, so a later visit never puts back an old row.
+   */
+  clearPlace(): void {
+    const e = entry(this.hist.state);
+    if (!e?.place) return;
+    const { place: _gone, ...rest } = e;
+    void _gone;
+    try {
+      this.hist.replaceState(rest, '');
+    } catch {
+      /* refused by the engine: the place stays, and is dropped at its next use */
     }
   }
 

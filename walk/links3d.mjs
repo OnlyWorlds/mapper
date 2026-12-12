@@ -8,7 +8,7 @@ import { mkdirSync } from 'node:fs';
 import { serve } from './serve.mjs';
 
 const UNSAVED = 'To keep a layout, save one in Atlas.';
-const KEPT_HERE = 'This device keeps the picture, so the next press draws it the same and places only what is new.';
+const KEPT_HERE = 'This device keeps the picture, so the next press draws it the same while the method stays the same, and places only what is new.';
 /** A fresh picture says nothing beside its press "Lay out again from nothing". */
 const FRESH = '';
 const LOST = 'No kept picture could be used, so this one was laid out from nothing.';
@@ -411,6 +411,8 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
   // 4. Back to the world's maps: the made-up Map is in no list and no count.
   await page.locator('button.back').click();
   await page.waitForSelector('.map-row', { timeout: 10_000 }).catch(() => {});
+  await page.waitForTimeout(200);
+  check(`${vp} links3d Back gives the focus to Draw one now again`, await page.evaluate(() => document.activeElement?.matches('button.links3d-press') ?? false), await page.evaluate(() => document.activeElement?.className ?? null));
   const rows = await page.locator('.map-row .row-name').allInnerTexts();
   check(`${vp} links3d Back returns to the world's maps, which hold only the world's own`, (await where()) === `?world=${LW}` && JSON.stringify(rows) === '["Coast"]', `${await where()} ${JSON.stringify(rows)}`);
   check(`${vp} links3d the world's Pin count is its own`, (await page.locator('.map-row .row-meta').first().innerText()).includes('4 pins'), await page.locator('.map-row .row-meta').first().innerText());
@@ -622,7 +624,7 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
     from = sent.length;
     await page.goto(`${base}/?world=${PINBIG}&layout=by-links-3d`);
     await drawn();
-    check(`${vp} links3d Pins past their ceiling: drawn with no plate, said, and no Pin read; the one linked to nothing on the floor, and said`, (await aboutText()).includes(NO_PLATE) && !sent.slice(from).some((u) => u.pathname.startsWith('/api/v2/pin')) && (await info())?.nodes === 2 && (await page.evaluate(() => window.__mapper.scene.counts.pins)) === 3 && (await unplacedLine()) === onFloor(1), (await statusText()).slice(0, 300));
+    check(`${vp} links3d Pins past their ceiling: drawn with no plate, said, and no Pin read; the one linked to nothing on the floor, and said`, (await statusText()).includes(NO_PLATE) && !sent.slice(from).some((u) => u.pathname.startsWith('/api/v2/pin')) && (await info())?.nodes === 2 && (await page.evaluate(() => window.__mapper.scene.counts.pins)) === 3 && (await unplacedLine()) === onFloor(1), (await statusText()).slice(0, 300));
     await page.goto(`${base}/?world=${LONE}&layout=by-links-3d`);
     await drawn();
     const lone = await page.evaluate(() => ({ floor: window.__mapper.floor3d, pins: window.__mapper.scene?.counts.pins }));

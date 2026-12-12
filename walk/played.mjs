@@ -12,6 +12,7 @@ import { chromium, firefox } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { GROUP_COLORS } from '@onlyworlds/sdk';
 import { colourStats, decodePng } from './png.mjs';
+import { fixtureCounts } from './fixture-counts.mjs';
 import { serve } from './serve.mjs';
 import { links3dWalk } from './links3d.mjs';
 import { look3dWalk } from './look3d.mjs';
@@ -30,6 +31,13 @@ if (!existsSync(FX)) {
   process.exit(2);
 }
 const fx = JSON.parse(readFileSync(FX, 'utf8'));
+// The demo worlds' counts as recorded, counted the home's way: the cards are compared to these.
+const counted = await fixtureCounts(fx);
+const FC = counted.byId;
+/** Sikelia's maps and every row of its Maps list, as recorded. */
+const S_MAPS = FC[S].maps;
+/** The elements a press would lay out in Sikelia, by the recorded world's counts (every type but map, pin and marker). */
+const S_SEEN = Object.entries(JSON.parse(fx.api[keyOf(`https://www.onlyworlds.com/api/v2/world/?world=${S}`)].body).counts.types).filter(([t]) => !['map', 'pin', 'marker'].includes(t)).reduce((a, [, n]) => a + n, 0);
 mkdirSync('.scratch/shots', { recursive: true });
 
 // The played world for what the public worlds do not hold: a stranger's markup as names, a picture
@@ -265,13 +273,13 @@ for (const [vp, opts] of [
     // A card's name keeps a year range whole with a non-breaking hyphen (U+2011): read back as a plain one.
     const names = (pg = page) => pg.locator('.demos .wc-name').allTextContents().then((n) => n.join('|').replace(/\u2011/g, '-'));
     check(`${vp} the home shows the three demo worlds as a grid of world cards, A to Z`, (await names()) === AZ && (await page.locator('.demos ul.wgrid > li.world-card').count()) === 3, await names());
-    check(`${vp} no map cards on the home: no strip of maps, no "All N maps"`, (await page.locator('.map-card, .cards').count()) === 0 && !(await page.textContent('main')).includes('All 214 maps'));
+    check(`${vp} no map cards on the home: no strip of maps, no "All N maps"`, (await page.locator('.map-card, .cards').count()) === 0 && !(await page.textContent('main')).includes(`All ${S_MAPS} maps`));
     check(`${vp} the stranger's home reads nothing from OnlyWorlds`, sent.length === n0, sent.slice(n0).join(', '));
     check(`${vp} each demo world's card is one link into its page`, (await page.locator('.demos .world-card a.wc-link').count()) === 3
       && (await page.locator(`.demos .world-card[data-world="${M}"] a`).count()) === 1
       && (await page.locator(`.demos .world-card[data-world="${M}"] a.wc-link`).getAttribute('href').catch(() => null)) === `/?world=${M}`);
     const lines = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.demos .world-card')].map((c) => [c.querySelector('.wc-name')?.textContent.replace(/\u2011/g, '-'), c.querySelector('.wc-maps')?.textContent])));
-    check(`${vp} each card's maps line counts its maps and its layouts apart`, lines.Moppetopia === '2 maps · 1 layout' && lines.Sikelia === '214 maps · 1 layout' && lines[BM] === '2 maps · 1 layout', JSON.stringify(lines));
+    check(`${vp} each card's maps line counts its maps and its layouts apart, as the recorded worlds hold them`, lines.Moppetopia === FC[M].line && lines.Sikelia === FC[S].line && lines[BM] === FC['721d154b-43f3-4cc1-b7b4-7ea2b83c401e'].line, JSON.stringify({ lines, recorded: Object.values(FC).map((c) => `${c.name}: ${c.line}`) }));
     check(`${vp} Sign in is offered only on the registered origin`, (await page.getByRole('button', { name: 'Sign in with OnlyWorlds' }).count()) === 0 && (await page.locator('#world-id').count()) === 1);
     const signWhere = await page.evaluate(() => ({ right: document.querySelector('.home-head .account')?.textContent ?? null, href: document.querySelector('.home-head .account a')?.getAttribute('href') ?? null, how: document.querySelector('.home > details.how > summary')?.textContent ?? null, howAfterHead: !!document.querySelector('.home-head ~ details.how') }));
     check(`${vp} off it, the head still says where sign-in works (sign-in, the noun; the address a link), and How sign-in works stands under it`, signWhere.right === 'Sign-in works on maps.onlyworlds.com' && signWhere.href === 'https://maps.onlyworlds.com' && signWhere.how === 'How sign-in works' && signWhere.howAfterHead, JSON.stringify(signWhere));
@@ -403,7 +411,7 @@ for (const [vp, opts] of [
     await page.goto(`${site.url}/`);
     await page.waitForSelector('.demos .world-card');
     const metas = await page.evaluate(() => [...document.querySelectorAll('meta[name="theme-color"]')].map((m) => `${m.getAttribute('media') ?? ''}=${m.getAttribute('content')}`));
-    check(`${vp} the page tells a phone's browser its colour in each scheme, dark in dark`, metas.length === 2 && metas.includes('(prefers-color-scheme: light)=#eceae4') && metas.includes('(prefers-color-scheme: dark)=#131417'), JSON.stringify(metas));
+    check(`${vp} the page tells a phone's browser its colour in each scheme, dark in dark`, metas.length === 2 && metas.includes('(prefers-color-scheme: light)=#f4f3ef') && metas.includes('(prefers-color-scheme: dark)=#131417'), JSON.stringify(metas));
     const named = await page.locator(`.demos .world-card[data-world="${S}"] a.wc-link`).ariaSnapshot();
     check(`${vp} a card's letter under its picture is hidden from screen readers and from the link's name`, /link "Sikelia a large one/.test(named) && (await page.locator(`.demos .world-card[data-world="${S}"] .wc-cover`).getAttribute('aria-hidden')) === 'true', named.split('\n')[0]);
     const look = (sel) => page.evaluate((q) => { const e = document.querySelector(q); if (!e) return null; const c = getComputedStyle(e); return { line: c.textDecorationLine, colour: c.color, outline: `${c.outlineStyle} ${c.outlineWidth} ${c.outlineColor}` }; }, sel);
@@ -445,6 +453,16 @@ for (const [vp, opts] of [
     const dark = await globe();
     await page.emulateMedia({ colorScheme: 'light' });
     check(`${vp} the globe says "Open with" beside it, its one name`, light?.word === 'Open with' && light.name === 'Open with', JSON.stringify(light));
+    if (!phone) {
+      await page.locator('body').click({ position: { x: 2, y: 2 } });
+      let onGlobe = false;
+      for (let i = 0; i < 8 && !onGlobe; i++) {
+        await page.keyboard.press('Tab');
+        onGlobe = await page.evaluate(() => document.activeElement?.matches('.world-name .ow-waymark__mark') ?? false);
+      }
+      const ring = await page.evaluate(() => { const c = getComputedStyle(document.activeElement); return `${c.outlineStyle} ${c.outlineWidth} ${c.outlineColor}`; });
+      check(`${vp} the globe takes the same 2 px teal focus outline as every press`, onGlobe && ring === 'solid 2px rgb(14, 116, 144)', ring);
+    }
     check(`${vp} the globe's ink is 3:1 or more on the ground: a darker cyan in light, the brand's in dark`, light?.ratio >= 3 && dark?.ratio >= 3 && dark.colour === 'rgb(55, 193, 240)', JSON.stringify({ light, dark }));
   });
 
@@ -1089,15 +1107,15 @@ for (const [vp, opts] of [
   await section('9', async () => {
     await page.goto(`${site.url}/?world=${S}`);
     await page.waitForSelector('.map-row');
-    // A long part folds after twelve, so Layouts is in reach (213 maps above it otherwise); All 213 maps opens the rest in place.
+    // A long part folds after twelve, so Layouts is in reach (some 200 maps above it otherwise); All N maps opens the rest in place.
     const folded = await page.evaluate(() => ({ maps: document.querySelectorAll('.maps-part .map-row').length, layouts: document.querySelectorAll('.layouts-part .map-row').length, more: document.querySelector('.maps-part .part-more button')?.textContent ?? null, layoutsTop: Math.round(document.querySelector('.layouts-part')?.getBoundingClientRect().top ?? -1) }));
-    check(`${vp} Sikelia's Maps fold after twelve, with All 213 maps, and Layouts is in reach`, folded.maps === 12 && folded.layouts === 1 && folded.more === 'All 213 maps' && folded.layoutsTop > 0 && folded.layoutsTop < 1600, JSON.stringify(folded));
+    check(`${vp} Sikelia's Maps fold after twelve, with All ${S_MAPS} maps, and Layouts is in reach`, folded.maps === 12 && folded.layouts === 1 && folded.more === `All ${S_MAPS} maps` && folded.layoutsTop > 0 && folded.layoutsTop < 1600, JSON.stringify(folded));
     await page.click('.maps-part .part-more button');
     const opened = await page.evaluate(() => ({ rows: document.querySelectorAll('.map-row').length, more: document.querySelectorAll('.part-more').length, focus: document.activeElement?.closest('li') === document.querySelectorAll('.maps-part .rows > li')[12] }));
-    check(`${vp} All 213 maps opens the rest in place, the focus on the thirteenth`, opened.rows === 214 && opened.more === 0 && opened.focus, JSON.stringify(opened));
-    check(`${vp} Sikelia's list leaves the pin counts out and says so in a person's words`, (await page.locator('.map-row').count()) === 214 && (await page.textContent('main')).includes('Pin counts are left out for a world this large.'));
+    check(`${vp} All ${S_MAPS} maps opens the rest in place, the focus on the thirteenth`, opened.rows === S_MAPS + 1 && opened.more === 0 && opened.focus, JSON.stringify(opened));
+    check(`${vp} Sikelia's list leaves the pin counts out and says so in a person's words`, (await page.locator('.map-row').count()) === S_MAPS + 1 && (await page.textContent('main')).includes('Pin counts are left out for a world this large.'));
     const long9 = await page.evaluate(() => document.querySelector('.links3d-offer .long3d')?.textContent ?? null);
-    check(`${vp} Sikelia's press says before it is pressed that drawing its 8,899 elements takes a while`, long9 === 'This world has 8,899 elements you can see: drawing them can take a minute or more.', String(long9));
+    check(`${vp} Sikelia's press says before it is pressed that drawing its ${S_SEEN.toLocaleString('en-US')} elements takes a while`, long9 === `This world has ${S_SEEN.toLocaleString('en-US')} elements you can see: drawing them can take a minute or more.`, String(long9));
     const farRow = page.locator('.maps-part .map-row:has(.row-name:text-is("Sikelia"))');
     await farRow.scrollIntoViewIfNeeded();
     const leftAt = await farRow.evaluate((b) => ({ id: b.dataset.map, index: [...document.querySelectorAll('.maps-part .map-row')].indexOf(b), top: Math.round(b.getBoundingClientRect().top), y: Math.round(scrollY) }));
@@ -1105,14 +1123,41 @@ for (const [vp, opts] of [
     await complete();
     await page.waitForFunction(() => !document.querySelector('.status')?.textContent.includes('is being'), null, { timeout: 60_000 });
     const big = await mapper(() => window.__mapper.scene);
-    check(`${vp} Sikelia's map Sikelia`, big.counts.pins === 224 && big.counts.zones === 344 && big.counts.lines === 405, JSON.stringify(big.counts));
+    check(`${vp} Sikelia's map Sikelia`, big.counts.pins === 225 && big.counts.zones === 344 && big.counts.lines === 406, JSON.stringify(big.counts));
     await page.waitForTimeout(500);
     await snap('sikelia');
     await page.click('button.back');
     await page.waitForSelector('.map-row');
     await page.waitForTimeout(400);
     const backAt = await page.evaluate((id) => { const b = [...document.querySelectorAll('.maps-part .map-row')].find((x) => x.dataset.map === id); return { rows: document.querySelectorAll('.maps-part .map-row').length, more: document.querySelectorAll('.maps-part .part-more').length, top: b ? Math.round(b.getBoundingClientRect().top) : null, y: Math.round(scrollY), focus: !!b && document.activeElement === b }; }, leftAt.id);
-    check(`${vp} Back from a map pressed far down the unfolded list (row ${leftAt.index + 1}) returns to the list unfolded, the row where it stood and focused`, backAt.rows === 213 && backAt.more === 0 && backAt.top !== null && Math.abs(backAt.top - leftAt.top) <= 4 && backAt.focus, JSON.stringify({ leftAt, backAt }));
+    check(`${vp} Back from a map pressed far down the unfolded list (row ${leftAt.index + 1}) returns to the list unfolded, the row where it stood and focused`, backAt.rows === S_MAPS && backAt.more === 0 && backAt.top !== null && Math.abs(backAt.top - leftAt.top) <= 4 && backAt.focus, JSON.stringify({ leftAt, backAt }));
+    // The place is used once. Put back, then the page scrolled to its top and reloaded: the browser's
+    // place, never the kept row. Put back again, then left by the way home and Back: the page as it
+    // first stands (the part folded), no focus on a row out of sight.
+    const placeNow = () => page.evaluate((id) => { const b = [...document.querySelectorAll('.maps-part .map-row')].find((x) => x.dataset.map === id); return { rows: document.querySelectorAll('.maps-part .map-row').length, y: Math.round(scrollY), focus: !!b && document.activeElement === b, top: b ? Math.round(b.getBoundingClientRect().top) : null }; }, leftAt.id);
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.waitForTimeout(200);
+    await page.reload();
+    await page.waitForSelector('.map-row');
+    await page.waitForTimeout(700);
+    const reloaded = await placeNow();
+    check(`${vp} a reload of the world page is placed by the browser, never by a kept row`, reloaded.y < 50 && !reloaded.focus, JSON.stringify(reloaded));
+    if (await page.locator('.maps-part .part-more button').count()) await page.click('.maps-part .part-more button');
+    await farRow.scrollIntoViewIfNeeded();
+    await farRow.click();
+    await page.waitForSelector('.mapview button.back');
+    await page.click('button.back');
+    await page.waitForSelector('.map-row');
+    await page.waitForTimeout(500);
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.waitForTimeout(200);
+    await page.click('.crumb a');
+    await page.waitForSelector('.demos .world-card');
+    await page.goBack();
+    await page.waitForSelector('.map-row');
+    await page.waitForTimeout(700);
+    const stale = await placeNow();
+    check(`${vp} left by the way home and back, the kept place is not put back again: the part folded, no focus on a row out of sight`, stale.rows === 12 && !stale.focus, JSON.stringify(stale));
     await page.click('.map-row:has(.row-name:text-is("Sikelia: layout"))');
     await complete();
     await page.waitForFunction(() => !document.querySelector('.status')?.textContent.includes('is being'), null, { timeout: 60_000 });
@@ -1122,7 +1167,7 @@ for (const [vp, opts] of [
     await snap('sikelia-layout');
     await page.goto(`${site.url}/?world=${S}&type=location&element=${S_ELEMENT}`);
     await complete();
-    check(`${vp} Sikelia's element view`, (await page.locator('.element-head .chip').count()) === 4);
+    check(`${vp} Sikelia's element view: Heloros on its five maps`, (await page.locator('.element-head .chip').count()) === 5);
     await page.waitForTimeout(800);
     await snap('sikelia-element');
     // The element view is the page most strangers land on: the map and the marked element are in
@@ -1213,7 +1258,10 @@ for (const [vp, opts] of [
       await complete();
       await page.waitForTimeout(400);
       const ps = await mapper(() => window.__mapper.pins());
-      const pp = await mapper((id) => window.__mapper.screenOf(id), ps[Math.floor(ps.length / 2)].id);
+      // The Pin nearest the middle of the window, whatever the recording's order of Pins.
+      const pts = await mapper((ids) => ids.map((id) => window.__mapper.screenOf(id)), ps.map((p) => p.id));
+      const mid = { x: w / 2, y: h / 2 };
+      const pp = pts.filter(Boolean).sort((a, b) => Math.hypot(a.x - mid.x, a.y - mid.y) - Math.hypot(b.x - mid.x, b.y - mid.y))[0];
       await press(pp.x, pp.y);
       await page.waitForSelector('.card:not([hidden])');
       await page.waitForTimeout(400);

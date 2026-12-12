@@ -1046,9 +1046,9 @@ export class MapView implements ModeHost {
       const notAbove0 = [this.reading.width, this.reading.height].some((n) => n !== null && n <= 0);
       const lead = notAbove0 ? 'This map’s written size is not above 0' : 'This map has no written size';
       if (s.frame.from === 'picture') out.push(`${lead}; it takes its picture’s size.`);
-      else if (s.frame.from === 'points') out.push(`${lead}; it is sized to fit its pins.`);
+      else if (s.frame.from === 'points') out.push(`${lead}; it is sized to fit its pins and zones.`);
       else if (s.frame.from === 'none' && notAbove0) out.push(`${lead}; it is drawn at a size of its own.`);
-      if (this.reading.depth !== null && s.zMax !== null && s.zMax > this.reading.depth) out.push(`Some pins stand higher than the map’s depth of ${this.reading.depth}; they are drawn where written.`);
+      if (this.reading.depth !== null && s.zMax !== null && s.zMax > this.reading.depth) out.push(`Some of its pins and zones stand higher than the map’s depth of ${this.reading.depth}; they are drawn where written.`);
     }
     out.push(...(this.status.about ?? []));
     return out;
@@ -1366,14 +1366,15 @@ export class MapView implements ModeHost {
       return { el, name: info.name ?? 'An element this reader cannot see', type, where: this.unsaved ? null : where };
     });
     rows.sort((a, b) => byName(a.name, b.name));
-    box.append(h('h2', {}, `On this map (${rows.length})`));
+    // How the picture was made first, so it is in reach however many rows follow.
+    box.append(this.aboutBox, h('h2', {}, `${this.unsaved ? 'On this picture' : 'On this map'} (${rows.length})`));
     const ul = h('ul', { class: 'rows list-rows' });
     for (const r of rows) {
       const b = button('', () => this.selectElement(r.el, true), { class: 'row' });
       b.append(h('span', { class: 'row-name' }, r.name), h('span', { class: 'row-meta' }, r.where ? `${typeName(r.type)} · ${r.where}` : typeName(r.type)));
       ul.append(h('li', {}, b));
     }
-    box.append(ul, this.aboutBox);
+    box.append(ul);
     this.renderAbout();
   }
 

@@ -133,9 +133,9 @@ export const OFFER_BUTTON = 'Draw one now';
 export const OFFER_WORDS = 'In 3D, from the elements you can see; the mapper writes nothing to the world.';
 export const UNSAVED_LINE = 'To keep a layout, save one in Atlas.';
 /** Under the List: a public world's picture is kept on this device. */
-export const KEPT_DEVICE_LINE = 'This device keeps the picture, so the next press draws it the same and places only what is new.';
+export const KEPT_DEVICE_LINE = 'This device keeps the picture, so the next press draws it the same while the method stays the same, and places only what is new.';
 /** Under the List: an account's or a key's picture is kept in the page's memory only. */
-export const KEPT_PAGE_LINE = 'This page keeps the picture while it is open, so the next press draws it the same and places only what is new.';
+export const KEPT_PAGE_LINE = 'This page keeps the picture while it is open, so the next press draws it the same while the method stays the same, and places only what is new.';
 export const AGAIN_BUTTON = 'Lay out again from nothing';
 export const LOST_LINE = 'No kept picture could be used, so this one was laid out from nothing.';
 /** A picture kept by an earlier version of the method: dropped, said once. */
@@ -171,12 +171,12 @@ export function ceilingWords3d(): string {
 }
 
 /** From this many served elements the press says, before it is pressed, that drawing takes a while. */
-export const LONG_AT = 5_000;
+export const LONG_AT = 8_000;
 
 /**
  * Said under the press for a world of LONG_AT elements or more (the served total of the types the
  * press reads), only what was measured: Sikelia's 8,901 took 75 to 92 s from press to picture on one
- * run and 15 s on another; laid out alone, parts of its rows of up to 4,000 took 2 s or less, 6,000 took 17 s.
+ * run and 15 s on another, the only size measured near a minute.
  */
 export function longWords3d(total: number | null): string | null {
   if (total === null || total < LONG_AT) return null;

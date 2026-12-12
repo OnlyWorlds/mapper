@@ -9,6 +9,7 @@
 // The played walk (walk/played.mjs) runs it as its section `signin`. MAPPER_DIST serves another build.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { fixtureCounts } from './fixture-counts.mjs';
 import { hostFor } from './host.mjs';
 import { keyOf, MOPPETOPIA as M, M_MAP } from './worlds.mjs';
 
@@ -354,7 +355,9 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     // cover gives way to the world's initial in its ring.
     await page.waitForFunction(() => [...document.querySelectorAll('.home .wc-cover img')].every((i) => i.complete), null, { timeout: 10_000 }).catch(() => {});
     const covers = await page.$$eval('.demos .world-card', (cs) => cs.map((c) => `${(c.querySelector('.wc-cover img')?.getAttribute('src') ?? '-').replace('https://media.onlyworlds.com/cdn-cgi/image/width=480,format=auto/', '')}/${c.querySelector('.wc-maps')?.textContent ?? ''}`));
-    check(`${L}: each card leads with its small copy and says its maps and its layouts`, covers.join('|') === 'worlds/blood-meridian/itinerary-base-1849.webp/2 maps · 1 layout|worlds/moppetopia/maps/moppetopia-space-v2.webp/2 maps · 1 layout|worlds/sikelia/maps/sikelia-world-f9bd4f3e-ext500.webp/214 maps · 1 layout', covers.join('|'));
+    const fc = (await fixtureCounts(fx)).byId;
+    const want = `worlds/blood-meridian/itinerary-base-1849.webp/${fc['721d154b-43f3-4cc1-b7b4-7ea2b83c401e'].line}|worlds/moppetopia/maps/moppetopia-space-v2.webp/${fc[M].line}|worlds/sikelia/maps/sikelia-world-f9bd4f3e-ext500.webp/${fc['49501a68-179b-4a3c-8eaf-7f46f73d5fd2'].line}`;
+    check(`${L}: each card leads with its small copy and says its maps and its layouts, as the recorded worlds hold them`, covers.join('|') === want, covers.join('|'));
     check(`${L}: no map cards on the home`, (await page.locator('.map-card, .cards').count()) === 0);
     check(`${L}: nothing is read from OnlyWorlds`, keel.calls.length === 0, keel.calls.map((c) => c.path).join(', '));
     check(`${L}: no picture on the home but the covers' small copies`, (await page.locator('.home img').count()) === (await page.locator('.home .wc-cover img').count()));
