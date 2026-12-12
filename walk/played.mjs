@@ -549,7 +549,7 @@ for (const [vp, opts] of [
     const kept = await page.evaluate(() => ({ tag: document.activeElement?.tagName ?? null, name: document.activeElement?.querySelector('.row-name')?.textContent ?? null }));
     check(`${vp} the list drawn again when the pin counts land keeps the keyboard on its row`, !before.toLowerCase().includes(' pin') && kept.tag === 'BUTTON' && kept.name === 'MoppetopiaMap', `${before} / ${JSON.stringify(kept)}`);
     const rows = await page.$$eval('.map-row', (els) => els.map((e) => e.textContent));
-    check(`${vp} the Maps list`, rows.length === 3 && rows.some((r) => r.includes('MoppetopiaMap5 pins')) && !rows.some((r) => r.includes('a picture')) && rows.some((r) => r.includes('a layout · 3D · 170 pins')), JSON.stringify(rows));
+    check(`${vp} the Maps list`, rows.length === 3 && rows.some((r) => r.includes('MoppetopiaMap5 pins')) && !rows.some((r) => r.includes('a picture')) && rows.some((r) => r.includes('Moppetopia: layout170 pins')) && !rows.some((r) => r.includes('a layout')), JSON.stringify(rows));
     // Two parts, said apart: maps someone drew or pictured, layouts worked out from the links.
     const parts = await page.evaluate(() => {
       const part = (sel) => {
@@ -558,8 +558,8 @@ for (const [vp, opts] of [
       };
       return { maps: part('.maps-part'), layouts: part('.layouts-part') };
     });
-    check(`${vp} a world's page lists its Maps and its Layouts as two parts, each with its heading`, parts.maps?.head.startsWith('Maps') && parts.maps.words === 'Drawn or pictured by someone. All are pictures.' && parts.maps.rows.join('|') === 'Moppetopia Space Map|MoppetopiaMap'
-      && parts.layouts?.head.startsWith('Layouts') && parts.layouts.words === 'Worked out from the world’s links.' && parts.layouts.rows.join('|') === 'Moppetopia: layout', JSON.stringify(parts));
+    check(`${vp} a world's page lists its Maps and its Layouts as two parts, each with its heading`, parts.maps?.head.startsWith('Maps') && parts.maps.words === 'Each is a picture someone made.' && parts.maps.rows.join('|') === 'Moppetopia Space Map|MoppetopiaMap'
+      && parts.layouts?.head.startsWith('Layouts') && parts.layouts.words === 'Each is laid out in 3D from the world’s links.' && parts.layouts.rows.join('|') === 'Moppetopia: layout', JSON.stringify(parts));
     const press3d = await page.evaluate(() => {
       const b = document.querySelector('button.links3d-press');
       const list = document.querySelector('.layouts-part ul.layouts');
@@ -1137,6 +1137,58 @@ for (const [vp, opts] of [
     check(`${vp} once the read goes on after the wait, the count line counts everything`, after.counts === `${counts.pins} pins · ${counts.zones} zones · ${counts.elements} elements · ${counts.lines} link lines` && counts.zones > 0 && counts.lines > 0, String(after.counts));
   });
 
+  // A read of the elements held on a 429, Moppetopia's saved layout in 3D, as a stranger meets it:
+  // every line of the status box whole (a phone on its side included), the progress line saying what
+  // still waits, the rows not read yet after the read ones (by type, then position), and the List
+  // naming the layout as its head does; a pictured map's List keeps "map".
+  await section('waitbox', async () => {
+    const sizes = phone ? [[844, 390], [390, 844]] : [[1440, 900], [844, 390]];
+    for (const [w, h] of sizes) {
+      const tag = `${w}x${h}${phone ? ' touch' : ''}`;
+      await page.setViewportSize({ width: w, height: h });
+      faults.push({ match: '/api/v2/narrative/?ids=', answer: json(429, { error: { code: 'rate_limited', message: 'Too many requests.' } }, { 'RateLimit-Reset': '9' }) });
+      await page.goto(`${site.url}/?world=${M}&map=${M_LAYOUT}`);
+      await page.waitForSelector('.status .wait');
+      // Past four seconds a running step adds "This read is taking a while.": the box at its fullest.
+      await page.waitForFunction(() => !!document.querySelector('.status .progress') && [...document.querySelectorAll('.status p')].some((p) => p.textContent === 'This read is taking a while.'), null, { timeout: 8000 }).catch(() => {});
+      const box = await page.evaluate(() => {
+        const b = document.querySelector('.status');
+        const r = b.getBoundingClientRect();
+        const lines = [...b.querySelectorAll('p')].map((p) => { const q = p.getBoundingClientRect(); return { text: p.textContent.slice(0, 40), top: Math.round(q.top - r.top), bottom: Math.round(q.bottom - r.top), whole: q.top >= r.top - 0.5 && q.bottom <= r.bottom + 0.5 }; });
+        return { waiting: !!b.querySelector('.wait'), sh: b.scrollHeight, ch: b.clientHeight, h: Math.round(r.height), lines };
+      });
+      check(`${vp} ${tag}: while a read waits every line of the status box is whole, nothing to scroll (${box.lines.length} lines)`, box.waiting && box.lines.length >= 4 && box.sh <= box.ch + 1 && box.lines.every((l) => l.whole), JSON.stringify(box).slice(0, 700));
+      const progress = await page.evaluate(() => [...document.querySelectorAll('.status .progress')].map((p) => p.textContent));
+      check(`${vp} ${tag}: while a retry waits the progress line says what still waits, never a done count`, progress.includes('Reading elements: 4 of 4 asked, waiting to read again.') && !progress.some((t) => /read \d+ of \d+/.test(t)), JSON.stringify(progress));
+      await snap(`waitbox-${w}`);
+      if (tag === '1440x900') {
+        await page.click('.tools button:text-is("List")');
+        await page.waitForSelector('.list-rows .row-name');
+        const list = await page.evaluate(() => ({
+          heads: [...document.querySelectorAll('.maplist h2')].map((e) => e.textContent),
+          rows: [...document.querySelectorAll('.list-rows .row')].map((b) => ({ name: b.querySelector('.row-name').textContent, meta: b.querySelector('.row-meta')?.textContent ?? '' })),
+        }));
+        const unread = list.rows.filter((r) => r.name === 'Not read yet');
+        const firstUnread = list.rows.findIndex((r) => r.name === 'Not read yet');
+        const named = list.rows.slice(0, firstUnread < 0 ? list.rows.length : firstUnread);
+        const key = (r) => { const m = r.meta.match(/^(.*) · (-?[\d.]+), (-?[\d.]+)$/); return m ? [m[1], Number(m[2]), Number(m[3])] : [r.meta, Infinity, Infinity]; };
+        const inOrder = unread.every((r, i) => { if (!i) return true; const [ta, xa, ya] = key(unread[i - 1]); const [tb, xb, yb] = key(r); const c = ta.localeCompare(tb, undefined, { sensitivity: 'base', numeric: true }); return c < 0 || (c === 0 && (xa < xb || (xa === xb && ya <= yb))); });
+        const namedSorted = named.every((r, i) => !i || named[i - 1].name.localeCompare(r.name, undefined, { sensitivity: 'base', numeric: true }) <= 0);
+        check(`${vp} ${tag}: rows not read yet follow the read ones (${named.length} read, ${unread.length} not yet), by type then position, never as one block among the names`, unread.length > 0 && named.length > 0 && list.rows.slice(firstUnread).every((r) => r.name === 'Not read yet') && inOrder && namedSorted, JSON.stringify({ firstUnread, around: list.rows.slice(Math.max(0, firstUnread - 2), firstUnread + 4) }));
+        check(`${vp} ${tag}: a saved layout's List says "About this layout" and "On this layout (N)", as its head says a layout`, list.heads[0] === 'About this layout' && list.heads[1] === `On this layout (${list.rows.length})`, JSON.stringify(list.heads));
+      }
+      await complete();
+    }
+    await page.setViewportSize(opts.viewport);
+    // A pictured map keeps "map" in its List.
+    await page.goto(`${site.url}/?world=${M}&map=${M_MAP}`);
+    await complete();
+    await page.click('.tools button:text-is("List")');
+    await page.waitForSelector('.list-rows .row-name');
+    const heads = await page.evaluate(() => [...document.querySelectorAll('.maplist h2')].map((e) => e.textContent));
+    check(`${vp} a pictured map's List keeps "On this map (N)"`, heads.some((t) => /^On this map \(\d+\)$/.test(t)) && !heads.some((t) => /layout/.test(t)), JSON.stringify(heads));
+  });
+
   // A pressed Pin's name in the 3D view never runs under the card (nor any name under it, or under
   // the zoom column): on a phone turned on its side, upright, and a desk window as narrow, pressed
   // at Pins across the view, the card closed between presses.
@@ -1213,7 +1265,7 @@ for (const [vp, opts] of [
       mapMetas: [...new Set([...document.querySelectorAll('.maps-part .map-row .row-meta')].map((m) => m.textContent))],
       layoutMetas: [...document.querySelectorAll('.layouts-part .map-row .row-meta')].map((m) => m.textContent),
     }));
-    check(`${vp} Sikelia's Maps, all pictures, say so once ("Drawn or pictured by someone. All are pictures.") and no row says "a picture"; its one layout keeps its row's words`, kinds9.maps === 'Drawn or pictured by someone. All are pictures.' && kinds9.mapMetas.every((m) => !m.includes('a picture')) && kinds9.layouts === 'Worked out from the world’s links.' && kinds9.layoutMetas.length === 1 && kinds9.layoutMetas[0].startsWith('a layout'), JSON.stringify(kinds9));
+    check(`${vp} Sikelia's parts say what their rows are in one line with no hedge ("Each is a picture someone made.", "Each is laid out in 3D from the world’s links.") and no row repeats it`, kinds9.maps === 'Each is a picture someone made.' && kinds9.mapMetas.every((m) => !m.includes('a picture')) && kinds9.layouts === 'Each is laid out in 3D from the world’s links.' && kinds9.layoutMetas.every((m) => !m.includes('a layout')), JSON.stringify(kinds9));
     check(`${vp} Sikelia's list leaves the pin counts out and says so in a person's words`, (await page.locator('.map-row').count()) === S_MAPS + 1 && (await page.textContent('main')).includes('Pin counts are left out for a world this large.'));
     const long9 = await page.evaluate(() => document.querySelector('.links3d-offer .long3d')?.textContent ?? null);
     check(`${vp} Sikelia's press says before it is pressed that drawing its ${S_SEEN.toLocaleString('en-US')} elements takes a while`, long9 === `This world has ${S_SEEN.toLocaleString('en-US')} elements you can see: drawing them can take a while.`, String(long9));

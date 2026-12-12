@@ -98,5 +98,7 @@ describe('the words', () => {
   it('says which read runs', () => {
     expect(progressLine([{ name: 'Pins', state: 'done', calls: 1 }, { name: 'Zones', state: 'running', calls: 1 }, { name: 'elements', state: 'waiting', calls: 0 }])).toBe('Reading Zones, read 2 of 3.');
     expect(progressLine([{ name: 'Pins', state: 'done', calls: 1 }])).toBeNull();
+    // While a retry waits, what still waits, never a count that reads as done.
+    expect(progressLine([{ name: 'Pins', state: 'done', calls: 1 }, { name: 'elements', state: 'running', calls: 3 }], true)).toBe('Reading elements: 2 of 2 asked, waiting to read again.');
   });
 });

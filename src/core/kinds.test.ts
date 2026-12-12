@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_KIND_WORDS, elementMapOrder, linesAlwaysOn, oneKind, readMap } from './kinds';
+import { elementMapOrder, linesAlwaysOn, oneKind, partLine, readMap } from './kinds';
 import type { Row } from './types';
 
 const maps: Row[] = [
@@ -13,14 +13,19 @@ const maps: Row[] = [
 ];
 
 describe('the kinds of Map', () => {
-  it('says a part’s one kind once, only for two or more rows of it', () => {
+  it('says what a part’s rows are in one line, and whether that names their one kind', () => {
     const r = Object.fromEntries(maps.map((m) => [m.id, readMap(m, maps)]));
-    expect(oneKind([r.p, r.p])).toBe('picture');
-    expect(ALL_KIND_WORDS.picture).toBe('All are pictures.');
-    expect(oneKind([r.p])).toBeNull();
+    expect(oneKind([])).toBeNull();
+    expect(oneKind([r.p])).toBe('picture');
     expect(oneKind([r.p, r.n])).toBeNull();
-    expect(oneKind([r.l3, r.m])).toBe('layout3d');
-    expect(oneKind([r.l, r.l3])).toBeNull();
+    expect(partLine('maps', [r.p, r.p])).toEqual({ line: 'Each is a picture someone made.', kindSaid: true });
+    expect(partLine('maps', [r.n, r.d])).toEqual({ line: 'Each is a plan someone drew, with no picture.', kindSaid: true });
+    expect(partLine('maps', [r.p, r.n])).toEqual({ line: 'Drawn or pictured by someone.', kindSaid: false });
+    expect(partLine('maps', [])).toEqual({ line: 'Drawn or pictured by someone.', kindSaid: false });
+    expect(partLine('layouts', [r.l3, r.m])).toEqual({ line: 'Each is laid out in 3D from the world’s links.', kindSaid: true });
+    expect(partLine('layouts', [r.l3])).toEqual({ line: 'Each is laid out in 3D from the world’s links.', kindSaid: true });
+    expect(partLine('layouts', [r.l])).toEqual({ line: 'Each is laid out from the world’s links.', kindSaid: true });
+    expect(partLine('layouts', [r.l, r.l3])).toEqual({ line: 'Each is laid out from the world’s links.', kindSaid: false });
   });
   it('words each kind', () => {
     const w = Object.fromEntries(maps.map((m) => [m.id, readMap(m, maps).words]));

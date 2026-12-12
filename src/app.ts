@@ -12,7 +12,7 @@ import { AddressWriter, backPlace, type Address, type EntryState } from './core/
 import { DEMOS } from './core/demos';
 import { accountOrder, homeOrder, mostMapsOrder, smallPicture, mostMapsWords, nameOrder, roleWords, rungOf, worldCount, type HomeSort, type WorldCount } from './core/home';
 import { encodeHold, flatHold, holdKey, holdsFor, isPublicKey, keepHold, keyHash12, pageHolds, readHold, type HoldRead, type PageHolds, type Who } from './core/hold';
-import { ALL_KIND_WORDS, elementMapOrder, oneKind, readMap, type MapReading } from './core/kinds';
+import { elementMapOrder, partLine, readMap, type MapReading } from './core/kinds';
 import {
   AGAIN_BUTTON, CANCEL_BUTTON, ceilingWords3d, EMPTY_LINE, FAILED_LINE, HEAD, KEPT_DEVICE_LINE, KEPT_PAGE_LINE, keptWords, KIND_WORDS, longWords3d, layingWords, LOST_LINE, MADE_UP_MAP,
   type Links3dAnswer, madeUp, NO_PLATE_LINE, OLD_LINE, pictureFrom, NO_STORE_LINE, NOT_KEPT_LINE, OFFER_BUTTON, OFFER_WORDS, PIN_CEILING, readAtWords, readingWords, roundPoints, spaceOf,
@@ -1025,11 +1025,9 @@ export class App {
     const layoutsCount = h('span', { class: 'part-count' });
     const countLine = h('p', { class: 'note' });
     countLine.hidden = true;
-    // Each part's own line; a part whose rows are all one kind says the kind here once, and its rows drop it.
-    const MAPS_WORDS = 'Drawn or pictured by someone.';
-    const LAYOUTS_WORDS = 'Worked out from the world’s links.';
-    const mapsWords = h('p', { class: 'hint part-words' }, MAPS_WORDS);
-    const layoutsWords = h('p', { class: 'hint part-words' }, LAYOUTS_WORDS);
+    // Each part's own line (`partLine`): what its rows are; when it names their one kind, the rows drop it.
+    const mapsWords = h('p', { class: 'hint part-words' }, partLine('maps', []).line);
+    const layoutsWords = h('p', { class: 'hint part-words' }, partLine('layouts', []).line);
     // A long part folds after its first rows, so the part below it is in reach (Sikelia: 214 maps above its
     // Layouts); its "All N" press opens the rest in place and stays open through the redraws that follow.
     const open = new Set<HTMLElement>();
@@ -1099,16 +1097,16 @@ export class App {
       const readings = maps.map((m) => readMap(m, maps));
       readings.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
       const isLayout = (r: MapReading) => r.kind === 'layout' || r.kind === 'layout3d';
-      const parts: [HTMLElement, HTMLElement, MapReading[], string, HTMLElement, string][] = [
+      const parts: [HTMLElement, HTMLElement, MapReading[], string, HTMLElement, 'maps' | 'layouts'][] = [
         // What this reader is served, never the world's whole: the empty lines say so.
-        [list, mapsCount, readings.filter((r) => !isLayout(r)), 'No maps you can see in this world.', mapsWords, MAPS_WORDS],
-        [layoutList, layoutsCount, readings.filter(isLayout), 'No layouts you can see.', layoutsWords, LAYOUTS_WORDS],
+        [list, mapsCount, readings.filter((r) => !isLayout(r)), 'No maps you can see in this world.', mapsWords, 'maps'],
+        [layoutList, layoutsCount, readings.filter(isLayout), 'No layouts you can see.', layoutsWords, 'layouts'],
       ];
-      for (const [ul, count, rs, none, words, base] of parts) {
-        const kind = oneKind(rs);
-        words.textContent = kind ? `${base} ${ALL_KIND_WORDS[kind]}` : base;
+      for (const [ul, count, rs, none, words, part] of parts) {
+        const said = partLine(part, rs);
+        words.textContent = said.line;
         const shown = rs.length > PART_FOLD + 2 && !open.has(ul) ? rs.slice(0, PART_FOLD) : rs;
-        for (const r of shown) ul.append(this.mapRow(ws, r, { world: ws.id, map: r.id, element: null, type: null, at: null, measure: false }, false, ul === list, keep, kind !== null));
+        for (const r of shown) ul.append(this.mapRow(ws, r, { world: ws.id, map: r.id, element: null, type: null, at: null, measure: false }, false, ul === list, keep, said.kindSaid));
         if (shown.length < rs.length) {
           const what = ul === list ? 'maps' : 'layouts';
           ul.append(h('li', { class: 'part-more' }, button(`All ${rs.length.toLocaleString('en-US')} ${what}`, () => { open.add(ul); draw(ul); }, { class: 'more' })));
@@ -1638,7 +1636,7 @@ export class App {
     ];
     const status: MapStatus = { progress: null, long: null, wait: null, failure: null, drawing: null, notes, count: null, about };
     const push = () => {
-      status.progress = progressLine(steps);
+      status.progress = progressLine(steps, !!status.wait);
       status.read = { pins: steps[0].state === 'done', zones: steps[2].state === 'done', stopped: steps.some((st) => st.state === 'failed') };
       if (gen === this.gen) mv.setStatus({ ...status });
     };

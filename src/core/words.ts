@@ -37,12 +37,17 @@ export interface ReadStep {
   calls: number;
 }
 
-/** "Reading Zones, read 3 of 4." while a step runs; null when every step is done. */
-export function progressLine(steps: readonly ReadStep[]): string | null {
+/**
+ * "Reading Zones, read 3 of 4." while a step runs; null when every step is done. While a retry
+ * waits (a 429) it says what still waits, never a count that reads as done: "Reading elements: 4 of
+ * 4 asked, waiting to read again."
+ */
+export function progressLine(steps: readonly ReadStep[], waiting = false): string | null {
   const i = steps.findIndex((s) => s.state !== 'done');
   if (i < 0) return null;
   const s = steps[i];
   if (s.state === 'failed') return null;
+  if (waiting) return `Reading ${s.name}: ${i + 1} of ${steps.length} asked, waiting to read again.`;
   return `Reading ${s.name}, read ${i + 1} of ${steps.length}.`;
 }
 

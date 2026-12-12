@@ -143,6 +143,11 @@ export class MapView implements ModeHost {
    * mean nothing), and its counts are elements and link lines (it has no Pins or Zones of its own).
    */
   private unsaved: boolean;
+
+  /** The List names a layout as its head does ("About this layout"); a pictured map or a plan stays a map. */
+  private get layoutWords(): boolean {
+    return this.unsaved || this.reading.kind === 'layout' || this.reading.kind === 'layout3d';
+  }
   private modes = makeModes();
   private mode: ModeName = 'look';
   private pointers = new Map<number, { x: number; y: number }>();
@@ -1402,16 +1407,19 @@ export class MapView implements ModeHost {
     clear(box);
     const s = this.scene;
     if (!s) return;
+    const complete = this.unsaved || s.complete;
     const rows = [...s.byElement.entries()].map(([el, ids]) => {
       const first = s.byId.get(ids[0]) as PinItem | ZoneItem;
       const info = this.host.infoOf(el);
       const type = info.type ?? (first.kind === 'pin' ? first.elementType : 'zone');
       const where = first.kind === 'pin' ? `${first.x}, ${first.y}` : first.shape === 'line' ? 'a line' : 'an area';
-      return { el, name: this.called(info), type, where: this.unsaved ? null : where };
+      const at: [number, number] = first.kind === 'pin' ? [first.x, first.y] : [Infinity, Infinity];
+      return { el, name: this.called(info), type, where: this.unsaved ? null : where, unread: !info.name && !info.served && !complete, at };
     });
-    rows.sort((a, b) => byName(a.name, b.name));
+    // Rows not read yet follow the read ones, by type then position, so the alphabet stays whole while it fills.
+    rows.sort((a, b) => Number(a.unread) - Number(b.unread) || (a.unread ? byName(typeName(a.type), typeName(b.type)) || a.at[0] - b.at[0] || a.at[1] - b.at[1] : 0) || byName(a.name, b.name));
     // How the picture was made first, so it is in reach however many rows follow.
-    box.append(this.aboutBox, h('h2', {}, `${this.unsaved ? 'On this layout' : 'On this map'} (${rows.length})`));
+    box.append(this.aboutBox, h('h2', {}, `${this.layoutWords ? 'On this layout' : 'On this map'} (${rows.length})`));
     const ul = h('ul', { class: 'rows list-rows' });
     for (const r of rows) {
       const b = button('', () => this.selectElement(r.el, true), { class: 'row' });
@@ -1429,7 +1437,7 @@ export class MapView implements ModeHost {
     const box = this.aboutBox;
     clear(box);
     const about = this.aboutLines();
-    if (about.length) box.append(h('h2', {}, this.unsaved ? 'About this layout' : 'About this map'), ...about.map((t) => h('p', { class: 'note' }, t)));
+    if (about.length) box.append(h('h2', {}, this.layoutWords ? 'About this layout' : 'About this map'), ...about.map((t) => h('p', { class: 'note' }, t)));
   }
 
   private toggleLines(): void {
