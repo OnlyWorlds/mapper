@@ -1,0 +1,37 @@
+// How a sign-in that made keys is taken back, in order: its boards have ended (every act not yet sent
+// dropped, nothing more sent on a key), then the mint and the write in flight are waited for, each
+// bounded by its time limit, then each key the sign-in made is revoked by its id, and the token last.
+// A token's revoke alone would hand its keys to another live tab of the mapper, so the keys go first.
+import { revokeKey, revokeToken, type RevokeOutcome, type SignedIn } from '../auth/account';
+import { TIME_LIMIT_MS } from '../net/api';
+import type { Board } from './board';
+import type { Minter } from './mint';
+
+/** A sign-in being ended: its token, the keys it made, its boards, and how many changes were dropped unsent. */
+export interface Ending {
+  s: Pick<SignedIn, 'token' | 'tokenId'>;
+  minter: Minter | null;
+  boards: Pick<Board, 'idle'>[];
+  dropped: number;
+}
+
+export interface Revoked {
+  /** Each key, by its id, and whether keel took it back. */
+  keys: { id: string; out: RevokeOutcome }[];
+  token: RevokeOutcome;
+}
+
+/** The waits, then the keys by id, then the token. Answers what each revoke did. */
+export async function revokeAfter(e: Ending, opts: { limitMs?: number; fetchImpl?: typeof fetch } = {}): Promise<Revoked> {
+  const limit = opts.limitMs ?? TIME_LIMIT_MS;
+  const bounded = (p: Promise<unknown>) => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([p, new Promise((r) => (t = setTimeout(r, limit)))]).finally(() => clearTimeout(t));
+  };
+  await bounded(e.minter?.settled() ?? Promise.resolve());
+  await bounded(Promise.all(e.boards.map((b) => b.idle())));
+  const keys: Revoked['keys'] = [];
+  for (const k of e.minter?.close() ?? []) keys.push({ id: k.id, out: await revokeKey(e.s, k.world, k.id, { fetchImpl: opts.fetchImpl }) });
+  const token = await revokeToken(e.s, { fetchImpl: opts.fetchImpl });
+  return { keys, token };
+}

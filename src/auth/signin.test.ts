@@ -71,11 +71,11 @@ describe('the round trip', () => {
     expect(store.writes[0]).toEqual([STAMP_KEY, '1000']);
     expect(store.writes.findIndex(([k]) => k === SIGN_IN_RECORD_KEY)).toBeGreaterThan(0);
     expect(url.origin + url.pathname).toBe('https://www.onlyworlds.com/signin/authorize');
-    expect(url.searchParams.get('client_id')).toBe('worlds-only-maps');
+    expect(url.searchParams.get('client_id')).toBe('mapper');
     expect(url.searchParams.get('redirect_uri')).toBe(SIGN_IN_REDIRECT_URI);
     expect(url.searchParams.get('code_challenge_method')).toBe('S256');
-    // Maps only reads, so it asks OnlyWorlds for a read-only token.
-    expect(url.searchParams.get('scope')).toBe('world:read');
+    // The board makes a write key on the token, so the sign-in asks the whole account's scope: none named.
+    expect(url.searchParams.has('scope')).toBe(false);
     // The resume rides in the SDK's own record.
     expect(JSON.parse(store.map.get(SIGN_IN_RECORD_KEY)!).resume).toBe(`/?world=${W}`);
 

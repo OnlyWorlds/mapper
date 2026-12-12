@@ -1,4 +1,5 @@
-// A world's writes: the SDK's client on a pasted write key and its PIN, through a fetch of its own.
+// A world's writes: the SDK's client on a write key and its PIN (a pasted key, or the key a sign-in
+// makes at its first write and drops when the sign-in ends), through a fetch of its own.
 // That fetch keeps the reads' time limit over the whole answer and waits out a 429 of the request
 // budget (said as the reads say it), but it takes no page's signal: leaving the page, a route, a
 // key change or a reload of the route never aborts a write. A 429 whose `param` is `API-Pin` (the
@@ -18,8 +19,35 @@ export class LostAnswer extends Error {
   }
 }
 
+/** Why a signed-in write had no key to go on: the token ended, the account has no PIN, keel refused, no answer, or the sign-in closed. */
+export class MintFailed extends Error {
+  constructor(
+    readonly why: 'ended' | 'pin-required' | 'refused' | 'lost' | 'closed',
+    readonly status: number | null = null,
+  ) {
+    super(`no key made: ${why}`);
+  }
+}
+
+/** The write key ended (the sign-in ended or was signed out): nothing more is sent on it. */
+export class KeyEnded extends Error {
+  constructor() {
+    super('the write key ended');
+  }
+}
+
+/**
+ * Where a signed-in board's key comes from: made at the first write (a mint, work/mint.ts) and then
+ * held. `forget` is told when keel no longer takes it, so the next write makes another.
+ */
+export interface KeySource {
+  key(): Promise<{ id: string; key: string }>;
+  forget(id: string): void;
+}
+
 export interface WriteOptions {
-  key: string;
+  /** A pasted write key, or a sign-in's source of one (made at the first write). */
+  key: string | KeySource;
   /** The PIN, held in page memory only; null until one is typed. */
   pin: string | null;
   queue: ReadQueue;
@@ -104,20 +132,70 @@ function lostOr(e: unknown): unknown {
 }
 
 export class WriteClient {
-  #client: OwV2Client;
+  /** The client on the key; null until a signed-in board's key is made, and after the key ends. */
+  #client: OwV2Client | null = null;
   readonly #o: WriteOptions;
   readonly #fetch: typeof fetch & { calls: number };
   #pin: string | null;
+  /** The key now, and its id when a sign-in made it. */
+  #key: string | null;
+  #keyId: string | null = null;
+  #ended = false;
 
   constructor(o: WriteOptions) {
     this.#o = o;
     this.#pin = o.pin;
     this.#fetch = writeFetch(o);
-    this.#client = this.make();
+    this.#key = typeof o.key === 'string' ? o.key : null;
+    if (this.#key) this.#client = this.make();
   }
 
   private make(): OwV2Client {
-    return new OwV2Client({ apiKey: this.#o.key, apiPin: this.#pin ?? undefined, baseUrl: this.#o.baseUrl ?? BASE_URL, fetch: this.#fetch, client: 'mapper', pageSize: 1000 });
+    return new OwV2Client({ apiKey: this.#key!, apiPin: this.#pin ?? undefined, baseUrl: this.#o.baseUrl ?? BASE_URL, fetch: this.#fetch, client: 'mapper', pageSize: 1000 });
+  }
+
+  /** A key to write on is held (a pasted one, or one a sign-in made): nothing to make first. */
+  get ready(): boolean {
+    return this.#client !== null && !this.#ended;
+  }
+
+  /** Whether the key is a sign-in's (made by a mint), not a pasted one. */
+  get minted(): boolean {
+    return typeof this.#o.key !== 'string';
+  }
+
+  /** The key, made when a sign-in has none yet (one mint per world at a time). Throws MintFailed or KeyEnded. */
+  async prepare(): Promise<void> {
+    if (this.#ended) throw new KeyEnded();
+    if (this.#client) return;
+    const k = await (this.#o.key as KeySource).key();
+    if (this.#ended) throw new KeyEnded();
+    if (this.#client) return;
+    this.#key = k.key;
+    this.#keyId = k.id;
+    this.#client = this.make();
+  }
+
+  /** keel no longer takes this key (revoked elsewhere): a sign-in's is forgotten, and the next write makes another. */
+  keyRefused(): void {
+    if (!this.minted || !this.#keyId) return;
+    (this.#o.key as KeySource).forget(this.#keyId);
+    this.#client = null;
+    this.#key = null;
+    this.#keyId = null;
+  }
+
+  /** The key and PIN are dropped and nothing more is sent: a write already on the wire finishes on its own. */
+  end(): void {
+    this.#ended = true;
+    this.#client = null;
+    this.#key = null;
+    this.#keyId = null;
+    this.#pin = null;
+  }
+
+  get ended(): boolean {
+    return this.#ended;
   }
 
   /** Requests sent, 429 waits included. */
@@ -131,20 +209,33 @@ export class WriteClient {
 
   /** The PIN, once `/me` took it: the client is made again with it, the kept bodies kept. */
   setPin(pin: string | null): void {
+    if (this.#ended) return;
     this.#pin = pin;
-    this.#client = this.make();
+    if (this.#key) this.#client = this.make();
   }
 
   private run<T>(fn: (c: OwV2Client) => Promise<T>): Promise<T> {
-    return this.#o.queue.run(() => fn(this.#client)).catch((e) => {
-      throw lostOr(e);
-    });
+    if (this.#ended) return Promise.reject(new KeyEnded());
+    // A pasted key's client is held from the start, so its request is queued at once, as it always was.
+    if (!this.#client) return this.prepare().then(() => this.run(fn));
+    return this.#o.queue
+      .run(() => {
+        // Ended while it waited its turn: never sent.
+        const c = this.#client;
+        if (this.#ended || !c) return Promise.reject(new KeyEnded());
+        return fn(c);
+      })
+      .catch((e) => {
+        throw lostOr(e);
+      });
   }
 
   /** `/me` with a PIN typed now, through a client of its own: the held one keeps its PIN until this one is taken. */
   checkPin(pin: string): Promise<OwMe> {
-    const c = new OwV2Client({ apiKey: this.#o.key, apiPin: pin, baseUrl: this.#o.baseUrl ?? BASE_URL, fetch: this.#fetch, client: 'mapper' });
-    return this.#o.queue.run(() => c.me()).catch((e) => {
+    if (this.#ended) return Promise.reject(new KeyEnded());
+    if (!this.#key) return this.prepare().then(() => this.checkPin(pin));
+    const c = new OwV2Client({ apiKey: this.#key, apiPin: pin, baseUrl: this.#o.baseUrl ?? BASE_URL, fetch: this.#fetch, client: 'mapper' });
+    return this.#o.queue.run(() => (this.#ended ? Promise.reject(new KeyEnded()) : c.me())).catch((e) => {
       throw lostOr(e);
     });
   }

@@ -1,6 +1,8 @@
-// What a sign-in holds: one account token, in this page's memory only. The mapper never makes a
-// key, never writes, and removes the token when it is done with it: on Sign out, when the page is
-// left, and when a page comes back from the back/forward cache.
+// What a sign-in holds: one account token, in this page's memory only, and the write keys it made
+// (one per world the person places pins in, made at their first change there; work/mint.ts). The
+// mapper removes them when it is done with them: on Sign out and at the key's end (ten minutes before
+// the token's own), each key by its id, then the token; when the page is left, and when a page comes
+// back from the back/forward cache, the token at once, then each key.
 import { BASE_URL } from '../net/api';
 
 export interface SignedIn {
@@ -10,6 +12,24 @@ export interface SignedIn {
   readonly username: string;
   /** When keel ends the token by itself (ISO 8601), or null. */
   readonly expiresAt: string | null;
+  /** When the sign-in came back (ms since the epoch): the key's end counts from it when keel names no end. */
+  readonly signedInAt: number;
+}
+
+/** The board ends its key this long before the token's own end, while the token can still revoke it. */
+export const KEY_END_BEFORE_MS = 10 * 60 * 1000;
+/** A token with no end named is taken to end this long after the sign-in (keel's `mapper` entry: six hours). */
+export const TOKEN_HOURS_MS = 6 * 3600 * 1000;
+
+/**
+ * When the board ends its key and the sign-in: ten minutes before the token's `expiresAt`, or, where
+ * keel named none, ten minutes before six hours from the sign-in. A minted key outlives its token on
+ * keel, so it is revoked while the token still can. Never before `now`.
+ */
+export function keyEndAt(s: Pick<SignedIn, 'expiresAt' | 'signedInAt'>, now: number = Date.now()): number {
+  const named = s.expiresAt ? Date.parse(s.expiresAt) : Number.NaN;
+  const end = Number.isFinite(named) ? named : s.signedInAt + TOKEN_HOURS_MS;
+  return Math.max(now, end - KEY_END_BEFORE_MS);
 }
 
 export const REVOKE_LIMIT_MS = 8_000;
@@ -25,7 +45,7 @@ export type RevokeOutcome = 'revoked' | 'unconfirmed' | 'no-id';
  * page that is leaving) and a time limit. This is the one account call the mapper makes besides its
  * reads, and its answer is the only read-back: a token list would be a second call.
  */
-export async function revokeToken(s: SignedIn, opts: { fetchImpl?: typeof fetch; limitMs?: number } = {}): Promise<RevokeOutcome> {
+export async function revokeToken(s: Pick<SignedIn, 'token' | 'tokenId'>, opts: { fetchImpl?: typeof fetch; limitMs?: number } = {}): Promise<RevokeOutcome> {
   if (!s.tokenId) return 'no-id';
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), opts.limitMs ?? REVOKE_LIMIT_MS);
@@ -48,6 +68,47 @@ export async function revokeToken(s: SignedIn, opts: { fetchImpl?: typeof fetch;
     }
     if (res.ok || res.status === 401) return 'revoked';
     return 'unconfirmed';
+  } catch {
+    return 'unconfirmed';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The key's end, armed: `fire` runs at `keyEndAt` (at once when that is past). Answers the timer, for
+ * its clearTimeout when the sign-in ends sooner.
+ */
+export function armKeyEnd(s: Pick<SignedIn, 'expiresAt' | 'signedInAt'>, fire: () => void, now: number = Date.now()): ReturnType<typeof setTimeout> {
+  return setTimeout(fire, Math.min(2 ** 31 - 1, keyEndAt(s, now) - now));
+}
+
+/**
+ * `DELETE /account/worlds/{world}/keys/{id}`, the token as the bearer, keepalive and a time limit: a
+ * key this sign-in made, revoked by the id its mint answered. Only a 2xx is `revoked` (keel answers
+ * 204 for a key already revoked too); a 401 is the token gone, so the key was not revoked
+ * (`unconfirmed`), and so is anything else.
+ */
+export async function revokeKey(s: Pick<SignedIn, 'token'>, world: string, keyId: string, opts: { fetchImpl?: typeof fetch; limitMs?: number } = {}): Promise<Exclude<RevokeOutcome, 'no-id'>> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), opts.limitMs ?? REVOKE_LIMIT_MS);
+  const send = (keepalive: boolean) =>
+    (opts.fetchImpl ?? fetch)(`${BASE_URL}/account/worlds/${encodeURIComponent(world)}/keys/${encodeURIComponent(keyId)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${s.token}` },
+      credentials: 'omit',
+      keepalive,
+      signal: ctl.signal,
+    });
+  try {
+    let res: Response;
+    try {
+      res = await send(true);
+    } catch (err) {
+      if (ctl.signal.aborted) throw err;
+      res = await send(false);
+    }
+    return res.ok ? 'revoked' : 'unconfirmed';
   } catch {
     return 'unconfirmed';
   } finally {

@@ -160,6 +160,8 @@ export async function signinWalk({ browser, which, vp, opts, check, dist = 'dist
     const keel = {
       tokens: new Map(), minted: 0, consent: false, consentShown: 0, authorized: 0, calls: [], challenge: '', code: '', worlds,
       holdToken: false, releaseToken: null, tokenAsked: 0, delayMs: 0, open: 0, most: 0, offList: [], failOnce: new Map(),
+      // Mints asked (each one), the keys made, and whether the account has no PIN (a member's write key then waits).
+      mints: [], keysMade: [], noPin: false,
     };
     const live = () => [...keel.tokens.values()].filter((t) => !t.revoked);
     await ctx.route('https://www.onlyworlds.com/**', async (r) => {
@@ -192,12 +194,12 @@ export async function signinWalk({ browser, which, vp, opts, check, dist = 'dist
         const state = u.searchParams.get('state');
         const back = `${CALLBACK}?code=${keel.code}&state=${state}`;
         const cancel = `${CALLBACK}?error=access_denied&state=${state}`;
-        const ok = u.searchParams.get('client_id') === 'worlds-only-maps' && u.searchParams.get('redirect_uri') === CALLBACK && u.searchParams.get('code_challenge_method') === 'S256';
+        const ok = u.searchParams.get('client_id') === 'mapper' && u.searchParams.get('redirect_uri') === CALLBACK && u.searchParams.get('code_challenge_method') === 'S256';
         if (!ok) return r.fulfill({ status: 400, contentType: 'text/html', body: '<p>unknown client</p>' });
         // keel answers at once when consent exists (a 302 in keel; a replace here), else its consent page.
         if (keel.consent) return r.fulfill({ status: 200, contentType: 'text/html', headers: { 'cache-control': 'no-store' }, body: `<script>location.replace(${JSON.stringify(back)})</script>` });
         keel.consentShown++;
-        return r.fulfill({ status: 200, contentType: 'text/html', headers: { 'cache-control': 'no-store' }, body: `<!doctype html><title>Consent</title><h1>The mapper wants to read your worlds</h1><a id="go" href=${JSON.stringify(back)}>Continue</a> <a id="no" href=${JSON.stringify(cancel)}>Cancel</a>` });
+        return r.fulfill({ status: 200, contentType: 'text/html', headers: { 'cache-control': 'no-store' }, body: `<!doctype html><title>Consent</title><h1>Maps wants to read your worlds and save maps in them</h1><a id="go" href=${JSON.stringify(back)}>Continue</a> <a id="no" href=${JSON.stringify(cancel)}>Cancel</a>` });
       }
       if (u.pathname === '/api/v2/auth/token') {
         keel.tokenAsked++;
@@ -206,7 +208,7 @@ export async function signinWalk({ browser, which, vp, opts, check, dist = 'dist
           await new Promise((res) => (keel.releaseToken = res));
         }
         const b = JSON.parse(req.postData());
-        const ok = b.grant_type === 'authorization_code' && b.code === keel.code && b.client_id === 'worlds-only-maps' && b.redirect_uri === CALLBACK && b64url(createHash('sha256').update(b.code_verifier).digest()) === keel.challenge;
+        const ok = b.grant_type === 'authorization_code' && b.code === keel.code && b.client_id === 'mapper' && b.redirect_uri === CALLBACK && b64url(createHash('sha256').update(b.code_verifier).digest()) === keel.challenge;
         if (!ok) return json(400, { error: { code: 'invalid_grant', message: 'KEEL TEXT' } });
         keel.code = '';
         keel.consent = true;
@@ -218,6 +220,33 @@ export async function signinWalk({ browser, which, vp, opts, check, dist = 'dist
       const p = u.pathname.replace('/api/v2', '');
       const t = bearer ? keel.tokens.get(bearer) : null;
       if (bearer && (!t || t.revoked)) return json(401, { error: { code: t ? 'key_revoked' : 'invalid_credentials', message: 'Revoked.' } });
+      // A world key's mint, its lookup by Idempotency-Key and its revoke by id (the `mapper` entry's plain
+      // token can mint). A member's write key while their account has no PIN is 409 pin_required.
+      const keysAt = p.match(/^\/account\/worlds\/([^/]+)\/keys(?:\/([^/]+))?\/?$/);
+      if (keysAt) {
+        const row = keel.worlds.find((w) => w.id === decodeURIComponent(keysAt[1]));
+        if (!t || !row) return json(404, { error: { code: 'not_found' } });
+        if (m === 'POST' && !keysAt[2]) {
+          const idem = hd['idempotency-key'] ?? null;
+          keel.mints.push({ world: row.id, idem });
+          if (row.role !== 'owner' && keel.noPin) return json(409, { error: { code: 'pin_required', message: 'KEEL TEXT' } });
+          const id = `key-${keel.mints.length}`;
+          const key = `ow_w_minted${String(keel.mints.length).padStart(30, '0')}`;
+          keel.keysMade.push({ id, key, world: row.id, idem, revoked: false });
+          return json(201, { id, name: '', last4: key.slice(-4), scope: 'WRITE', last_used_at: null, revoked: false, key, kept: false });
+        }
+        if (m === 'GET' && keysAt[2] === 'made') {
+          const k = keel.keysMade.find((x) => x.world === row.id && x.idem === u.searchParams.get('key'));
+          return k ? json(200, { id: k.id, name: '', last4: k.key.slice(-4), scope: 'WRITE', last_used_at: null, revoked: k.revoked, kept: false }) : json(404, { error: { code: 'not_found' } });
+        }
+        if (m === 'DELETE' && keysAt[2]) {
+          const k = keel.keysMade.find((x) => x.world === row.id && x.id === decodeURIComponent(keysAt[2]));
+          if (!k) return json(404, { error: { code: 'not_found' } });
+          k.revoked = true;
+          return json(204, null);
+        }
+        return json(405, { error: { code: 'method_not_allowed' } });
+      }
       if (m === 'DELETE' && p.startsWith('/account/tokens/')) {
         const tid = decodeURIComponent(p.split('/')[3]);
         if (!t || t.id !== tid) return json(404, { error: { code: 'not_found' } });
@@ -368,8 +397,8 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     const how = page.locator('.home > details.how');
     const folded = (await how.count()) === 1 && (await how.locator('summary').textContent()) === 'How sign-in works' && !(await how.locator('p').isVisible());
     if (await how.count()) await how.locator('summary').click();
-    check(`${L}: the sign-in's long words fold behind "How sign-in works", which opens them in place`, folded && (await how.locator('p').isVisible().catch(() => false)) && (await how.locator('p').textContent()).includes('the mapper never makes keys') && (await page.locator('.ways > p.hint').count()) === 0);
-    check(`${L}: How sign-in works says it plainly`, (await how.locator('p').textContent().catch(() => '')) === 'A signed-in reader only reads, and the mapper never makes keys. To place pins, paste a write key for the world. Your sign-in is kept in this page’s memory. It is removed when you sign out, and ends by itself after six hours. A reload asks you to sign in again.', await how.locator('p').textContent().catch(() => ''));
+    check(`${L}: the sign-in's long words fold behind "How sign-in works", which opens them in place`, folded && (await how.locator('p').isVisible().catch(() => false)) && (await how.locator('p').textContent()).includes('make a key to save maps in a world you own or build') && (await page.locator('.ways > p.hint').count()) === 0);
+    check(`${L}: How sign-in works says it plainly`, (await how.locator('p').textContent().catch(() => '')) === 'Signed in, the mapper reads your worlds, and can make a key to save maps in a world you own or build. It makes that key at your first change in the world, and removes it when you sign out. Your sign-in is kept in this page’s memory. It is removed when you sign out, and ends by itself before six hours are up. A reload asks you to sign in again.', await how.locator('p').textContent().catch(() => ''));
     const widths = await page.evaluate(() => ({ page: document.scrollingElement.scrollWidth, vw: innerWidth, lefts: new Set([...document.querySelectorAll('.demos .world-card')].map((c) => Math.round(c.getBoundingClientRect().left))).size }));
     check(`${L}: the page never scrolls sideways`, widths.page <= widths.vw, JSON.stringify(widths));
     check(`${L}: the cards stand ${phone ? 'in one column on a phone' : 'side by side at a desk'}`, phone ? widths.lefts === 1 : widths.lefts === 3, JSON.stringify(widths));
@@ -416,7 +445,7 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     const token = tokenOf(keel);
     check(`${L}: the home says who is signed in, offers Sign out, and no second Sign in`, (await page.textContent('.home-head .who', { timeout: 5000 }).catch(() => '')) === 'Signed in as wren' && (await page.getByRole('button', { name: 'Sign out' }).count()) === 1 && (await page.getByRole('button', { name: 'Sign in with OnlyWorlds' }).count()) === 0);
     const how = page.locator('.home > details.how');
-    check(`${L}: the sign-in's long words fold behind "How sign-in works" under the head`, (await how.count()) === 1 && !(await how.locator('p').isVisible()) && ((await how.locator('p').textContent({ timeout: 5000 }).catch(() => '')) ?? '').includes('the mapper never makes keys'));
+    check(`${L}: the sign-in's long words fold behind "How sign-in works" under the head`, (await how.count()) === 1 && !(await how.locator('p').isVisible()) && ((await how.locator('p').textContent({ timeout: 5000 }).catch(() => '')) ?? '').includes('make a key to save maps in a world you own or build'));
     check(`${L}: the person's worlds, owned then joined, each A to Z`, (await mineNames(page)).join('|') === 'beta|Moppetopia|Saltmere Coast|Alpha Shared|Old Guild', (await mineNames(page)).join('|'));
     const split = await page.evaluate(() => ['own', 'shared'].map((k) => `${document.querySelector(`.mine .home-section.${k} > h2`)?.textContent}:${document.querySelectorAll(`.mine .home-section.${k} .wgrid > .world-card`).length}`).join('|'));
     check(`${L}: two sections, as the dashboard splits them: Your worlds, then Shared with you`, split === 'Your worlds:3|Shared with you:2', split);
@@ -895,19 +924,21 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     await signIn(page);
     await page.waitForFunction(() => window.__mapper.scene?.complete, null, { timeout: 15_000 });
     check(`${L}: the sign-in returns to that world's map, read on the token`, (await page.evaluate(() => location.pathname + location.search)) === `/?world=${SALT}&map=${S1}` && (await page.textContent('.map-name')) === 'Harbour plan');
+    // The owner's plan is a board, and the sign-in makes its key at the first change, never sooner.
+    check(`${L}: the owner's plan opens as a board, and no key is made before a change`, (await page.evaluate(() => window.__mapper.board?.on === true)) && keel.mints.length === 0, `${JSON.stringify(await page.evaluate(() => window.__mapper.board))} mints ${keel.mints.length}`);
 
     await page.goto(`${PROD}/`);
-    await page.evaluate(() => localStorage.setItem('ow_signin:worlds-only-maps', '{"state":"s","verifier":"v","redirectUri":"x"}'));
+    await page.evaluate(() => localStorage.setItem('ow_signin:mapper', '{"state":"s","verifier":"v","redirectUri":"x"}'));
     await page.reload({ waitUntil: 'commit' });
     await page.waitForSelector(HOME_CARDS);
-    check(`${L}: a record with no stamp is swept at load`, (await page.evaluate(() => localStorage.getItem('ow_signin:worlds-only-maps'))) === null);
+    check(`${L}: a record with no stamp is swept at load`, (await page.evaluate(() => localStorage.getItem('ow_signin:mapper'))) === null);
     await page.evaluate(() => {
-      localStorage.setItem('ow_signin:worlds-only-maps', '{"state":"s","verifier":"v","redirectUri":"x"}');
+      localStorage.setItem('ow_signin:mapper', '{"state":"s","verifier":"v","redirectUri":"x"}');
       localStorage.setItem('mapper.signin.at', String(Date.now() - 2 * 3600e3));
     });
     await page.reload({ waitUntil: 'commit' });
     await page.waitForSelector(HOME_CARDS);
-    check(`${L}: a record older than an hour is swept at load`, (await page.evaluate(() => localStorage.getItem('ow_signin:worlds-only-maps') ?? localStorage.getItem('mapper.signin.at'))) === null);
+    check(`${L}: a record older than an hour is swept at load`, (await page.evaluate(() => localStorage.getItem('ow_signin:mapper') ?? localStorage.getItem('mapper.signin.at'))) === null);
     check(`${L}: no page error`, errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close().catch(() => {});
 

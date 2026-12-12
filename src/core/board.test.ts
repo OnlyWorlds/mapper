@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  droppedWords, isSignedInWriter, KEY_REFUSED_LINE, keyWords, PIN_REQUIRED_LINE, signedInPerson,
   clampDrop, clampMove, elementGoneWords, elsewhereWords, goneWords, isWriter, mapGoneWords, needsOwnPin, pinWallWords, refusalWords, leaveWords, stayDelta, formAsk, leftWords, placeSpot, roundXY, undoAllowed, UndoStack, UNDO_MAX, undoWords, withDrafts,
 } from './board';
 import type { Slice } from './slice';
@@ -24,6 +25,46 @@ describe('who gets the board: a pasted key, by /me', () => {
     expect(needsOwnPin(me('write', 'person', 'co_builder'))).toBe(true);
     expect(needsOwnPin(me('write', 'owner', 'owner'))).toBe(false);
   });
+});
+
+describe('who gets the board: a sign-in, by the account’s world row', () => {
+  it('the owner', () => expect(isSignedInWriter({ role: 'owner' })).toBe(true));
+  it('the owner, whatever member_role says', () => expect(isSignedInWriter({ role: 'owner', member_role: 'guest' })).toBe(true));
+  it('a co-builder', () => expect(isSignedInWriter({ role: 'collaborator', member_role: 'co_builder' })).toBe(true));
+  it('a contributor: no board', () => expect(isSignedInWriter({ role: 'collaborator', member_role: 'contributor' })).toBe(false));
+  it('a guest: no board', () => expect(isSignedInWriter({ role: 'collaborator', member_role: 'guest' })).toBe(false));
+  it('a member with no role named: no board', () => expect(isSignedInWriter({ role: 'collaborator' })).toBe(false));
+  it('a role keel does not spell (co-builder): no board', () => expect(isSignedInWriter({ role: 'collaborator', member_role: 'co-builder' })).toBe(false));
+  it('a role no person holds (an AI seat’s, a player’s): no board', () => {
+    expect(isSignedInWriter({ role: 'collaborator', member_role: 'agent' })).toBe(false);
+    expect(isSignedInWriter({ role: 'collaborator', member_role: 'player' })).toBe(false);
+  });
+  it('no row (a world off the account’s list, read as the public): no board', () => {
+    expect(isSignedInWriter(null)).toBe(false);
+    expect(isSignedInWriter(undefined)).toBe(false);
+  });
+  it('a co-builder saves with their own PIN; the owner with the world’s', () => {
+    expect(signedInPerson({ role: 'collaborator', member_role: 'co_builder' })).toBe(true);
+    expect(signedInPerson({ role: 'owner' })).toBe(false);
+    expect(signedInPerson({ role: 'collaborator', member_role: 'contributor' })).toBe(false);
+  });
+});
+
+describe('a sign-in’s words', () => {
+  it('no key made: refused, or no answer', () => {
+    expect(keyWords('Ada', 'saved', 'refused')).toBe('Ada was not saved: OnlyWorlds did not make a key for saving in this world. Try again.');
+    expect(keyWords('The map', 'made', 'lost')).toBe('The map was not made: OnlyWorlds could not be reached to make a key for saving. Check the connection and try again.');
+  });
+  it('changes dropped at a sign-out or an ending, with the contract’s last line', () => {
+    expect(droppedWords(1, 'signed-out')).toBe('A change was not saved: you signed out before it was sent. Sign in again to keep placing.');
+    expect(droppedWords(3, 'ended')).toBe('3 changes were not saved: the sign-in ended before they were sent. Sign in again to keep placing.');
+  });
+  it('a key keel no longer takes, a role changed, the sign-in ended first', () => {
+    expect(refusalWords('Ada', 'saved', 'minted')).toBe(`Ada was not saved: ${KEY_REFUSED_LINE}`);
+    expect(refusalWords('Ada', 'taken off', 'role')).toBe('Ada was not taken off: OnlyWorlds did not let this sign-in save it. Your role in this world may have changed.');
+    expect(refusalWords('Ada', 'undone', 'ended')).toBe('Ada was not undone: the sign-in ended first. Sign in again to keep placing.');
+  });
+  it('the account with no PIN, in the contract’s words', () => expect(PIN_REQUIRED_LINE).toBe('Set a PIN on your OnlyWorlds account to save maps in worlds you help build.'));
 });
 
 describe('where a Pin lands', () => {

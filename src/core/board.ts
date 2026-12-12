@@ -28,6 +28,26 @@ export function isWriter(me: KeyWho | null | undefined): boolean {
   return me.kind === 'person' && me.role === 'co_builder';
 }
 
+/** A world on a signed-in account's list, as far as the board reads it. */
+export interface AccountWho {
+  role?: unknown;
+  member_role?: unknown;
+}
+
+/**
+ * A sign-in may place Pins in a world it owns, or one it builds as a co-builder: the account's
+ * world row says so. A contributor, a guest, or a member with no role named reads only.
+ */
+export function isSignedInWriter(w: AccountWho | null | undefined): boolean {
+  if (!w) return false;
+  return w.role === 'owner' || w.member_role === 'co_builder';
+}
+
+/** Whether a signed-in writer saves with their own account PIN (a co-builder), not the world's (the owner). */
+export function signedInPerson(w: AccountWho | null | undefined): boolean {
+  return isSignedInWriter(w) && w!.role !== 'owner';
+}
+
 /** Whether this key needs its holder's own account PIN before any write (a co-builder's). */
 export function needsOwnPin(me: KeyWho | null | undefined): boolean {
   return !!me && me.kind === 'person';
@@ -204,6 +224,29 @@ export const PAGE_ERROR_LINE = 'This change was not saved. Open the map again an
 export const MAP_LOST_LINE = 'The map was not confirmed.';
 /** New map pressed while a Pin act waits for the PIN: the Map waits behind it. */
 export const MAP_BEHIND_PIN_LINE = 'A change on a map is waiting for the PIN.';
+/** A sign-in's key could not be made: the account has no PIN of its own, and a member's write key waits for one. */
+export const PIN_REQUIRED_LINE = 'Set a PIN on your OnlyWorlds account to save maps in worlds you help build.';
+/** A change dropped because the sign-in ended or was signed out. */
+export const SIGN_IN_AGAIN_LINE = 'Sign in again to keep placing.';
+/** The PIN asked, but the sign-in's key for this world could not be made first. */
+export const KEY_NOT_MADE_LINE = 'OnlyWorlds did not make a key for saving in this world, so the PIN was not checked. Try again.';
+/** The PIN asked, but keel no longer takes the key the sign-in made (revoked elsewhere). */
+export const KEY_REFUSED_LINE = 'OnlyWorlds no longer takes the key the mapper made for this world. Try again to make a new one.';
+
+/** No key could be made for a change (nothing was sent): keel refused the mint, or no answer came. */
+export function keyWords(name: string, notDone: NotDone, why: 'refused' | 'lost'): string {
+  const head = `${name} was not ${notDone}`;
+  return why === 'lost'
+    ? `${head}: OnlyWorlds could not be reached to make a key for saving. Check the connection and try again.`
+    : `${head}: OnlyWorlds did not make a key for saving in this world. Try again.`;
+}
+
+/** Changes dropped unsent when the person signed out, or the sign-in ended: said where the page goes next. */
+export function droppedWords(n: number, why: 'signed-out' | 'ended'): string {
+  const lead = n === 1 ? 'A change was' : `${n} changes were`;
+  const when = why === 'signed-out' ? 'you signed out' : 'the sign-in ended';
+  return `${lead} not saved: ${when} before ${n === 1 ? 'it was' : 'they were'} sent. ${SIGN_IN_AGAIN_LINE}`;
+}
 
 /** What leaving would do, as the board stands: one sentence per kind of change still unconfirmed. */
 export function leaveWords(p: { inFlight: boolean; forPin: number; queued: number; unsettled: number }): string {
@@ -269,11 +312,17 @@ export function undoWords(e: Pick<UndoEntry, 'act' | 'name'>): string {
 }
 
 /** A refusal the board has no words of its own for, in the person's words and with the one thing to do. */
-export function refusalWords(name: string, notDone: NotDone, why: 'key' | 'server' | 'change' | 'pause' | 'version'): string {
+export function refusalWords(name: string, notDone: NotDone, why: 'key' | 'server' | 'change' | 'pause' | 'version' | 'minted' | 'role' | 'ended'): string {
   const head = `${name} was not ${notDone}`;
   switch (why) {
     case 'key':
       return `${head}: OnlyWorlds did not accept this key. Open the world again with a write key.`;
+    case 'minted':
+      return `${head}: ${KEY_REFUSED_LINE}`;
+    case 'role':
+      return `${head}: OnlyWorlds did not let this sign-in save it. Your role in this world may have changed.`;
+    case 'ended':
+      return `${head}: the sign-in ended first. ${SIGN_IN_AGAIN_LINE}`;
     case 'server':
       return `${head}: OnlyWorlds could not answer. Try again.`;
     case 'pause':

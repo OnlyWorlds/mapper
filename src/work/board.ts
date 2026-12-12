@@ -16,13 +16,13 @@
 // again. New map is never held: its 401 wrote nothing, so its form asks for the PIN in place.
 import { OwApiError, OwPreconditionFailedError, OwProposedError } from '@onlyworlds/sdk';
 import {
-  elementGoneWords, elsewhereWords, goneWords, leftWords, MAP_LOST_LINE, MAP_NEEDS_PIN_LINE, mapGoneWords, NO_NAME, NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PAGE_ERROR_LINE, PIN_ASK_LINE, PIN_CANCELLED_LINE,
-  PIN_PERSON_ASK_LINE, PIN_WRONG_LINE, pinWallWords, PROPOSAL_LINE, refusalWords, undoAllowed, UndoStack, type NotDone, type UndoEntry,
+  elementGoneWords, elsewhereWords, goneWords, KEY_NOT_MADE_LINE, KEY_REFUSED_LINE, keyWords, leftWords, MAP_LOST_LINE, MAP_NEEDS_PIN_LINE, mapGoneWords, NO_NAME, NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PAGE_ERROR_LINE,
+  PIN_ASK_LINE, PIN_CANCELLED_LINE, PIN_PERSON_ASK_LINE, PIN_REQUIRED_LINE, PIN_WRONG_LINE, pinWallWords, PROPOSAL_LINE, refusalWords, SIGN_IN_AGAIN_LINE, undoAllowed, UndoStack, type NotDone, type UndoEntry,
 } from '../core/board';
 import { linkId, str } from '../core/rows';
 import { seqOf, type WorldStore } from '../core/store';
 import type { Row } from '../core/types';
-import { LostAnswer, type WriteClient } from '../net/write';
+import { KeyEnded, LostAnswer, MintFailed, type WriteClient } from '../net/write';
 
 /** The parts of a world's state the board's writes keep true. */
 export interface BoardWorld {
@@ -44,18 +44,30 @@ export interface BoardOptions {
   person?: boolean;
   /** The PIN this key now saves with: a refused one is null (the page forgets it), a taken one is kept. */
   onPin?: (pin: string | null) => void;
+  /**
+   * A signed-in co-builder: their own account PIN is asked before the first write (never sent to
+   * learn it is needed). A Pin act waits for it held; New map asks for it in its form.
+   */
+  askFirst?: boolean;
+  /** The board's tools are off from the start, with this line (a sign-in whose account has no PIN). */
+  off?: string | null;
+  /** The tools went off (the mint answered `pin_required`): the page draws the map again without them. */
+  onOff?: (line: string) => void;
 }
 
 /** Why an act left the queue unsent. */
-type DropWhy = 'pin' | 'error';
+type DropWhy = 'pin' | 'error' | 'key';
 
 /** One write, queued. */
 interface Act {
   /** The Pin it writes, or null (a Map). */
   pin: string | null;
+  /** Whose act it is, and what it would not do, for the words when no key could be made for it. */
+  name: string;
+  notDone: NotDone;
   run(): Promise<void>;
-  /** Taken off the queue unsent (a PIN never given, the page's own error): its saving look goes. */
-  drop(why: DropWhy): void;
+  /** Taken off the queue unsent (a PIN never given, the page's own error, no key): its saving look goes. `words` says why, when the act says it itself (New map). */
+  drop(why: DropWhy, words?: string): void;
   /** An unsettled create's settling: never dropped, only put back to wait (it may have landed). */
   unsettled?: boolean;
 }
@@ -148,6 +160,12 @@ export class Board {
   private opening = 0;
   /** The PIN as it was last taken; never sent again once refused. */
   private pin: string | null;
+  /** The tools are off, with this line: no act is taken (a sign-in whose account has no PIN). */
+  off: string | null;
+  /** The pump's run now, for a sign-out that waits for the write in flight. */
+  private pumping: Promise<void> | null = null;
+  /** The sign-in ended (or was signed out): every act after is refused, with this line. */
+  private endedLine: string | null = null;
 
   constructor(
     readonly client: WriteClient,
@@ -156,6 +174,7 @@ export class Board {
   ) {
     this.refused = o.refused ?? new Set();
     this.pin = o.pin ?? null;
+    this.off = o.off ?? null;
   }
 
   /** The view's redraw, called after every change; answers its own removal. */
@@ -228,7 +247,12 @@ export class Board {
 
   /** A Pin may be dragged, taken out or undone only with no write of its own queued. */
   canAct(pin: string): boolean {
-    return !this.busy.has(pin);
+    return !this.busy.has(pin) && this.open_;
+  }
+
+  /** The board takes acts: its tools are not off and its sign-in has not ended. */
+  private get open_(): boolean {
+    return this.off === null && this.endedLine === null;
   }
 
   /** The seq the store holds for a Pin now: what a person acting on it now has seen. */
@@ -286,14 +310,32 @@ export class Board {
     void this.pump();
   }
 
-  private async pump(): Promise<void> {
-    if (this.running || this.held) return;
+  private pump(): Promise<void> {
+    if (this.running || this.held) return this.pumping ?? Promise.resolve();
+    this.pumping = this.pumpAll().finally(() => {
+      this.pumping = null;
+    });
+    return this.pumping;
+  }
+
+  private async pumpAll(): Promise<void> {
     this.running = true;
     try {
       while (this.queue.length && !this.held) {
         const act = this.queue.shift()!;
         this.current = act;
         try {
+          // A sign-in's key is made at the first act (one mint per world at a time); a pasted key is held already.
+          if (!this.client.ready) {
+            try {
+              await this.client.prepare();
+            } catch (e) {
+              this.noKey(act, e);
+              continue;
+            }
+          }
+          // A signed-in co-builder's own PIN, asked before the first Pin write (New map asks in its form).
+          if (this.o.askFirst && !this.client.hasPin && act.pin !== null) throw new PinNeeded(false);
           await act.run();
         } catch (e) {
           if (e instanceof PinNeeded) {
@@ -323,6 +365,13 @@ export class Board {
   private trouble(e: unknown, name: string, notDone: NotDone): string {
     if (e instanceof OwApiError && e.status === 401 && e.param === 'API-Pin') throw new PinNeeded(this.pinRefused());
     if (e instanceof OwApiError && e.status === 429 && e.param === 'API-Pin') return pinWallWords(e.retryAfter);
+    // A key a sign-in made and keel no longer takes (revoked elsewhere): forgotten, so the next act makes another.
+    if (this.client.minted && e instanceof OwApiError && e.status === 401) {
+      this.client.keyRefused();
+      return refusalWords(name, notDone, 'minted');
+    }
+    if (this.client.minted && e instanceof OwApiError && e.status === 403) return refusalWords(name, notDone, 'role');
+    if (e instanceof KeyEnded) return refusalWords(name, notDone, 'ended');
     if (e instanceof OwApiError && (e.status === 401 || e.status === 403)) return refusalWords(name, notDone, 'key');
     if (e instanceof OwApiError && e.status === 429) return refusalWords(name, notDone, 'pause');
     if (e instanceof OwApiError && e.status >= 500) return refusalWords(name, notDone, 'server');
@@ -367,6 +416,17 @@ export class Board {
         this.refused.add(pin);
         return PIN_WRONG_LINE;
       }
+      // A sign-in's key not made (no act had made it yet): the PIN was not checked.
+      if (e instanceof MintFailed && e.why === 'pin-required') {
+        this.turnOff(PIN_REQUIRED_LINE, null);
+        return PIN_REQUIRED_LINE;
+      }
+      if (e instanceof MintFailed && (e.why === 'refused' || e.why === 'lost')) return KEY_NOT_MADE_LINE;
+      if (e instanceof MintFailed || e instanceof KeyEnded) return SIGN_IN_AGAIN_LINE;
+      if (this.client.minted && e instanceof OwApiError && e.status === 401) {
+        this.client.keyRefused();
+        return KEY_REFUSED_LINE;
+      }
       if (e instanceof OwApiError && (e.status === 401 || e.status === 403)) return 'OnlyWorlds did not accept this key. Open the world again with a write key.';
       if (e instanceof OwApiError && e.status === 429 && e.param === 'API-Pin') return pinWallWords(e.retryAfter, false);
       if (e instanceof LostAnswer) return 'The PIN check did not reach OnlyWorlds. Try again.';
@@ -408,6 +468,79 @@ export class Board {
     for (const a of acts) this.dropOrKeep(a, 'pin');
     this.say(PIN_CANCELLED_LINE, this.unsettled.length > 0);
     this.changed();
+  }
+
+  // ---- a sign-in's key
+
+  /**
+   * No key could be made for an act (nothing was sent on it). The account with no PIN of its own
+   * turns the tools off for this person, every act waiting dropped; the sign-in ending is said by the
+   * page (see `end`); a refusal or no answer drops this act with its words, and the next act tries again.
+   */
+  private noKey(act: Act, e: unknown): void {
+    const why = e instanceof MintFailed ? e.why : e instanceof KeyEnded ? 'closed' : null;
+    if (why === null) {
+      console.error(e);
+      act.drop('error');
+      this.say(PAGE_ERROR_LINE);
+    } else if (why === 'pin-required') {
+      this.turnOff(PIN_REQUIRED_LINE, act);
+      return;
+    } else if (why === 'ended' || why === 'closed') {
+      act.drop('key', this.endedLine ?? SIGN_IN_AGAIN_LINE);
+      if (!this.endedLine) this.say(SIGN_IN_AGAIN_LINE);
+    } else {
+      const words = keyWords(act.name, act.notDone, why === 'lost' ? 'lost' : 'refused');
+      act.drop('key', words);
+      this.say(words);
+    }
+    this.changed();
+  }
+
+  /** The tools go off with this line: the act that met it and every act waiting are dropped unsent. */
+  private turnOff(line: string, act: Act | null): void {
+    const acts = [...(act ? [act] : []), ...(this.held ? [this.held] : []), ...this.queue];
+    this.held = null;
+    this.queue = [];
+    this.ask = null;
+    this.off = line;
+    for (const a of acts) {
+      if (a.unsettled) this.unsettled.push(a);
+      else a.drop('key', line);
+    }
+    this.say(line);
+    this.changed();
+    this.o.onOff?.(line);
+  }
+
+  /**
+   * The sign-in ended, or is being signed out: every act not yet sent is dropped (an unsettled create
+   * too, since no key is left to settle it with), the key and PIN are dropped, and nothing more is
+   * sent on the key. The write on the wire finishes on its own: `idle()` says when. Answers how many
+   * changes were dropped unsent.
+   */
+  end(line: string): number {
+    if (this.endedLine !== null) return 0;
+    this.endedLine = line;
+    const acts = [...(this.held ? [this.held] : []), ...this.queue, ...this.unsettled];
+    this.held = null;
+    this.queue = [];
+    this.unsettled = [];
+    this.ask = null;
+    let dropped = 0;
+    for (const a of acts) {
+      if (!a.unsettled) dropped++;
+      a.drop('key', line);
+    }
+    this.client.end();
+    this.say(line);
+    this.changed();
+    return dropped;
+  }
+
+  /** The write in flight (if any) has finished; at once when none is. */
+  idle(): Promise<void> {
+    return this.pumping ?? Promise.resolve();
   }
 
   // ---- what the store and the page's counts learn
@@ -508,8 +641,12 @@ export class Board {
     }
   }
 
-  /** A Pin for an element, made at a point of the frame (already rounded and clamped). */
+  /**
+   * A Pin for an element, made at a point of the frame (already rounded and clamped). Answers the new
+   * Pin's id, or '' when the board takes no act (its tools off, its sign-in ended).
+   */
   place(mapId: string, el: { id: string; type: string; name: string }, x: number, y: number): string {
+    if (!this.open_) return '';
     const id = crypto.randomUUID();
     const a: CreateAttempt = { id, key: crypto.randomUUID(), body: { id, name: el.name, map: mapId, element_type: el.type, element_id: el.id, x, y } };
     const name = el.name || NO_NAME;
@@ -529,7 +666,7 @@ export class Board {
       } else if ('lost' in got) {
         // Neither the answer nor a read of it came: it may have landed. It stays drawn as saving,
         // and is read again at the next act or a Try again; it is never made a second time.
-        this.unsettled.push({ pin: id, unsettled: true, drop: () => this.done(id), run: async () => settle(await this.settleCreate('pin', a, null)) });
+        this.unsettled.push({ pin: id, name, notDone: 'saved', unsettled: true, drop: () => this.done(id), run: async () => settle(await this.settleCreate('pin', a, null)) });
         this.say(`The save of ${name} was not confirmed, and OnlyWorlds could not be reached to check. It stays drawn as saving until it is: press Try again.`, true);
       } else {
         const e = got.refused;
@@ -539,7 +676,7 @@ export class Board {
         this.say(words);
       }
     };
-    this.enqueue({ pin: id, drop: () => this.done(id), run: async () => settle(await this.create('pin', a)) });
+    this.enqueue({ pin: id, name, notDone: 'saved', drop: () => this.done(id), run: async () => settle(await this.create('pin', a)) });
     return id;
   }
 
@@ -560,6 +697,8 @@ export class Board {
     this.say(null);
     this.enqueue({
       pin: pinId,
+      name,
+      notDone: 'saved',
       drop: () => this.done(pinId),
       run: () => this.guard(pinId, () => this.patchPin(pinId, { x, y }, was, name, 'saved', (got) => this.landed(pinId, got, { act: 'move', pin: pinId, name, from }, opening))),
     });
@@ -577,6 +716,8 @@ export class Board {
     this.say(null);
     this.enqueue({
       pin: pinId,
+      name,
+      notDone: 'taken off',
       drop: () => this.done(pinId),
       run: () => this.guard(pinId, () => this.deletePin(pinId, was, name, 'taken off', () => this.undo.dropPin(pinId))),
     });
@@ -590,7 +731,7 @@ export class Board {
 
   /** Undo is pressable: an act landed since the board opened, and no write is queued. */
   get canUndo(): boolean {
-    return this.undo.size > 0 && !this.unconfirmed;
+    return this.undo.size > 0 && !this.unconfirmed && this.open_;
   }
 
   /** Take back the last act that landed: a place deletes the Pin, a move moves it back. Its seq is ownSeq. */
@@ -617,6 +758,8 @@ export class Board {
       this.drafts.set(pinId, { ...now, x: back.x, y: back.y });
       this.enqueue({
         pin: pinId,
+        name: e.name,
+        notDone: 'undone',
         drop: () => this.done(pinId),
         run: () => this.guard(pinId, () => this.patchPin(pinId, back, was, e.name, 'undone', (got) => this.landed(pinId, got, null, opening))),
       });
@@ -625,6 +768,8 @@ export class Board {
     this.drafts.set(pinId, { ...now });
     this.enqueue({
       pin: pinId,
+      name: e.name,
+      notDone: 'taken off',
       drop: () => this.done(pinId),
       run: () => this.guard(pinId, () => this.deletePin(pinId, was, e.name, 'taken off', () => undefined)),
     });
@@ -736,11 +881,16 @@ export class Board {
   makeMap(name: string, size: number, again?: CreateAttempt, how: 'send' | 'settle' = again ? 'settle' : 'send'): Promise<MapResult> {
     const id = again?.id ?? crypto.randomUUID();
     const a: CreateAttempt = again ?? { id, key: crypto.randomUUID(), body: { id, name, width: size, height: size } };
+    if (!this.open_) return Promise.resolve({ words: this.off ?? this.endedLine ?? SIGN_IN_AGAIN_LINE });
     return new Promise((done) => {
       this.enqueue({
         pin: null,
-        drop: (why) => done({ words: why === 'pin' ? MAP_NEEDS_PIN_LINE : 'The map was not made. Try again.', attempt: why === 'error' ? a : undefined }),
+        name: 'The map',
+        notDone: 'made',
+        drop: (why, words) => done({ words: words ?? (why === 'pin' ? MAP_NEEDS_PIN_LINE : 'The map was not made. Try again.'), attempt: why === 'error' ? a : undefined }),
         run: async () => {
+          // A signed-in co-builder's own PIN, asked in the form before the Map is sent (nothing written yet).
+          if (this.o.askFirst && !this.client.hasPin && how === 'send') return done({ pin: { text: this.askText(), error: null, checking: false }, attempt: a });
           const got = how === 'settle' ? await this.settleCreate('map', a, null) : await this.create('map', a);
           if ('row' in got) {
             this.w.store.put('map', [got.row]);

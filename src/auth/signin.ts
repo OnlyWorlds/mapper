@@ -7,10 +7,11 @@ import { OwSignInError, OwV2Client } from '@onlyworlds/sdk';
 import { BASE_URL } from '../net/api';
 
 /**
- * keel's registry lists the mapper's client under this id with exactly this return address. A `worlds-only-` id: its
- * token reaches the list of worlds, a world, its elements and its own revoke, and no other account route.
+ * keel's registry lists the mapper's client under this id with exactly this return address: a plain
+ * entry, whose consent outlives its tokens and whose tokens end six hours after the sign-in. Its token
+ * reads the person's worlds and can make a world key, which the board makes to save maps.
  */
-export const SIGN_IN_CLIENT_ID = 'worlds-only-maps';
+export const SIGN_IN_CLIENT_ID = 'mapper';
 export const SIGN_IN_REDIRECT_URI = 'https://maps.onlyworlds.com/signin/callback';
 export const SIGN_IN_CALLBACK_PATH = '/signin/callback';
 const SIGN_IN_ORIGIN = new URL(SIGN_IN_REDIRECT_URI).origin;
@@ -112,9 +113,8 @@ export async function beginSignIn(resume: string | null, opts: { navigate?: (url
   await new OwV2Client({ baseUrl: BASE_URL, client: CLIENT_NAME }).signInWithOnlyWorlds({
     clientId: SIGN_IN_CLIENT_ID,
     redirectUri: SIGN_IN_REDIRECT_URI,
-    // Maps only reads a world, so the token it is given can read and nothing more:
-    // every write it could make is refused, revoking itself aside.
-    scope: 'world:read',
+    // No scope: the whole account's, since only such a token can make a world key. The board makes
+    // one, at the first change in a world the person owns or builds, to save maps there.
     storage,
     resume: resumeOf(resume),
     navigate: opts.navigate ?? ((url) => globalThis.location.replace(url)),

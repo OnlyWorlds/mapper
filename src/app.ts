@@ -6,7 +6,7 @@
 // world is read as the public reads it.
 import { detectKeyKind, ELEMENT_TYPES, OwApiError, type OwAccountWorld, type OwMe, type OwWorldMeta } from '@onlyworlds/sdk';
 import { mountWaymark } from '@onlyworlds/sdk/waymark';
-import { revokeToken, type SignedIn } from './auth/account';
+import { armKeyEnd, revokeKey, revokeToken, type SignedIn } from './auth/account';
 import { beginSignIn, canSignIn, resumeFrom, signInCallbackLine, type SignInOutcome } from './auth/signin';
 import { AddressWriter, backPlace, type Address, type EntryState } from './core/address';
 import { DEMOS } from './core/demos';
@@ -28,7 +28,9 @@ import type { ElementInfo, Row } from './core/types';
 import { plural, progressLine, type ReadStep } from './core/words';
 import { Api, asFailure, ENDED_LINE, failureWords, ReadFailure, ReadQueue } from './net/api';
 import { LostAnswer, WriteClient } from './net/write';
-import { BOARD_SIZE, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk } from './core/board';
+import { Minter } from './work/mint';
+import { revokeAfter, type Ending } from './work/ending';
+import { BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk } from './core/board';
 import { Board, type CreateAttempt, type MapResult } from './work/board';
 import { openHolds } from './net/holds';
 import { button, clear, h, isPhone, typeName } from './ui/dom';
@@ -98,7 +100,9 @@ const HOME: Address = { world: null, type: null, element: null, map: null, at: n
 const waitWords = (reader: Reader, n: number) =>
   reader === 'account' ? `OnlyWorlds asks for a pause between reads; reading again in ${n} s.` : `OnlyWorlds lets a visitor read 60 times a minute; reading again in ${n} s.`;
 
-const SIGN_IN_HINT = 'A signed-in reader only reads, and the mapper never makes keys. To place pins, paste a write key for the world. Your sign-in is kept in this page’s memory. It is removed when you sign out, and ends by itself after six hours. A reload asks you to sign in again.';
+const SIGN_IN_HINT = 'Signed in, the mapper reads your worlds, and can make a key to save maps in a world you own or build. It makes that key at your first change in the world, and removes it when you sign out. Your sign-in is kept in this page’s memory. It is removed when you sign out, and ends by itself before six hours are up. A reload asks you to sign in again.';
+/** The key's end: the board removed its key and the token, ten minutes before keel would end the token. */
+const KEY_END_LINE = 'Your sign-in ended, so the mapper signed you out. Sign in again to go on.';
 const KEY_HINT = 'Make a world key on onlyworlds.com, on the world’s page. A read key (ow_r_) reads. A write key (ow_w_) from a world’s owner or a co-builder can also place pins on its plan maps; it asks for a PIN where the world has one. The key stays in this page while it is open and is never stored: a reload asks for it again.';
 const PIN_OWNER_HINT = 'Leave it empty if the world has no PIN. If it has one, the mapper asks for it at the first save.';
 const PIN_PERSON_HINT = 'This is a co-builder’s key. Saving needs your own OnlyWorlds PIN, the one for your account.';
@@ -140,6 +144,12 @@ export class App {
   private leave = new AbortController();
   /** The sign-in: one account token, in this object's memory only. */
   private session: SignedIn | null = null;
+  /** The write keys this sign-in makes, one per world, at the first board act there. */
+  private minter: Minter | null = null;
+  /** The boards of this sign-in (any world it opened as a writer): they end with it. */
+  private boards = new Set<Board>();
+  /** A mint answered `pin_required`: this account has no PIN, so a co-builder's tools stay off for the sign-in. */
+  private pinRequired = false;
   /** The account's worlds, owned then joined, read once per sign-in. */
   private mine: OwAccountWorld[] | null = null;
   /** Every reader on the token, stopped together when the sign-in ends. */
@@ -335,7 +345,7 @@ export class App {
       const outcome = await callback;
       this.exchanging = false;
       if (outcome.ok) {
-        const s: SignedIn = { token: outcome.token, tokenId: outcome.tokenId, username: outcome.username, expiresAt: outcome.expiresAt };
+        const s: SignedIn = { token: outcome.token, tokenId: outcome.tokenId, username: outcome.username, expiresAt: outcome.expiresAt, signedInAt: Date.now() };
         // A token that arrives after the page started to leave is revoked on arrival.
         if (this.leaving) {
           void revokeToken(s);
@@ -366,14 +376,27 @@ export class App {
   private beginSession(s: SignedIn): void {
     this.session = s;
     this.mine = null;
-    // keel ends the token at its time; the page ends the sign-in then too, rather than wait for a 401.
-    const left = s.expiresAt ? Date.parse(s.expiresAt) - Date.now() : Number.NaN;
-    if (Number.isFinite(left) && left > 0 && left < 2 ** 31 - 1) this.expiry = setTimeout(() => this.endSession(ENDED_LINE), left);
+    this.pinRequired = false;
+    this.minter = new Minter({ session: s, onEnded: () => this.endSession(ENDED_LINE) });
+    // The key's end: a minted key outlives its token on keel, so ten minutes before the token's own end
+    // (or six hours from the sign-in, where keel named none) the key is revoked by its id, then the token.
+    this.expiry = armKeyEnd(s, () => this.keyEnd());
   }
 
-  /** Stop every read on the token, and forget the sign-in and everything read on it. */
-  private dropSession(): SignedIn | null {
+  /**
+   * Stop every read on the token, end this sign-in's boards (every act not yet sent is dropped with
+   * `line`, their keys and PINs too, and nothing more is sent on a key), and forget the sign-in and
+   * everything read on it. The mints and writes in flight finish on their own; the keys made are
+   * answered for their revokes (work/ending.ts), never forgotten here.
+   */
+  private dropSession(line: string = SIGN_IN_AGAIN_LINE): Ending | null {
     const s = this.session;
+    let dropped = 0;
+    const boards = [...this.boards];
+    for (const b of boards) dropped += b.end(line);
+    this.boards.clear();
+    const minter = this.minter;
+    this.minter = null;
     for (const api of this.onToken) api.close();
     this.onToken.clear();
     if (this.world?.reader === 'account') this.world = null;
@@ -381,32 +404,67 @@ export class App {
     this.expiry = null;
     this.session = null;
     this.mine = null;
+    this.pinRequired = false;
     this.homeMaps.clear();
     this.homeFind = '';
+    // A PIN refused for a sign-in's key: the next sign-in makes another key, so the list starts again.
+    for (const k of [...this.refusedPins.keys()]) if (k.startsWith('signin:')) this.refusedPins.delete(k);
     // The 3D pictures kept for an account or a key name what it read: they go with the sign-in.
     if (s) this.holds.clear();
-    return s;
+    return s ? { s, minter, boards, dropped } : null;
   }
 
   /**
-   * The sign-in ended (a 401 on the token, its time, a page back from the cache), said once: every
-   * read on the token stops; the home redraws as a stranger's in place; a page read on the token
-   * goes to the home; a public world's page stays where it is, and the line waits for the home.
+   * The sign-in ended (a 401 on the token, a page back from the cache), said once: every read on the
+   * token stops, and every board's key and PIN are dropped; the home redraws as a stranger's in place;
+   * a page read on the token goes to the home; a public world's page stays where it is, and the line
+   * waits for the home.
    */
   private endSession(line: string): void {
     if (!this.session) return;
     const a = this.writer.current();
     const onTokenPage = !!a.world && (this.mine === null || this.readerFor(a.world) === 'account');
-    this.dropSession();
-    this.notice = line;
+    const e = this.dropSession();
+    // The token works no more: its keys cannot be revoked with it, and nothing is minted after.
+    e?.minter?.close();
+    this.notice = e?.dropped ? `${line} ${droppedWords(e.dropped, 'ended')}` : line;
     if (!a.world) void this.route();
     else if (onTokenPage) this.go(HOME);
   }
 
-  /** The page is leaving: its token is revoked as it goes. */
+  /**
+   * The key's end, ten minutes before the token's: the boards end as at a sign-out, the key is revoked
+   * by its id once the write in flight is done, then the token, and the page says the sign-in ended.
+   */
+  private keyEnd(): void {
+    if (!this.session) return;
+    const a = this.writer.current();
+    const onTokenPage = !!a.world && (this.mine === null || this.readerFor(a.world) === 'account');
+    const e = this.dropSession();
+    if (!e) return;
+    void revokeAfter(e);
+    this.notice = e.dropped ? `${KEY_END_LINE} ${droppedWords(e.dropped, 'ended')}` : KEY_END_LINE;
+    if (!a.world) void this.route();
+    else if (onTokenPage) this.go(HOME);
+  }
+
+  /** The page is leaving: its token is revoked as it goes, and its keys by their ids. */
   pageHidden(): void {
     this.leaving = true;
-    if (this.session) void revokeToken(this.session);
+    this.revokeNow();
+  }
+
+  /**
+   * A page that leaves revokes its token at once, keepalive, nothing awaited, then each key this
+   * sign-in made by its id. Nothing here can wait for one to land before the next, so the token goes
+   * first, as it always has: a key whose own revoke arrives after it goes with the token on keel,
+   * unless another live tab of the mapper holds a token of this person's, which then takes it.
+   */
+  private revokeNow(): void {
+    const s = this.session;
+    if (!s) return;
+    void revokeToken(s);
+    for (const k of this.minter?.held() ?? []) void revokeKey(s, k.world, k.id);
   }
 
   /** The page is shown again. Back from the back/forward cache it holds a token it revoked, so it signs out. */
@@ -414,20 +472,25 @@ export class App {
     this.leaving = false;
     if (persisted && this.session) {
       // One more revoke costs a request and covers a hide that lost its own.
-      void revokeToken(this.session);
+      this.revokeNow();
       this.endSession(LEFT_LINE);
     }
   }
 
-  /** Sign out: the reads in flight stop first, then the token is removed, then the page says which happened. */
+  /**
+   * Sign out: the reads in flight stop and every act not yet sent is dropped; the mint and the write
+   * in flight finish (each bounded); then each key is revoked by its id, then the token; then the page
+   * says which happened.
+   */
   private async signOut(): Promise<void> {
-    const s = this.dropSession();
-    if (!s) return;
+    const e = this.dropSession(SIGN_IN_AGAIN_LINE);
+    if (!e) return;
     this.gen++;
     this.teardown();
     this.says('Signing out…');
-    const out = await revokeToken(s);
-    this.notice = out === 'revoked' ? SIGNED_OUT_LINE : UNCONFIRMED_LINE;
+    const out = await revokeAfter(e);
+    const line = out.token === 'revoked' ? SIGNED_OUT_LINE : UNCONFIRMED_LINE;
+    this.notice = e.dropped ? `${droppedWords(e.dropped, 'signed-out')} ${line}` : line;
     if (this.writer.current().world) this.go(HOME);
     else void this.route();
   }
@@ -548,7 +611,7 @@ export class App {
       : h('div', { class: 'account' }, signIn ?? h('span', { class: 'where-signin' }, 'Sign-in works on ', h('a', { href: 'https://maps.onlyworlds.com' }, 'maps.onlyworlds.com')));
     const head = h('header', { class: 'home-head' },
       h('h1', {}, 'OnlyWorlds mapper'),
-      h('p', { class: 'purpose' }, 'See a world’s maps. With a write key, place pins on one you own or build.'),
+      h('p', { class: 'purpose' }, 'See a world’s maps, and place pins on one you own or build.'),
       right);
     const home = h('div', { class: 'home column' }, head, said, going, this.howSignIn(), this.sortBar());
     if (s) home.append(this.mineSection(gen, signal));
@@ -1144,6 +1207,30 @@ export class App {
         },
       });
     }
+    // A signed-in writer (the owner, or a co-builder) gets the board too: its writes go through a client
+    // of their own on the world's queue, on a key the sign-in makes at the first act (one mint per world
+    // at a time). The owner's world PIN is asked at the first write that needs it; a co-builder's own
+    // account PIN before the first write.
+    const minter = this.minter;
+    if (reader === 'account' && account && minter && isSignedInWriter(account)) {
+      const q = api.sharedQueue;
+      const person = signedInPerson(account);
+      const client = new WriteClient({ key: { key: () => minter.key(id, q), forget: (kid) => minter.forget(id, kid) }, pin: null, queue: q, onWait: (n) => ws.onWait(n ? waitWords('account', n) : null) });
+      ws.board = new Board(client, ws, {
+        onMapMade: (row) => this.homeMaps.get(id)?.push(row),
+        refused: this.refusedFor(`signin:${id}`),
+        pin: null,
+        person,
+        askFirst: person,
+        off: person && this.pinRequired ? PIN_REQUIRED_LINE : null,
+        onOff: () => {
+          // The account has no PIN of its own: every co-builder board of this sign-in stays off.
+          if (person && this.minter === minter) this.pinRequired = true;
+          if (this.world === ws) void this.route();
+        },
+      });
+      this.boards.add(ws.board);
+    }
     // The Maps list the home read on the token is handed over: a press from the home reads it once.
     const held = reader === 'account' ? this.homeMaps.get(id) : undefined;
     if (held) {
@@ -1301,7 +1388,7 @@ export class App {
       this.keyNote && ws.reader === 'key' ? h('p', { class: 'note' }, this.keyNote) : null,
       status, countLine,
       h('section', { class: 'maps-part', 'aria-labelledby': 'maps-h' },
-        h('h2', { id: 'maps-h' }, 'Maps', mapsCount), ws.board ? this.newMap(ws, gen) : null, h('p', { class: 'hint part-words' }, 'Drawn or pictured by someone.'), list),
+        h('h2', { id: 'maps-h' }, 'Maps', mapsCount), ws.board && !ws.board.off ? this.newMap(ws, gen) : null, h('p', { class: 'hint part-words' }, 'Drawn or pictured by someone.'), list),
       // The saved layouts first, under the count; then, a line of its own, the press that draws one now.
       h('section', { class: 'layouts-part', 'aria-labelledby': 'layouts-h' },
         h('h2', { id: 'layouts-h' }, 'Layouts', layoutsCount), h('p', { class: 'hint part-words' }, 'Worked out from the world’s links.'), layoutList, this.layoutOffer(ws, () => keep(null))));
@@ -2042,6 +2129,7 @@ export class App {
       about.push(`The map ${ground.name} is placed ${where}. ${what}; its own pins are not drawn.`);
     }
     if (reading.pictureRefused) notes.push('This map names a picture that is not on a secure (https) address, so it is not drawn.');
+    if (!element && reading.kind === 'plan' && ws.board?.off) notes.push(ws.board.off);
     if (ws.reader !== 'public') notes.push('Elements marked hidden are drawn as pins without links, as the OnlyWorlds graph rules have it.');
 
     let pictureSize: { w: number; h: number } | null = null;
@@ -2066,7 +2154,8 @@ export class App {
     this.map = mv;
     if (header) mv.setExtra(header);
     // A board: a plan, on its own page (not an element's), for a writer.
-    const board = !element && reading.kind === 'plan' ? ws.board : null;
+    // Its tools off (a sign-in whose account has no PIN): read as any reader's, with the line that says why.
+    const board = !element && reading.kind === 'plan' && !ws.board?.off ? ws.board : null;
     let panel: BoardPanel | null = null;
     if (board) {
       board.open();
