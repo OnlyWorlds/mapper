@@ -2,8 +2,8 @@
 // dropped, nothing more sent on a key), then the mint and the write in flight are waited for, each
 // bounded by its time limit, then each key the sign-in made is revoked by its id, and the token last.
 // A token's revoke alone would hand its keys to another live tab of the mapper, so the keys go first.
-import { revokeKey, revokeToken, type RevokeOutcome, type SignedIn } from '../auth/account';
-import { TIME_LIMIT_MS } from '../net/api';
+import { REVOKE_LIMIT_MS, revokeKey, revokeToken, type RevokeOutcome, type SignedIn } from '../auth/account';
+import { BASE_URL, TIME_LIMIT_MS } from '../net/api';
 import type { Board } from './board';
 import type { Minter } from './mint';
 
@@ -28,8 +28,16 @@ export interface Revoked {
  * tab of the mapper signed in as this person, where they would stay live.
  */
 export function revokeLeaving(s: Pick<SignedIn, 'token' | 'tokenId'>, keys: readonly { world: string; id: string }[], opts: { fetchImpl?: typeof fetch } = {}): void {
-  for (const k of keys) void revokeKey(s, k.world, k.id, { fetchImpl: opts.fetchImpl });
-  void revokeToken(s, { fetchImpl: opts.fetchImpl });
+  const f = opts.fetchImpl ?? fetch;
+  // Each request is started here, by a plain call in this task: no async function, no await, no SDK
+  // call between the handler and the fetch. A browser that refuses a keepalive request that needs a
+  // preflight is asked once more without keepalive (that one may not outlive the page).
+  const send = (path: string) => {
+    const init: RequestInit = { method: 'DELETE', headers: { Authorization: `Bearer ${s.token}` }, credentials: 'omit', keepalive: true, signal: AbortSignal.timeout(REVOKE_LIMIT_MS) };
+    f(`${BASE_URL}${path}`, init).catch(() => f(`${BASE_URL}${path}`, { ...init, keepalive: false }).catch(() => undefined));
+  };
+  for (const k of keys) send(`/account/worlds/${encodeURIComponent(k.world)}/keys/${encodeURIComponent(k.id)}`);
+  if (s.tokenId) send(`/account/tokens/${encodeURIComponent(s.tokenId)}`);
 }
 
 /** The waits, then the keys by id, then the token. Answers what each revoke did. */
