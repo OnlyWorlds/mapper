@@ -411,7 +411,8 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
   // 4. Back to the world's maps: the made-up Map is in no list and no count.
   await page.locator('button.back').click();
   await page.waitForSelector('.map-row', { timeout: 10_000 }).catch(() => {});
-  await page.waitForTimeout(200);
+  // The focus is given a frame after the scroll settles: a phone's browser may give that frame late.
+  await waitUntil(page, () => document.activeElement?.matches('button.links3d-press') ?? false, null, 3000);
   check(`${vp} links3d Back gives the focus to Draw one now again`, await page.evaluate(() => document.activeElement?.matches('button.links3d-press') ?? false), await page.evaluate(() => document.activeElement?.className ?? null));
   const rows = await page.locator('.map-row .row-name').allInnerTexts();
   check(`${vp} links3d Back returns to the world's maps, which hold only the world's own`, (await where()) === `?world=${LW}` && JSON.stringify(rows) === '["Coast"]', `${await where()} ${JSON.stringify(rows)}`);
