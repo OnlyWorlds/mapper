@@ -28,7 +28,8 @@
 // LIVE_PLAYED=1 walks the same steps against the played keel (walk/keel.mjs: its account routes, a
 // played sign-in page and consent page) and this build (dist, or MAPPER_DIST) served as
 // https://maps.onlyworlds.com inside the browser, nothing reaching any server: the script's own check.
-//   LIVE_PLAYED=1 node walk/live-board-signin.mjs [chromium|firefox]
+//   LIVE_PLAYED=1 [LIVE_PLAYED_CONSENTED=1] node walk/live-board-signin.mjs [chromium|firefox]
+// (LIVE_PLAYED_CONSENTED=1: the played keel remembers an earlier consent, as keel does for `mapper`.)
 import { chromium, firefox } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { OwV2Client } from '@onlyworlds/sdk';
@@ -94,7 +95,8 @@ const keel = PLAYED
       cors: { 'access-control-allow-origin': PROD, 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' },
     })
   : null;
-const played = { loggedIn: false, consented: false, loginPages: 0, consentPages: 0 };
+// LIVE_PLAYED_CONSENTED=1: keel remembers an earlier consent for the entry, so no consent page comes.
+const played = { loggedIn: false, consented: process.env.LIVE_PLAYED_CONSENTED === '1', loginPages: 0, consentPages: 0 };
 
 /** One of the walk's own calls, on its token (`bearer`) or its key (`key`, with the PIN on a write). */
 async function direct(method, path, { bearer = null, key = null, body } = {}) {
@@ -360,6 +362,19 @@ try {
     }
     throw new Error(`sign-in ${n}: not back on the mapper after six pages`);
   }
+  /**
+   * After a round trip: the page signed in and its token recorded (the n-th), waited for; when not, why,
+   * in the page's own words (the home's line), never a secret.
+   */
+  async function signedInNow(n) {
+    const ok = await until(() => window.__mapper?.signedIn === true, null, 20_000);
+    const end = Date.now() + 10_000;
+    while (made.pageTokens.length < n && Date.now() < end) await sleep(100);
+    if (ok && made.pageTokens.length >= n) return { ok: true, why: '' };
+    const said = (await page.locator('.said').allTextContents().catch(() => [])).filter(Boolean).join(' | ');
+    return { ok: false, why: `signed in: ${ok}, tokens received: ${made.pageTokens.length}, at ${new URL(page.url()).pathname}, the page says: ${said || 'nothing'}` };
+  }
+
   /** From the signed-in home, the world's card, then (when named) one of its maps. */
   async function openWorld(mapId = null) {
     await page.waitForSelector(`.mine .world-card[data-world="${made.world}"] a.wc-link`, { timeout: 30_000 });
@@ -374,7 +389,9 @@ try {
   await page.goto(`${BASE}/`);
   await page.waitForSelector('.home-head', { timeout: 30_000 });
   const first = await signIn(1);
-  check('signed in through keel’s mapper entry', (await page.evaluate(() => window.__mapper.signedIn)) === true && made.pageTokens.length === 1, `sign-in page ${first.signInPage}, consent ${first.consent}`);
+  const in1 = await signedInNow(1);
+  // The consent page comes once per person: keel keeps the consent through the token's revoke and end.
+  check('signed in through keel’s mapper entry', in1.ok, `sign-in page ${first.signInPage}, consent page ${first.consent ? 'shown (1), Continue pressed' : 'not shown (0): an earlier consent is remembered'}${in1.ok ? '' : `; ${in1.why}`}`);
   await openWorld();
   check('the owner’s world offers New map, and no key is made before a change', (await page.locator('.new-map-open').count()) === 1 && made.pageKeys.length === 0);
 
@@ -449,7 +466,8 @@ try {
   await page.goto(`${BASE}/`);
   await page.waitForSelector('.home-head', { timeout: 30_000 });
   const second = await signIn(2);
-  check('signed in again, straight through (no sign-in page, no consent page)', second.signInPage === 0 && second.consent === 0 && made.pageTokens.length === 2, JSON.stringify(second));
+  const in2 = await signedInNow(2);
+  check('signed in again, straight through (no sign-in page, no consent page)', in2.ok && second.signInPage === 0 && second.consent === 0, `${JSON.stringify(second)}${in2.ok ? '' : `; ${in2.why}`}`);
   await openWorld(made.map);
   const again = Object.fromEntries((await pinsDrawn()).map((p) => [p.id.replace(/^pin:/, ''), [Math.round(p.x), Math.round(p.y)]]));
   check('the board as it was left: the same three Pins where they stood', JSON.stringify(Object.keys(again).sort()) === JSON.stringify(made.pins.slice().sort()) && made.pins.every((id) => JSON.stringify(again[id]) === JSON.stringify(asLeft[id])), JSON.stringify(again));
