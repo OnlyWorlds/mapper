@@ -453,7 +453,7 @@ for (const [vp, opts] of [
     const dark = await globe();
     await page.emulateMedia({ colorScheme: 'light' });
     check(`${vp} the globe says "Open with" beside it, its one name`, light?.word === 'Open with' && light.name === 'Open with', JSON.stringify(light));
-    if (!phone) {
+    {
       await page.locator('body').click({ position: { x: 2, y: 2 } });
       let onGlobe = false;
       for (let i = 0; i < 8 && !onGlobe; i++) {
@@ -1130,6 +1130,14 @@ for (const [vp, opts] of [
     await page.waitForSelector('.map-row');
     await page.waitForTimeout(400);
     const backAt = await page.evaluate((id) => { const b = [...document.querySelectorAll('.maps-part .map-row')].find((x) => x.dataset.map === id); return { rows: document.querySelectorAll('.maps-part .map-row').length, more: document.querySelectorAll('.maps-part .part-more').length, top: b ? Math.round(b.getBoundingClientRect().top) : null, y: Math.round(scrollY), focus: !!b && document.activeElement === b }; }, leftAt.id);
+    await page.goForward();
+    await page.waitForSelector('.mapview button.back');
+    await page.waitForTimeout(500);
+    await page.goBack();
+    await page.waitForSelector('.map-row');
+    await page.waitForTimeout(500);
+    const againAt = await page.evaluate((id) => { const b = [...document.querySelectorAll('.maps-part .map-row')].find((x) => x.dataset.map === id); return { rows: document.querySelectorAll('.maps-part .map-row').length, top: b ? Math.round(b.getBoundingClientRect().top) : null, focus: !!b && document.activeElement === b }; }, leftAt.id);
+    check(`${vp} Back, Forward, Back again: the list unfolded, the row where it stood and focused`, againAt.rows === S_MAPS && againAt.top !== null && Math.abs(againAt.top - leftAt.top) <= 4 && againAt.focus, JSON.stringify({ leftAt, againAt }));
     check(`${vp} Back from a map pressed far down the unfolded list (row ${leftAt.index + 1}) returns to the list unfolded, the row where it stood and focused`, backAt.rows === S_MAPS && backAt.more === 0 && backAt.top !== null && Math.abs(backAt.top - leftAt.top) <= 4 && backAt.focus, JSON.stringify({ leftAt, backAt }));
     // The place is used once. Put back, then the page scrolled to its top and reloaded: the browser's
     // place, never the kept row. Put back again, then left by the way home and Back: the page as it
@@ -1258,16 +1266,15 @@ for (const [vp, opts] of [
       await complete();
       await page.waitForTimeout(400);
       const ps = await mapper(() => window.__mapper.pins());
-      // The Pin nearest the middle of the window, whatever the recording's order of Pins.
-      const pts = await mapper((ids) => ids.map((id) => window.__mapper.screenOf(id)), ps.map((p) => p.id));
-      const mid = { x: w / 2, y: h / 2 };
-      const pp = pts.filter(Boolean).sort((a, b) => Math.hypot(a.x - mid.x, a.y - mid.y) - Math.hypot(b.x - mid.x, b.y - mid.y))[0];
+      const pp = await mapper((id) => window.__mapper.screenOf(id), ps[Math.floor(ps.length / 2)].id);
       await press(pp.x, pp.y);
       await page.waitForSelector('.card:not([hidden])');
       await page.waitForTimeout(400);
       c = await controls();
       v = await sight();
       check(`${vp} ${tag}: a pressed Pin's card covers no control, and the Pin is in sight`, ok(c, v), JSON.stringify({ c, v }));
+      const fitsCard = await page.evaluate(() => { const p = document.querySelector('.panel').getBoundingClientRect(); return { top: Math.round(p.top), bottom: Math.round(p.bottom), vh: innerHeight }; });
+      check(`${vp} ${tag}: a pressed Pin's card fits the window, scrolling inside`, fitsCard.top >= 0 && fitsCard.bottom <= fitsCard.vh, JSON.stringify(fitsCard));
       await snap(`width-${w}-card`);
     }
     // A turn (a phone) or a narrowed window (a desk), with the element view open and untouched.

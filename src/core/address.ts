@@ -100,8 +100,12 @@ export interface EntryState {
   map: string | null;
   /** How many entries this page pushed before this one: Back stays inside the page when it is above 0. */
   depth: number;
-  /** A world's page as it was left by a press: which parts were open, the row pressed, the scroll. */
-  place?: Place;
+  /**
+   * Written on the entry a world page's press opens (a map, the 3D layout): the world and where the
+   * person was on its page. Read when that entry is left by the history, so Back (and Back again after
+   * Forward) returns to the same place; an entry reached from anywhere else carries none.
+   */
+  back?: { world: string; place: Place };
 }
 
 /** Where a person was on a world's page when they pressed into a map: Back brings them there again. */
@@ -118,8 +122,11 @@ export interface Place {
   draw?: boolean;
 }
 
-function placeOf(v: unknown): Place | null {
-  const p = entry(v)?.place;
+/** The place a left entry carries back to `world`'s page, or null: only an entry a press on that page opened carries one. */
+export function backPlace(left: unknown, world: string): Place | null {
+  const b = entry(left)?.back;
+  if (!b || typeof b !== 'object' || b.world !== world) return null;
+  const p = b.place;
   if (!p || typeof p !== 'object' || !Array.isArray(p.open) || !Number.isFinite(p.y)) return null;
   return { open: p.open.filter((x): x is string => typeof x === 'string'), row: typeof p.row === 'string' ? p.row : null, y: p.y, top: Number.isFinite(p.top) ? p.top : null, draw: p.draw === true };
 }
@@ -177,38 +184,10 @@ export class AddressWriter {
     return entry(this.hist.state)?.depth ?? 0;
   }
 
-  /** The place kept on this entry when it was left by a press, or null. */
-  place(): Place | null {
-    return placeOf(this.hist.state);
-  }
-
-  /**
-   * Keep where the person is on this entry (a world's page), before a press leaves it: the entry's
-   * state only, the address unchanged, so Back returns to the same parts open and the same scroll.
-   */
-  keepPlace(place: Place): void {
-    const state: EntryState = { ...(entry(this.hist.state) ?? { mapper: 1, map: null, depth: 0 }), place };
-    try {
-      this.hist.replaceState(state, '');
-    } catch {
-      /* refused by the engine: Back opens the page as it first stood */
-    }
-  }
-
-  /**
-   * Drop the kept place from this entry: once it has been put back (it is used once), and when the
-   * page is left any other way than a row's press, so a later visit never puts back an old row.
-   */
-  clearPlace(): void {
+  /** This entry's state as the page wrote it, or null: kept by the page to know, at a Back, which entry was left. */
+  state(): EntryState | null {
     const e = entry(this.hist.state);
-    if (!e?.place) return;
-    const { place: _gone, ...rest } = e;
-    void _gone;
-    try {
-      this.hist.replaceState(rest, '');
-    } catch {
-      /* refused by the engine: the place stays, and is dropped at its next use */
-    }
+    return e ? { ...e } : null;
   }
 
   cancelPending(): void {
@@ -220,11 +199,14 @@ export class AddressWriter {
     return this.pending !== null;
   }
 
-  /** A press: a new entry. Any pending `at` is cancelled first; `at` never rides into the new entry. */
-  push(next: Address, shows: string | null = next.map): void {
+  /**
+   * A press: a new entry. Any pending `at` is cancelled first; `at` never rides into the new entry.
+   * `back`, from a world page's press, rides on the new entry for that page's place.
+   */
+  push(next: Address, shows: string | null = next.map, back?: EntryState['back']): void {
     this.cancelPending();
     const url = formatAddress({ ...next, at: next.at ?? null });
-    const state: EntryState = { mapper: 1, map: shows, depth: this.depth() + 1 };
+    const state: EntryState = { mapper: 1, map: shows, depth: this.depth() + 1, ...(back ? { back } : {}) };
     this.hist.pushState(state, '', url);
     this.log.push({ how: 'push', url });
   }
@@ -234,7 +216,7 @@ export class AddressWriter {
    * Map): kept on the entry's state, the address unchanged.
    */
   markShown(map: string | null): void {
-    const state: EntryState = { mapper: 1, map, depth: this.depth() };
+    const state: EntryState = { ...(entry(this.hist.state) ?? { mapper: 1, depth: this.depth() }), mapper: 1, map };
     try {
       this.hist.replaceState(state, '', formatAddress(this.current()));
     } catch {

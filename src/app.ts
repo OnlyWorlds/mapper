@@ -8,7 +8,7 @@ import { detectKeyKind, ELEMENT_TYPES, type OwAccountWorld, type OwWorldMeta } f
 import { mountWaymark } from '@onlyworlds/sdk/waymark';
 import { revokeToken, type SignedIn } from './auth/account';
 import { beginSignIn, canSignIn, resumeFrom, signInCallbackLine, type SignInOutcome } from './auth/signin';
-import { AddressWriter, type Address } from './core/address';
+import { AddressWriter, backPlace, type Address, type EntryState } from './core/address';
 import { DEMOS } from './core/demos';
 import { accountOrder, homeOrder, mostMapsOrder, smallPicture, mostMapsWords, nameOrder, roleWords, rungOf, worldCount, type HomeSort, type WorldCount } from './core/home';
 import { encodeHold, flatHold, holdKey, holdsFor, isPublicKey, keepHold, keyHash12, pageHolds, readHold, type HoldRead, type PageHolds, type Who } from './core/hold';
@@ -82,15 +82,6 @@ interface WorldState {
   onWait: (line: string | null) => void;
 }
 
-/** How this document was loaded: `reload`, `back_forward`, `navigate` (or `prerender`). */
-function navigationType(): string {
-  try {
-    return (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type ?? 'navigate';
-  } catch {
-    return 'navigate';
-  }
-}
-
 const HOME: Address = { world: null, type: null, element: null, map: null, at: null, measure: false };
 
 /** The line while a 429 is waited out: a visitor's budget, or the account's. */
@@ -153,6 +144,8 @@ export class App {
     root.append(this.page);
     window.addEventListener('popstate', () => {
       this.writer.cancelPending();
+      // The entry the history just left: a world page's place rides back on the entry its press opened.
+      this.left = this.shown;
       void this.route();
     });
   }
@@ -162,9 +155,15 @@ export class App {
     return this.session !== null;
   }
 
-  /** A press: a new entry, then the page follows it. */
-  go(next: Address, shows: string | null = next.map): void {
-    this.writer.push({ ...next, measure: this.writer.current().measure }, shows);
+  /** The state of the entry shown, kept so a Back knows which entry it left. */
+  private shown: EntryState | null = null;
+  /** The entry the last Back or Forward left; null after a press, a reload or a link. */
+  private left: EntryState | null = null;
+
+  /** A press: a new entry, then the page follows it. `back`: a world page's place, carried on the new entry. */
+  go(next: Address, shows: string | null = next.map, back?: EntryState['back']): void {
+    this.left = null;
+    this.writer.push({ ...next, measure: this.writer.current().measure }, shows, back);
     void this.route();
   }
 
@@ -337,13 +336,9 @@ export class App {
     }
   }
 
-  /** The document's first route: only it can be a reload's. */
-  private firstRoute = true;
-  private routed = 0;
-
   async route(): Promise<void> {
     if (this.exchanging) return;
-    if (this.routed++ > 0) this.firstRoute = false;
+    this.shown = this.writer.state();
     const gen = ++this.gen;
     const a = this.writer.current();
     this.teardown();
@@ -995,11 +990,10 @@ export class App {
    * home's path and rules: decoration, read lazily, and on any failure the quiet box stays, nothing
    * said; a plan keeps the box empty, so the rows stay level.
    */
-  private mapRow(ws: WorldState, r: MapReading, pressTo: Address, current = false, thumb = false, leaving?: (row: HTMLElement) => void): HTMLElement {
+  private mapRow(ws: WorldState, r: MapReading, pressTo: Address, current = false, thumb = false, leaving?: (row: HTMLElement) => EntryState['back']): HTMLElement {
     const count = ws.pinCounts ? ws.pinCounts.get(r.id) ?? 0 : null;
     const b: HTMLElement = button('', () => {
-      leaving?.(b);
-      this.go(pressTo);
+      this.go(pressTo, pressTo.map, leaving?.(b));
     }, { class: `row map-row${thumb ? ' with-thumb' : ''}`, 'aria-current': current ? 'true' : undefined, 'data-map': r.id });
     const text = [h('span', { class: 'row-name' }, r.name), h('span', { class: 'row-meta' }, [r.words, count !== null ? plural(count, 'pin') : null].filter(Boolean).join(' · '))];
     if (!thumb) b.append(...text);
@@ -1032,20 +1026,20 @@ export class App {
     // Layouts); its "All N" press opens the rest in place and stays open through the redraws that follow.
     const open = new Set<HTMLElement>();
     // Back from a map pressed here: the parts open as they were, the pressed row where it stood. The
-    // place is used once: taken off the entry as it is read, so leaving the page any other way (the
-    // way home, the globe's links, the address) and coming back never puts back an old row; and a
-    // reload of the page is the browser's to place, never the kept row's.
-    const place = this.firstRoute && navigationType() === 'reload' ? null : this.writer.place();
-    this.writer.clearPlace();
+    // place depends on where the person came from: it rides on the entry a press here opened, and is
+    // put back only when the history leaves that entry for this page (Back, or Back again after
+    // Forward). Come from the home, a reload or a link, the page stands as it first does.
+    const place = backPlace(this.left, ws.id);
+    this.left = null;
     if (place?.open.includes('maps')) open.add(list);
     if (place?.open.includes('layouts')) open.add(layoutList);
-    const keep = (row: HTMLElement | null) => this.writer.keepPlace({
+    const keep = (row: HTMLElement | null): EntryState['back'] => ({ world: ws.id, place: {
       open: [...open].map((ul) => (ul === list ? 'maps' : 'layouts')),
       row: row?.dataset.map ?? null,
       y: window.scrollY,
       top: row ? row.getBoundingClientRect().top : null,
       draw: !row,
-    });
+    } });
     const section = h('section', { class: 'intro world-page column' },
       h('p', { class: 'crumb' }, this.link('OnlyWorlds mapper', { ...HOME, sort: this.homeSort === 'maps' ? 'maps' : null })),
       this.worldHeading(ws),
@@ -1164,7 +1158,7 @@ export class App {
   private oldDropped = new Set<string>();
 
   /** The press on a world's page: offered only when the world fits the ceiling, else a line says why. */
-  private layoutOffer(ws: WorldState, leaving: () => void): HTMLElement {
+  private layoutOffer(ws: WorldState, leaving: () => EntryState['back']): HTMLElement {
     const plan = countPlan(ws.meta.counts?.types as Record<string, unknown> | undefined);
     const over = plan.total !== null && plan.total > COUNT_CEILING;
     // After the world's saved layouts: the press, then what it does in one line (or why it is not
@@ -1172,8 +1166,7 @@ export class App {
     const long = !over ? longWords3d(plan.total) : null;
     return h('div', { class: 'links3d-offer' },
       over ? null : button(OFFER_BUTTON, () => {
-        leaving();
-        this.go({ ...HOME, world: ws.id, layout: 'by-links-3d' }, null);
+        this.go({ ...HOME, world: ws.id, layout: 'by-links-3d' }, null, leaving());
       }, { class: 'links3d-press' }),
       h('p', { class: over ? 'note ceiling3d' : 'hint' }, over ? ceilingWords3d() : OFFER_WORDS),
       long ? h('p', { class: 'note long3d' }, long) : null);

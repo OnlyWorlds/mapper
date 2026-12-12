@@ -16,7 +16,7 @@ const OLD = 'The layout method has changed since the picture you last saw here, 
 const onFloor = (n) => `${n} ${n === 1 ? 'element links' : 'elements link'} to nothing here, so ${n === 1 ? 'it stands' : 'they stand'} beside the picture.`;
 const kept = (n) => `Kept the picture you last saw here; ${n} placed new.`;
 const CEILING = 'This world holds more than 10,000 elements you can see, too many for the mapper to lay out here.';
-const NO_PLATE = 'The world’s map was too large to use (more than 10,000 pins), so this picture has no plate: its pinned elements are laid out with the rest.';
+const NO_PLATE = 'This world has more than 10,000 pins, so its maps are not used: its pinned elements are laid out with the rest.';
 const EMPTY = 'Nothing to lay out for you here.';
 const STOPPED = 'Stopped. Nothing was drawn.';
 const HEAD = 'By links, in 3D (not saved)';
@@ -580,6 +580,15 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
   const leftAt = sent.length;
   await page.waitForTimeout(3500);
   check(`${vp} links3d Back while it reads returns to the maps, draws nothing and reads on no further`, (await where()) === `?world=${LW}` && (await page.evaluate(() => window.__mapper.scene)) === null && (await info()) === null && (await page.locator('.map-row').count()) === 1 && wholeReads(leftAt).length === 0, `${await where()} ${JSON.stringify(wholeReads(leftAt))}`);
+  if (phone) {
+    // The no-plate line over the picture, on a phone: every line still read whole.
+    await page.goto(`${base}/?world=${PINBIG}&layout=by-links-3d`);
+    await drawn();
+    const fitNp = await page.evaluate(() => [...document.querySelectorAll('.top .status, .top .extra')].filter((b) => b.getClientRects().length).map((b) => ({ box: b.className, sh: b.scrollHeight, ch: b.clientHeight })));
+    check(`${vp} links3d on a phone, with the no-plate line over the picture, every line fits whole`, (await statusText()).includes(NO_PLATE) && fitNp.length > 0 && fitNp.every((b) => b.sh <= b.ch + 1), JSON.stringify(fitNp));
+    await page.goto(`${base}/?world=${LW}`);
+    await page.waitForSelector('.links3d-offer button.links3d-press', { timeout: 20_000 });
+  }
   // The running page's own Back press, while it still reads.
   await page.locator('.links3d-offer button.links3d-press').click();
   await waitUntil(page, () => !!document.querySelector('.links3d button.back'), null, 10_000);

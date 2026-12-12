@@ -144,8 +144,9 @@ label { font-weight: 600; font-size: 0.95rem; }
 .zoom button { min-width: 2.4rem; background: var(--overlay); }
 .panel { position: absolute; top: 8px; right: 8px; bottom: 8px; width: min(22rem, 40vw); overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem 0.8rem; box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12); }
 .mapview.panel-open .zoom { right: calc(min(22rem, 40vw) + 16px); }
-/* A peek is one line: beside the map it is only as tall as that line. */
-.mapview.peeking .panel { bottom: auto; }
+/* A peek is one line: beside the map it is only as tall as that line, and never taller than the window
+   (a press over several Pins lists them all; the list scrolls inside). */
+.mapview.peeking .panel { bottom: auto; max-height: calc(100% - 16px); }
 /* The card never covers the bar's controls: beside an open card the top block keeps to the left. */
 .mapview.panel-open .top { right: calc(min(22rem, 40vw) + 16px); }
 .card-bar { display: flex; justify-content: flex-end; }

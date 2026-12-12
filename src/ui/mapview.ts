@@ -1191,7 +1191,8 @@ export class MapView implements ModeHost {
   private keepClear(): void {
     const s = this.scene;
     if (!s || (!this.camera && !this.is3d)) return;
-    const pin = [...this.selection].map((id) => s.byId.get(id)).find((it): it is PinItem => it?.kind === 'pin');
+    const pins = [...this.selection].map((id) => s.byId.get(id)).filter((it): it is PinItem => it?.kind === 'pin');
+    const pin = pins[0];
     if (!pin) return;
     const root = this.root.getBoundingClientRect();
     const top = this.els.head.getBoundingClientRect().bottom - root.top;
@@ -1202,20 +1203,31 @@ export class MapView implements ModeHost {
       if (p.top - root.top > this.view.h * 0.3) bottom = p.top - root.top;
       else right = p.left - root.left;
     }
+    // The zoom column (beside an open card, at its left) is kept off the selected Pins too.
+    const z = this.root.querySelector<HTMLElement>('.zoom')?.getBoundingClientRect();
+    const zoom = z && z.width > 0 ? [z.left - root.left, z.top - root.top, z.right - root.left, z.bottom - root.top] : null;
     if (bottom - top < 60 || right < 60) return;
     const tx = right / 2;
     const ty = (top + bottom) / 2;
     const m = 24;
+    const clear = (x: number, y: number) => x >= m && x <= right - m && y >= top + m && y <= bottom - m
+      && !(zoom && x >= zoom[0] - m && x <= zoom[2] + m && y >= zoom[1] - m && y <= zoom[3] + m);
     if (this.surface && this.is3d) {
       const sf = this.surface;
       const p = sf.project(pin.x, pin.y, pin.z);
-      if (p && p[0] >= m && p[0] <= right - m && p[1] >= top + m && p[1] <= bottom - m) return;
+      if (p && clear(p[0], p[1])) return;
       this.place3d(() => (p ? sf.nudge(pin.x, pin.y, pin.z, p[0], p[1], tx, ty) : sf.centreOn(pin.x, pin.y, pin.z)));
       return;
     }
     if (!this.camera) return;
-    const [sx, sy] = toScreen(this.camera, this.view, pin.x, pin.y);
-    if (sx >= m && sx <= right - m && sy >= top + m && sy <= bottom - m) return;
+    // Every selected Pin (a press over several selects them all): their box is kept in the free part,
+    // its middle on the free part's middle.
+    const pts = pins.map((p) => toScreen(this.camera!, this.view, p.x, p.y));
+    const x0 = Math.min(...pts.map((q) => q[0])), x1 = Math.max(...pts.map((q) => q[0]));
+    const y0 = Math.min(...pts.map((q) => q[1])), y1 = Math.max(...pts.map((q) => q[1]));
+    if (x0 >= m && x1 <= right - m && y0 >= top + m && y1 <= bottom - m && pts.every((q) => clear(q[0], q[1]))) return;
+    const sx = (x0 + x1) / 2;
+    const sy = (y0 + y1) / 2;
     this.camera = { ...this.camera, cx: this.camera.cx + (sx - tx) / this.camera.s, cy: this.camera.cy - (sy - ty) / this.camera.s };
     this.settled = true;
     this.scheduleRest(0);

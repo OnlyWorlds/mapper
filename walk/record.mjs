@@ -8,7 +8,7 @@
 // the worlds' own rows and pictures, and are recorded again whenever wanted).
 import { chromium } from '@playwright/test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { fixtureCounts } from './fixture-counts.mjs';
 import { serve } from './serve.mjs';
 import { keyOf, BLOOD_MERIDIAN as BM, MOPPETOPIA as M, SIKELIA as S, M_MAP, M_SPACE, M_LAYOUT, S_BIG, S_LAYOUT, M_ELEMENT, S_ELEMENT, AT } from './worlds.mjs';
@@ -105,15 +105,19 @@ await step('Blood Meridian list', async () => {
   await page.waitForFunction(() => !document.body.textContent.includes('Counting each map'));
 });
 void M_MAP;
-writeFileSync(`${OUT}/api.json`, JSON.stringify({ recorded: new Date().toISOString(), api, media }));
-console.log(`recorded ${Object.keys(api).length} answers and ${Object.keys(media).length} pictures`);
 await browser.close();
 await site.close();
-// The list built into the page must say what the recording says: a demo world whose maps changed is
-// written again (node walk/demos.mjs), so a stranger's card never says another count than its page.
+// Written under a name of its own first, and moved into place only when the list built into the page
+// says what the recording says: a demo world whose maps changed is written again (node
+// walk/demos.mjs), so a stranger's card never says another count than its page, and the walks never
+// play a recording that disagrees with it.
+const next = `${OUT}/api.next.json`;
+writeFileSync(next, JSON.stringify({ recorded: new Date().toISOString(), api, media }));
+console.log(`recorded ${Object.keys(api).length} answers and ${Object.keys(media).length} pictures`);
 const { mismatch } = await fixtureCounts({ api });
 if (mismatch.length) {
-  console.error(`The demo list built into the page does not match the recording:\n  ${mismatch.join('\n  ')}\nRun node walk/demos.mjs, build, and record again.`);
+  console.error(`The demo list built into the page does not match the recording, so it is not used (left in ${next}):\n  ${mismatch.join('\n  ')}\nRun node walk/demos.mjs, build, and record again.`);
   process.exit(1);
 }
-console.log('the demo list built into the page matches the recording');
+renameSync(next, `${OUT}/api.json`);
+console.log('the demo list built into the page matches the recording: it is the walks\' recording now');
