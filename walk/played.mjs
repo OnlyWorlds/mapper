@@ -5,7 +5,8 @@
 // OnlyWorlds and the home of worlds, played on the registered origin; its section `links3d` is
 // walk/links3d.mjs: the world laid out by its links in 3D, on played worlds of its own; its section
 // `look3d` is walk/look3d.mjs: the 3D view's icon look, its drawn widths read from the pixels; its
-// section `board` is walk/board.mjs: a plan placed by hand, against keel's write rules played.
+// section `board` is walk/board.mjs: a plan placed by hand, against keel's write rules played; its
+// section `board-signin` is walk/board-signin.mjs: the same board for a sign-in, on the key it makes.
 //   npm run build && node walk/played.mjs [chromium|firefox]
 // Screenshots go to .scratch/shots/. Exits 1 on any failed check. MAPPER_DIST serves another build
 // (a control built from an older commit), MAPPER_PORT another port, SECTIONS=9,12 only those.
@@ -16,6 +17,7 @@ import { colourStats, decodePng } from './png.mjs';
 import { fixtureCounts } from './fixture-counts.mjs';
 import { serve } from './serve.mjs';
 import { boardWalk } from './board.mjs';
+import { boardSigninWalk } from './board-signin.mjs';
 import { links3dWalk } from './links3d.mjs';
 import { look3dWalk } from './look3d.mjs';
 import { signinWalk } from './signin.mjs';
@@ -1446,6 +1448,9 @@ for (const [vp, opts] of [
 
   // board. A plan placed by hand on a pasted write key and its PIN, against keel's write rules played (walk/board.mjs).
   await section('board', () => boardWalk({ browser, which, vp, opts, check, base: site.url }));
+
+  // board-signin. The board for a signed-in owner or co-builder, on the key the sign-in makes (walk/board-signin.mjs).
+  await section('board-signin', () => boardSigninWalk({ browser, which, vp, opts, check, dist: DIST }));
 }
 
 clearTimeout(watchdog);
