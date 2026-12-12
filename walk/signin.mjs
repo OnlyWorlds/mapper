@@ -354,7 +354,7 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     // cover gives way to the world's initial in its ring.
     await page.waitForFunction(() => [...document.querySelectorAll('.home .wc-cover img')].every((i) => i.complete), null, { timeout: 10_000 }).catch(() => {});
     const covers = await page.$$eval('.demos .world-card', (cs) => cs.map((c) => `${(c.querySelector('.wc-cover img')?.getAttribute('src') ?? '-').replace('https://media.onlyworlds.com/cdn-cgi/image/width=480,format=auto/', '')}/${c.querySelector('.wc-maps')?.textContent ?? ''}`));
-    check(`${L}: each card leads with its small copy and says its maps and its layouts`, covers.join('|') === 'worlds/blood-meridian/itinerary-base-1849.webp/2 maps · 1 layout|worlds/moppetopia/maps/moppetopia-space-v2.webp/2 maps · 1 layout|worlds/sikelia/maps/sikelia-world-f9bd4f3e-ext500.webp/213 maps · 1 layout', covers.join('|'));
+    check(`${L}: each card leads with its small copy and says its maps and its layouts`, covers.join('|') === 'worlds/blood-meridian/itinerary-base-1849.webp/2 maps · 1 layout|worlds/moppetopia/maps/moppetopia-space-v2.webp/2 maps · 1 layout|worlds/sikelia/maps/sikelia-world-f9bd4f3e-ext500.webp/214 maps · 1 layout', covers.join('|'));
     check(`${L}: no map cards on the home`, (await page.locator('.map-card, .cards').count()) === 0);
     check(`${L}: nothing is read from OnlyWorlds`, keel.calls.length === 0, keel.calls.map((c) => c.path).join(', '));
     check(`${L}: no picture on the home but the covers' small copies`, (await page.locator('.home img').count()) === (await page.locator('.home .wc-cover img').count()));
@@ -539,8 +539,11 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     await plantHold(page, pubKey);
     const held = await holdKeys(page);
     check(`${L}: the world laid out in 3D as the account writes nothing of it to the device`, JSON.stringify(held) === JSON.stringify([pubKey]), JSON.stringify(held));
-    const said3d = await page.locator('.status').first().innerText();
-    check(`${L}: and says this page keeps the picture, not this device`, said3d.includes('this page keeps the picture still') && !said3d.includes('this device keeps'), said3d.slice(0, 300));
+    // Said under the List, with how the picture was made.
+    await page.click('.bar button[aria-controls="panel"]');
+    const said3d = (await page.locator('.maplist .about').count()) ? await page.locator('.maplist .about').innerText() : '';
+    await page.click('.bar button[aria-controls="panel"]');
+    check(`${L}: and says under the List that this page keeps the picture, not this device`, said3d.includes('This page keeps the picture while it is open') && !said3d.includes('This device keeps'), said3d.slice(0, 300));
     // Away and back in the same page: the account's picture is kept still.
     await to(`/?world=${SALT}`);
     await page.waitForSelector('.links3d-offer button.links3d-press', { timeout: 15_000 });

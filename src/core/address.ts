@@ -100,6 +100,26 @@ export interface EntryState {
   map: string | null;
   /** How many entries this page pushed before this one: Back stays inside the page when it is above 0. */
   depth: number;
+  /** A world's page as it was left by a press: which parts were open, the row pressed, the scroll. */
+  place?: Place;
+}
+
+/** Where a person was on a world's page when they pressed into a map: Back brings them there again. */
+export interface Place {
+  /** The parts unfolded past their first rows: `maps`, `layouts`. */
+  open: string[];
+  /** The map whose row was pressed, or null. */
+  row: string | null;
+  /** The page's scroll from the top, in CSS pixels. */
+  y: number;
+  /** The pressed row's top in the window, in CSS pixels, or null: Back stands the row there again. */
+  top?: number | null;
+}
+
+function placeOf(v: unknown): Place | null {
+  const p = entry(v)?.place;
+  if (!p || typeof p !== 'object' || !Array.isArray(p.open) || !Number.isFinite(p.y)) return null;
+  return { open: p.open.filter((x): x is string => typeof x === 'string'), row: typeof p.row === 'string' ? p.row : null, y: p.y, top: Number.isFinite(p.top) ? p.top : null };
 }
 
 export interface HistoryLike {
@@ -153,6 +173,24 @@ export class AddressWriter {
 
   depth(): number {
     return entry(this.hist.state)?.depth ?? 0;
+  }
+
+  /** The place kept on this entry when it was left by a press, or null. */
+  place(): Place | null {
+    return placeOf(this.hist.state);
+  }
+
+  /**
+   * Keep where the person is on this entry (a world's page), before a press leaves it: the entry's
+   * state only, the address unchanged, so Back returns to the same parts open and the same scroll.
+   */
+  keepPlace(place: Place): void {
+    const state: EntryState = { ...(entry(this.hist.state) ?? { mapper: 1, map: null, depth: 0 }), place };
+    try {
+      this.hist.replaceState(state, '');
+    } catch {
+      /* refused by the engine: Back opens the page as it first stood */
+    }
   }
 
   cancelPending(): void {

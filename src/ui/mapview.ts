@@ -49,6 +49,8 @@ export interface MapStatus {
   notes: string[];
   /** What a `by-kind` layout map does not place: its own line, never the map's failure (unplaced.ts's words). */
   count: { text: string; cls: string; retry?: () => void } | null;
+  /** How the picture was made, for a person who asks: said under the List, never over the map. */
+  about?: string[];
 }
 
 interface Stats {
@@ -1021,13 +1023,6 @@ export class MapView implements ModeHost {
     if (s) {
       const o = outLine(s);
       if (o) line(o, 'out');
-      // A size written as 0 or below is said as such: the file holds it, the drawing cannot use it.
-      const notAbove0 = [this.reading.width, this.reading.height].some((n) => n !== null && n <= 0);
-      const lead = notAbove0 ? 'This map\'s written size is not above 0' : 'This map has no written size';
-      if (s.frame.from === 'picture') line(`${lead}; it takes its picture's size.`);
-      else if (s.frame.from === 'points') line(`${lead}; its frame is measured from its points.`);
-      else if (s.frame.from === 'none' && notAbove0) line(`${lead}; it is drawn on a stand-in frame.`);
-      if (this.reading.depth !== null && s.zMax !== null && s.zMax > this.reading.depth) line(`Some points stand higher than the map's depth of ${this.reading.depth}; they are drawn where written.`);
     }
     for (const n of this.status.notes) line(n, 'note');
     const c = this.status.count;
@@ -1035,7 +1030,28 @@ export class MapView implements ModeHost {
       if (c.retry) box.append(h('p', { class: `${c.cls} unplaced`, role: 'alert' }, c.text + ' ', button('Try again', c.retry, { class: 'retry' })));
       else line(c.text, `${c.cls} unplaced`);
     }
+    this.renderAbout();
     this.layoutChanged();
+  }
+
+  /**
+   * How the picture was made, said under the List rather than over the map: the frame a map with no
+   * written size takes, points above its depth, and what the page hands in (`status.about`).
+   */
+  private aboutLines(): string[] {
+    const out: string[] = [];
+    const s = this.scene;
+    if (s) {
+      // A size written as 0 or below is said as such: the file holds it, the drawing cannot use it.
+      const notAbove0 = [this.reading.width, this.reading.height].some((n) => n !== null && n <= 0);
+      const lead = notAbove0 ? 'This map’s written size is not above 0' : 'This map has no written size';
+      if (s.frame.from === 'picture') out.push(`${lead}; it takes its picture’s size.`);
+      else if (s.frame.from === 'points') out.push(`${lead}; it is sized to fit its pins.`);
+      else if (s.frame.from === 'none' && notAbove0) out.push(`${lead}; it is drawn at a size of its own.`);
+      if (this.reading.depth !== null && s.zMax !== null && s.zMax > this.reading.depth) out.push(`Some pins stand higher than the map’s depth of ${this.reading.depth}; they are drawn where written.`);
+    }
+    out.push(...(this.status.about ?? []));
+    return out;
   }
 
   /** The overlays changed size (a status line, the element head's maps): keep the selection clear. */
@@ -1357,7 +1373,18 @@ export class MapView implements ModeHost {
       b.append(h('span', { class: 'row-name' }, r.name), h('span', { class: 'row-meta' }, r.where ? `${typeName(r.type)} · ${r.where}` : typeName(r.type)));
       ul.append(h('li', {}, b));
     }
-    box.append(ul);
+    box.append(ul, this.aboutBox);
+    this.renderAbout();
+  }
+
+  /** The List's last part: how the picture was made, redrawn alone so a status line never moves a focus in the List. */
+  private aboutBox: HTMLElement = h('div', { class: 'about' });
+
+  private renderAbout(): void {
+    const box = this.aboutBox;
+    clear(box);
+    const about = this.aboutLines();
+    if (about.length) box.append(h('h2', {}, this.unsaved ? 'About this picture' : 'About this map'), ...about.map((t) => h('p', { class: 'note' }, t)));
   }
 
   private toggleLines(): void {

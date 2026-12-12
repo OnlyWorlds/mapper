@@ -10,11 +10,11 @@ import { revokeToken, type SignedIn } from './auth/account';
 import { beginSignIn, canSignIn, resumeFrom, signInCallbackLine, type SignInOutcome } from './auth/signin';
 import { AddressWriter, type Address } from './core/address';
 import { DEMOS } from './core/demos';
-import { accountOrder, homeOrder, mostMapsOrder, smallPicture, mostMapsWords, nameOrder, roleWords, rungOf, worldCount, type HomeSort } from './core/home';
+import { accountOrder, homeOrder, mostMapsOrder, smallPicture, mostMapsWords, nameOrder, roleWords, rungOf, worldCount, type HomeSort, type WorldCount } from './core/home';
 import { encodeHold, flatHold, holdKey, holdsFor, isPublicKey, keepHold, keyHash12, pageHolds, readHold, type HoldRead, type PageHolds, type Who } from './core/hold';
 import { elementMapOrder, readMap, type MapReading } from './core/kinds';
 import {
-  AGAIN_BUTTON, CANCEL_BUTTON, ceilingWords3d, CHANGE_BARE_LINE, CHANGE_LINE, CHANGE_PAGE_LINE, EMPTY_LINE, FAILED_LINE, FRESH_LINE, HEAD, keptWords, KIND_WORDS, layingWords, LOST_LINE, MADE_UP_MAP,
+  AGAIN_BUTTON, CANCEL_BUTTON, ceilingWords3d, EMPTY_LINE, FAILED_LINE, HEAD, KEPT_DEVICE_LINE, KEPT_PAGE_LINE, keptWords, KIND_WORDS, longWords3d, layingWords, LOST_LINE, MADE_UP_MAP,
   type Links3dAnswer, madeUp, NO_PLATE_LINE, OLD_LINE, pictureFrom, NO_STORE_LINE, NOT_KEPT_LINE, OFFER_BUTTON, OFFER_WORDS, PIN_CEILING, readAtWords, readingWords, roundPoints, spaceOf,
   START_BUTTON, STOPPED_LINE, UNSAVED_LINE, floorWords3d,
 } from './core/links3d';
@@ -126,6 +126,8 @@ export class App {
   private onToken = new Set<Api>();
   /** The Maps lists the home read on the token, by world: handed to the world's page. */
   private homeMaps = new Map<string, Row[]>();
+  /** A public world's count from this tab's own reading of its maps: its demo card says it, not the built-in copy. */
+  private publicCounts = new Map<string, WorldCount>();
   /** The home's one queue: its rows are read one after another, never in a fan-out. */
   private homeQueue = new ReadQueue();
   /** A line the next home says once (signed out, the sign-in ended, a refused return). */
@@ -464,7 +466,9 @@ export class App {
     const shown = nameOrder(DEMOS.filter((d) => !mine.has(d.id)));
     const cards = shown.map((d) => {
       const c = worldCard({ id: d.id, name: d.name, role: d.words, button, link: (...kids) => this.linkTo({ ...HOME, world: d.id }, undefined, ...kids) });
-      c.setCount({ maps: d.maps, layouts: d.layouts, cover: d.cover });
+      // The list built into the page is a copy from the day it was written: once this tab has read
+      // the world's maps, its card says what the world's page said.
+      c.setCount(this.publicCounts.get(d.id) ?? { maps: d.maps, layouts: d.layouts, cover: d.cover });
       return c;
     });
     // One name, signed in or out.
@@ -963,6 +967,9 @@ export class App {
     const name = h('h1', { class: 'world-name' }, ws.meta.name || 'A world with no name');
     try {
       mountWaymark(name, { world: { id: ws.id, name: ws.meta.name || 'World' }, reader: waymarkReader(ws), tool: 'mapper', phone: isPhone() });
+      // The globe alone says nothing to a person who does not know it: its name, "Open with", stands
+      // beside it as text (the press's accessible name already, so it is not read twice).
+      name.querySelector('.ow-waymark__mark')?.append(h('span', { class: 'waymark-word', 'aria-hidden': 'true' }, 'Open with'));
     } catch {
       /* the name stands alone */
     }
@@ -974,9 +981,12 @@ export class App {
    * home's path and rules: decoration, read lazily, and on any failure the quiet box stays, nothing
    * said; a plan keeps the box empty, so the rows stay level.
    */
-  private mapRow(ws: WorldState, r: MapReading, pressTo: Address, current = false, thumb = false): HTMLElement {
+  private mapRow(ws: WorldState, r: MapReading, pressTo: Address, current = false, thumb = false, leaving?: (row: HTMLElement) => void): HTMLElement {
     const count = ws.pinCounts ? ws.pinCounts.get(r.id) ?? 0 : null;
-    const b = button('', () => this.go(pressTo), { class: `row map-row${thumb ? ' with-thumb' : ''}`, 'aria-current': current ? 'true' : undefined, 'data-map': r.id });
+    const b: HTMLElement = button('', () => {
+      leaving?.(b);
+      this.go(pressTo);
+    }, { class: `row map-row${thumb ? ' with-thumb' : ''}`, 'aria-current': current ? 'true' : undefined, 'data-map': r.id });
     const text = [h('span', { class: 'row-name' }, r.name), h('span', { class: 'row-meta' }, [r.words, count !== null ? plural(count, 'pin') : null].filter(Boolean).join(' · '))];
     if (!thumb) b.append(...text);
     else {
@@ -1004,6 +1014,19 @@ export class App {
     const layoutsCount = h('span', { class: 'part-count' });
     const countLine = h('p', { class: 'note' });
     countLine.hidden = true;
+    // A long part folds after its first rows, so the part below it is in reach (Sikelia: 214 maps above its
+    // Layouts); its "All N" press opens the rest in place and stays open through the redraws that follow.
+    const open = new Set<HTMLElement>();
+    // Back from a map pressed here: the parts open as they were, the pressed row where it stood.
+    const place = this.writer.place();
+    if (place?.open.includes('maps')) open.add(list);
+    if (place?.open.includes('layouts')) open.add(layoutList);
+    const keep = (row: HTMLElement | null) => this.writer.keepPlace({
+      open: [...open].map((ul) => (ul === list ? 'maps' : 'layouts')),
+      row: row?.dataset.map ?? null,
+      y: window.scrollY,
+      top: row ? row.getBoundingClientRect().top : null,
+    });
     const section = h('section', { class: 'intro world-page column' },
       h('p', { class: 'crumb' }, this.link('OnlyWorlds mapper', { ...HOME, sort: this.homeSort === 'maps' ? 'maps' : null })),
       this.worldHeading(ws),
@@ -1014,15 +1037,22 @@ export class App {
         h('h2', { id: 'maps-h' }, 'Maps', mapsCount), h('p', { class: 'hint part-words' }, 'Drawn or pictured by someone.'), list),
       // The saved layouts first, under the count; then, a line of its own, the press that draws one now.
       h('section', { class: 'layouts-part', 'aria-labelledby': 'layouts-h' },
-        h('h2', { id: 'layouts-h' }, 'Layouts', layoutsCount), h('p', { class: 'hint part-words' }, 'Worked out from the world’s links.'), layoutList, this.layoutOffer(ws)));
+        h('h2', { id: 'layouts-h' }, 'Layouts', layoutsCount), h('p', { class: 'hint part-words' }, 'Worked out from the world’s links.'), layoutList, this.layoutOffer(ws, () => keep(null))));
     this.page.append(section);
     ws.onWait = (l) => {
       clear(status);
       if (l) status.append(h('p', { class: 'wait' }, l));
     };
-    // A long part folds after its first rows, so the part below it is in reach (Sikelia: 213 maps above its
-    // Layouts); its "All N" press opens the rest in place and stays open through the redraws that follow.
-    const open = new Set<HTMLElement>();
+    /** Where the place was put back, until the person scrolls: a later redraw keeps the row there. */
+    let placed: number | null = null;
+    const putBack = () => {
+      if (!place || (placed !== null && window.scrollY !== placed)) return;
+      const row = place.row ? [...section.querySelectorAll<HTMLElement>('button.map-row')].find((b) => b.dataset.map === place.row) : null;
+      if (row && place.top !== null && place.top !== undefined) window.scrollTo(0, window.scrollY + row.getBoundingClientRect().top - place.top);
+      else window.scrollTo(0, place.y);
+      if (row && placed === null) row.focus({ preventScroll: true });
+      placed = window.scrollY;
+    };
     const draw = (focusAfter?: HTMLElement) => {
       // The keyboard's place, kept through the redraw: a row by its map, or a part's All press by its part.
       const active = document.activeElement;
@@ -1042,7 +1072,7 @@ export class App {
       ];
       for (const [ul, count, rs, none] of parts) {
         const shown = rs.length > PART_FOLD + 2 && !open.has(ul) ? rs.slice(0, PART_FOLD) : rs;
-        for (const r of shown) ul.append(this.mapRow(ws, r, { world: ws.id, map: r.id, element: null, type: null, at: null, measure: false }, false, ul === list));
+        for (const r of shown) ul.append(this.mapRow(ws, r, { world: ws.id, map: r.id, element: null, type: null, at: null, measure: false }, false, ul === list, keep));
         if (shown.length < rs.length) {
           const what = ul === list ? 'maps' : 'layouts';
           ul.append(h('li', { class: 'part-more' }, button(`All ${rs.length.toLocaleString('en-US')} ${what}`, () => { open.add(ul); draw(ul); }, { class: 'more' })));
@@ -1063,8 +1093,10 @@ export class App {
         else if (l) status.append(h('p', { class: 'progress' }, l));
       }, signal);
       if (!ok || gen !== this.gen) return;
+      if (ws.reader === 'public') this.publicCounts.set(ws.id, worldCount(ws.store.ofType('map')));
       clear(status);
       draw();
+      putBack();
       try {
         if (!ws.pinCounts && !ws.countsNote) {
           countLine.hidden = false;
@@ -1076,12 +1108,14 @@ export class App {
         countLine.hidden = false;
         clear(countLine);
         countLine.append(failureWords(asFailure(err), 'pins') + ' Pin counts are left out. ', button('Try again', () => void run(), { class: 'retry' }));
+        putBack();
         return;
       }
       if (gen !== this.gen) return;
       countLine.hidden = !ws.countsNote;
       countLine.textContent = ws.countsNote ?? '';
       draw();
+      putBack();
     };
     await run();
   }
@@ -1099,13 +1133,19 @@ export class App {
   private oldDropped = new Set<string>();
 
   /** The press on a world's page: offered only when the world fits the ceiling, else a line says why. */
-  private layoutOffer(ws: WorldState): HTMLElement {
+  private layoutOffer(ws: WorldState, leaving: () => void): HTMLElement {
     const plan = countPlan(ws.meta.counts?.types as Record<string, unknown> | undefined);
     const over = plan.total !== null && plan.total > COUNT_CEILING;
-    // After the world's saved layouts: the press, then what it does in one line (or why it is not offered).
+    // After the world's saved layouts: the press, then what it does in one line (or why it is not
+    // offered); a world large enough to keep a person waiting says so before the press.
+    const long = !over ? longWords3d(plan.total) : null;
     return h('div', { class: 'links3d-offer' },
-      over ? null : button(OFFER_BUTTON, () => this.go({ ...HOME, world: ws.id, layout: 'by-links-3d' }, null), { class: 'links3d-press' }),
-      h('p', { class: over ? 'note ceiling3d' : 'hint' }, over ? ceilingWords3d() : OFFER_WORDS));
+      over ? null : button(OFFER_BUTTON, () => {
+        leaving();
+        this.go({ ...HOME, world: ws.id, layout: 'by-links-3d' }, null);
+      }, { class: 'links3d-press' }),
+      h('p', { class: over ? 'note ceiling3d' : 'hint' }, over ? ceilingWords3d() : OFFER_WORDS),
+      long ? h('p', { class: 'note long3d' }, long) : null);
   }
 
   /** Who reads, for the hold's key: never the key itself. */
@@ -1132,14 +1172,18 @@ export class App {
       clear(this.page);
       this.page.className = 'page';
       const box = h('div', { class: 'status-page', 'aria-live': 'polite' });
-      this.page.append(h('section', { class: 'intro wide links3d' },
-        h('p', { class: 'crumb' }, this.link(ws.meta.name || 'The world', { ...HOME, world: ws.id })),
+      // The world page's column, so the press keeps its left edge; its way back is the map views' Back.
+      this.page.append(h('section', { class: 'intro world-page column links3d' },
+        h('p', { class: 'way-back' }, button('Back', back, { class: 'back' })),
         h('h1', {}, HEAD),
         this.readerNote(ws),
         h('p', { class: 'note' }, UNSAVED_LINE),
-        h('p', { class: 'note' }, CHANGE_BARE_LINE),
         box));
       return box;
+    };
+    const back = () => {
+      if (this.writer.depth() > 0) history.back();
+      else this.go({ ...HOME, world: ws.id });
     };
 
     const run = async (fromNothing: boolean): Promise<void> => {
@@ -1269,16 +1313,18 @@ export class App {
         const rounded = roundPoints(answer.points);
         const owed = !!key && this.oldDropped.has(key);
         const from = pictureFrom(answer, owed ? 'old' : hold.state);
-        // Where the picture is kept, said only where it is: the device's (the public's), this page's
-        // (an account's or a key's), or none when there is no storage (its own line says so).
-        const change = !key || hold.state === 'no-store' ? CHANGE_BARE_LINE : isPublicKey(key) ? CHANGE_LINE : CHANGE_PAGE_LINE;
-        const notes: string[] = [UNSAVED_LINE, change, readAtWords(new Date(readAt))];
-        if (pins === null) notes.push(NO_PLATE_LINE);
-        if (hold.state === 'no-store') notes.push(NO_STORE_LINE);
+        // Over the map, only what is not saved; how the picture was made and kept, under the List.
+        // Where it is kept is said only where it is: the device's (the public's), this page's (an
+        // account's or a key's), or nowhere when there is no storage (its own line says so).
+        const notes: string[] = [UNSAVED_LINE];
+        const keptLine = !key || hold.state === 'no-store' ? null : isPublicKey(key) ? KEPT_DEVICE_LINE : KEPT_PAGE_LINE;
+        const about: string[] = [readAtWords(new Date(readAt)), ...(keptLine ? [keptLine] : [])];
+        if (pins === null) about.push(NO_PLATE_LINE);
+        if (hold.state === 'no-store') about.push(NO_STORE_LINE);
         let buildMs: number;
         try {
-          const holdLine = from === 'kept' ? keptWords(answer.fresh) : from === 'old' ? OLD_LINE : from === 'lost' ? LOST_LINE : FRESH_LINE;
-          buildMs = this.drawLayout(ws, rows, answer, rounded, holdLine, notes, () => void run(true));
+          const holdLine = from === 'kept' ? keptWords(answer.fresh) : from === 'old' ? OLD_LINE : from === 'lost' ? LOST_LINE : null;
+          buildMs = this.drawLayout(ws, rows, answer, rounded, holdLine, notes, about, () => void run(true));
           if (from === 'old' && key) this.oldDropped.delete(key);
         } catch (err) {
           console.error(err);
@@ -1292,9 +1338,9 @@ export class App {
         if (key && store && hold.state !== 'no-store') {
           const kept = await keepHold(store, encodeHold(key, answer.ids, rounded, Date.now()));
           if (!kept && gen === this.gen && ctl === c && this.map) {
-            notes[notes.indexOf(change)] = CHANGE_BARE_LINE;
-            notes.push(NOT_KEPT_LINE);
-            this.map.setStatus({ progress: null, long: null, wait: null, failure: null, drawing: null, notes: [...notes], count: floorLine(answer) });
+            if (keptLine) about.splice(about.indexOf(keptLine), 1);
+            about.push(NOT_KEPT_LINE);
+            this.map.setStatus({ progress: null, long: null, wait: null, failure: null, drawing: null, notes: [...notes], count: floorLine(answer), about: [...about] });
           }
         }
       } catch (err) {
@@ -1323,7 +1369,7 @@ export class App {
    * no Markers, no Zones, no ground), through `readMap` and `build`. Nothing enters the world store,
    * so the world's maps list and its Pin counts never see it. Answers the builder's milliseconds.
    */
-  private drawLayout(ws: WorldState, rows: Row[], answer: Links3dAnswer, rounded: Float64Array, holdLine: string, notes: string[], again: () => void): number {
+  private drawLayout(ws: WorldState, rows: Row[], answer: Links3dAnswer, rounded: Float64Array, holdLine: string | null, notes: string[], about: string[], again: () => void): number {
     const ids = answer.ids;
     const byId = new Map<string, Row>();
     for (const r of rows) byId.set(r.id, r);
@@ -1365,9 +1411,10 @@ export class App {
     };
     const mv = new MapView(host, this.page, reading, null, { at: null, element: null, flat: this.writer.current().view === 'flat', unsaved: true });
     this.map = mv;
-    mv.setExtra(h('p', { class: 'held3d' }, holdLine, ' ', button(AGAIN_BUTTON, again, { class: 'again3d' })));
+    // Which picture this is, said only when it is not a fresh one; the press to draw a fresh one stays.
+    mv.setExtra(h('p', { class: 'held3d' }, ...(holdLine ? [holdLine, ' '] : []), button(AGAIN_BUTTON, again, { class: 'again3d' })));
     mv.setScene(scene);
-    mv.setStatus({ progress: null, long: null, wait: null, failure: null, drawing: null, notes: [...notes], count: floorLine(answer) });
+    mv.setStatus({ progress: null, long: null, wait: null, failure: null, drawing: null, notes: [...notes], count: floorLine(answer), about: [...about] });
     return scene.ms;
   }
 
@@ -1513,11 +1560,14 @@ export class App {
 
     const notes: string[] = [];
     if (reading.kind !== 'layout3d' && reading.depth !== null) notes.push(`This map has a depth of ${reading.depth}; it is drawn flat.`);
+    // The ground in one line over the map; where it is placed, under the List.
+    const about: string[] = [];
     if (ground) {
-      let where = reading.marginRead ? `at ${reading.groundOffset[0]}, ${reading.groundOffset[1]} (its margin, from the layout's own settings)` : 'at 0, 0 (the layout names no margin)';
-      if (reading.kind === 'layout3d') where += reading.groundZRead ? `, at height ${reading.groundZ} in 3D (from the layout's own settings)` : ', at height 0 in 3D (the layout names no ground height)';
-      const what = ground.picture ? 'its picture and zones are drawn under the pins' : 'it has no picture, so only its zones are drawn';
-      notes.push(`Drawn over its ground, the map ${ground.name}, placed ${where}: ${what}. The ground's own pins are not drawn.`);
+      notes.push(`Drawn over the map ${ground.name}.`);
+      let where = reading.marginRead ? `at ${reading.groundOffset[0]}, ${reading.groundOffset[1]}` : 'at 0, 0';
+      if (reading.kind === 'layout3d') where += `, at height ${reading.groundZRead ? reading.groundZ : 0} in 3D`;
+      const what = ground.picture ? 'Its picture and zones are drawn under the pins' : 'It has no picture, so only its zones are drawn';
+      about.push(`The map ${ground.name} is placed ${where}. ${what}; its own pins are not drawn.`);
     }
     if (reading.pictureRefused) notes.push('This map names a picture that is not on a secure (https) address, so it is not drawn.');
     if (ws.reader !== 'public') notes.push('Elements marked hidden are drawn as pins without links, as the OnlyWorlds graph rules have it.');
@@ -1550,7 +1600,7 @@ export class App {
       { name: 'zones', state: 'waiting', calls: 0 },
       { name: 'elements', state: 'waiting', calls: 0 },
     ];
-    const status: MapStatus = { progress: null, long: null, wait: null, failure: null, drawing: null, notes, count: null };
+    const status: MapStatus = { progress: null, long: null, wait: null, failure: null, drawing: null, notes, count: null, about };
     const push = () => {
       status.progress = progressLine(steps);
       if (gen === this.gen) mv.setStatus({ ...status });
@@ -1573,11 +1623,10 @@ export class App {
       }
       status.count = { text: COUNTING_WORDS, cls: 'progress' };
       push();
-      let calls = 0;
       const t0 = performance.now();
       const longTimer = window.setInterval(() => {
         if (gen !== this.gen || performance.now() - t0 <= 4000) return;
-        const text = `${COUNTING_WORDS} This takes a while: at most ${ONE_READ.toLocaleString('en-US')} rows a read, one read at a time (${plural(calls, 'read')} so far).`;
+        const text = `${COUNTING_WORDS} This takes a while.`;
         if (status.count?.text === text) return;
         status.count = { text, cls: 'progress' };
         push();
@@ -1585,9 +1634,7 @@ export class App {
       try {
         for (const type of plan.types) {
           if (ws.countRows.has(type)) continue;
-          const rows = await ws.api.all(type, undefined, () => {
-            calls++;
-          }, undefined, signal);
+          const rows = await ws.api.all(type, undefined, undefined, undefined, signal);
           ws.countRows.set(type, rows);
           ws.readAt ??= Date.now();
         }
@@ -1644,7 +1691,7 @@ export class App {
       const t0 = performance.now();
       const longTimer = window.setInterval(() => {
         if (performance.now() - t0 > 4000) {
-          status.long = `This read is taking a while: OnlyWorlds sends at most ${ONE_READ.toLocaleString('en-US')} rows a read, one read at a time (${plural(steps[i].calls, 'read')} so far).`;
+          status.long = 'This read is taking a while.';
           push();
         }
       }, 1000);

@@ -271,7 +271,7 @@ for (const [vp, opts] of [
       && (await page.locator(`.demos .world-card[data-world="${M}"] a`).count()) === 1
       && (await page.locator(`.demos .world-card[data-world="${M}"] a.wc-link`).getAttribute('href').catch(() => null)) === `/?world=${M}`);
     const lines = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.demos .world-card')].map((c) => [c.querySelector('.wc-name')?.textContent.replace(/\u2011/g, '-'), c.querySelector('.wc-maps')?.textContent])));
-    check(`${vp} each card's maps line counts its maps and its layouts apart`, lines.Moppetopia === '2 maps · 1 layout' && lines.Sikelia === '213 maps · 1 layout' && lines[BM] === '2 maps · 1 layout', JSON.stringify(lines));
+    check(`${vp} each card's maps line counts its maps and its layouts apart`, lines.Moppetopia === '2 maps · 1 layout' && lines.Sikelia === '214 maps · 1 layout' && lines[BM] === '2 maps · 1 layout', JSON.stringify(lines));
     check(`${vp} Sign in is offered only on the registered origin`, (await page.getByRole('button', { name: 'Sign in with OnlyWorlds' }).count()) === 0 && (await page.locator('#world-id').count()) === 1);
     const signWhere = await page.evaluate(() => ({ right: document.querySelector('.home-head .account')?.textContent ?? null, href: document.querySelector('.home-head .account a')?.getAttribute('href') ?? null, how: document.querySelector('.home > details.how > summary')?.textContent ?? null, howAfterHead: !!document.querySelector('.home-head ~ details.how') }));
     check(`${vp} off it, the head still says where sign-in works (sign-in, the noun; the address a link), and How sign-in works stands under it`, signWhere.right === 'Sign-in works on maps.onlyworlds.com' && signWhere.href === 'https://maps.onlyworlds.com' && signWhere.how === 'How sign-in works' && signWhere.howAfterHead, JSON.stringify(signWhere));
@@ -381,6 +381,73 @@ for (const [vp, opts] of [
     check(`${vp} A to Z again restores the order and drops sort from the address`, (await names()) === AZ && (await where()) === '', `${await names()} at ${await where()}`);
   });
 
+  // count. A world's card and its page say one count: once this tab has read the world's maps, the
+  // card says what the page said (here a map more than the list built into the page holds).
+  await section('count', async () => {
+    const k = `/api/v2/map/?limit=1000&world=${M}`;
+    const rows = JSON.parse(fx.api[k].body).data;
+    faults.push({ match: k, answer: page1([...rows, { ...rows[0], id: '0695db52-5433-7332-8000-0000000000aa', name: 'A map added since' }]) });
+    await page.goto(`${site.url}/?world=${M}`);
+    await page.waitForSelector('.map-row');
+    await page.waitForFunction(() => !!document.querySelector('#maps-h .part-count')?.textContent.trim(), null, { timeout: 15_000 }).catch(() => {});
+    const onPage = (await page.locator('#maps-h .part-count').innerText()).trim();
+    await page.click('.crumb a');
+    await page.waitForSelector('.demos .world-card');
+    const onCard = await page.locator(`.demos .world-card[data-world="${M}"] .wc-maps`).innerText();
+    check(`${vp} a world's card says the count its page read (page: Maps ${onPage}), not the copy built into the page`, onPage === '3' && onCard === '3 maps · 1 layout', JSON.stringify({ onPage, onCard }));
+  });
+
+  // look. The page's own look: its colour for each scheme, the card's hidden letter, one link look and
+  // one focus look, the globe's word and its contrast.
+  await section('look', async () => {
+    await page.goto(`${site.url}/`);
+    await page.waitForSelector('.demos .world-card');
+    const metas = await page.evaluate(() => [...document.querySelectorAll('meta[name="theme-color"]')].map((m) => `${m.getAttribute('media') ?? ''}=${m.getAttribute('content')}`));
+    check(`${vp} the page tells a phone's browser its colour in each scheme, dark in dark`, metas.length === 2 && metas.includes('(prefers-color-scheme: light)=#eceae4') && metas.includes('(prefers-color-scheme: dark)=#131417'), JSON.stringify(metas));
+    const named = await page.locator(`.demos .world-card[data-world="${S}"] a.wc-link`).ariaSnapshot();
+    check(`${vp} a card's letter under its picture is hidden from screen readers and from the link's name`, /link "Sikelia a large one/.test(named) && (await page.locator(`.demos .world-card[data-world="${S}"] .wc-cover`).getAttribute('aria-hidden')) === 'true', named.split('\n')[0]);
+    const look = (sel) => page.evaluate((q) => { const e = document.querySelector(q); if (!e) return null; const c = getComputedStyle(e); return { line: c.textDecorationLine, colour: c.color, outline: `${c.outlineStyle} ${c.outlineWidth} ${c.outlineColor}` }; }, sel);
+    const restHow = await look('.how summary');
+    check(`${vp} "How sign-in works" is underlined at rest, as every link is`, restHow?.line === 'underline' && (await look('.home-head .account a'))?.line === 'underline', JSON.stringify(restHow));
+    if (!phone) {
+      await page.hover('.how summary');
+      const hoverHow = await look('.how summary');
+      await page.hover('.home-head .account a');
+      const restLink = await look('.how summary');
+      const hoverLink = await look('.home-head .account a');
+      check(`${vp} a link and "How sign-in works" take a darker colour under the pointer`, hoverHow?.colour === 'rgb(10, 90, 110)' && restLink?.colour === 'rgb(14, 116, 144)' && hoverLink?.colour === 'rgb(10, 90, 110)', JSON.stringify({ hoverHow, restLink, hoverLink }));
+      await page.mouse.move(0, 0);
+      await page.locator('body').click({ position: { x: 2, y: 2 } });
+      let onHow = false;
+      for (let i = 0; i < 10 && !onHow; i++) {
+        await page.keyboard.press('Tab');
+        onHow = await page.evaluate(() => document.activeElement?.matches('.how summary') ?? false);
+      }
+      const focusHow = await look('.how summary');
+      check(`${vp} "How sign-in works" takes the same 2 px teal focus outline as every press and link`, onHow && focusHow?.outline === 'solid 2px rgb(14, 116, 144)', JSON.stringify(focusHow));
+    }
+    // The globe beside a world's name: its word, and its ink at 3:1 or more on the ground in both schemes.
+    const globe = async () => page.evaluate(() => {
+      const m = document.querySelector('.world-name .ow-waymark__mark');
+      if (!m) return null;
+      const rgb = (t) => t.match(/[\d.]+/g).slice(0, 3).map(Number);
+      const lum = (c) => { const v = c.map((x) => x / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+      const a = lum(rgb(getComputedStyle(m).color));
+      const b = lum(rgb(getComputedStyle(document.body).backgroundColor));
+      const word = m.querySelector('.waymark-word');
+      return { word: word && word.getClientRects().length ? word.textContent : null, name: m.getAttribute('aria-label'), colour: getComputedStyle(m).color, ratio: Math.round((100 * (Math.max(a, b) + 0.05)) / (Math.min(a, b) + 0.05)) / 100 };
+    });
+    await page.goto(`${site.url}/?world=${M}`);
+    await page.waitForSelector('.world-name .ow-waymark__mark');
+    const light = await globe();
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForTimeout(100);
+    const dark = await globe();
+    await page.emulateMedia({ colorScheme: 'light' });
+    check(`${vp} the globe says "Open with" beside it, its one name`, light?.word === 'Open with' && light.name === 'Open with', JSON.stringify(light));
+    check(`${vp} the globe's ink is 3:1 or more on the ground: a darker cyan in light, the brand's in dark`, light?.ratio >= 3 && dark?.ratio >= 3 && dark.colour === 'rgb(55, 193, 240)', JSON.stringify({ light, dark }));
+  });
+
   // callback. The host's rule for the callback, read on the walk's server, which answers as the
   // host does: the mapper's page at /signin/callback, never cached, no Referer; any other unknown
   // path the 404 page, never the app.
@@ -450,9 +517,9 @@ for (const [vp, opts] of [
     const press3d = await page.evaluate(() => {
       const b = document.querySelector('button.links3d-press');
       const list = document.querySelector('.layouts-part ul.layouts');
-      return { inLayouts: !!b?.closest('.layouts-part'), after: !!b && !!list && !!(b.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_PRECEDING), inList: !!b?.closest('ul'), text: b?.textContent ?? null, note: b?.parentElement?.querySelector('p')?.textContent ?? null, n: document.querySelectorAll('button.links3d-press').length };
+      return { inLayouts: !!b?.closest('.layouts-part'), after: !!b && !!list && !!(b.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_PRECEDING), inList: !!b?.closest('ul'), text: b?.textContent ?? null, note: b?.parentElement?.querySelector('p')?.textContent ?? null, n: document.querySelectorAll('button.links3d-press').length, long: document.querySelector('.links3d-offer .long3d')?.textContent ?? null };
     });
-    check(`${vp} Layouts lists its saved layouts first, then "Draw one now (not saved)" on a line of its own, with its one-line note`, press3d.inLayouts && press3d.after && !press3d.inList && press3d.n === 1 && press3d.text === 'Draw one now (not saved)' && press3d.note === 'In 3D, from the elements you can see; the mapper writes nothing to the world.', JSON.stringify(press3d));
+    check(`${vp} Layouts lists its saved layouts first, then "Draw one now" on a line of its own, with its one-line note and no word of a wait (181 elements)`, press3d.inLayouts && press3d.after && !press3d.inList && press3d.n === 1 && press3d.text === 'Draw one now' && press3d.long === null && press3d.note === 'In 3D, from the elements you can see; the mapper writes nothing to the world.', JSON.stringify(press3d));
     // A picture map's row starts with its small copy, the home's path; a layout's row has none.
     await page.waitForFunction(() => [...document.querySelectorAll('.maps-part .row-thumb img')].every((i) => i.complete), null, { timeout: 15_000 }).catch(() => {});
     const thumbs = await page.evaluate(() => ({
@@ -569,7 +636,13 @@ for (const [vp, opts] of [
     check(`${vp} the layout map draws its lines`, (await mapper(() => window.__mapper.linesShown)) === true && lay.counts.lines === 415 && lay.counts.pins === 170, JSON.stringify(lay.counts));
     await page.waitForFunction(() => window.__mapper.view3d?.state === 'on', null, { timeout: 30_000 });
     const status = await page.textContent('.status');
-    check(`${vp} the layout opens in 3D and names its ground and its height`, status.includes('In 3D:') && status.includes('Drawn over its ground, the map Moppetopia Space Map') && status.includes('its picture and zones are drawn under the pins') && status.includes('at height 750 in 3D'), status.slice(0, 400));
+    check(`${vp} the layout opens in 3D and names its ground in one line`, status.includes('In 3D:') && status.includes('Drawn over the map Moppetopia Space Map.') && !/margin|settings|placed at|own pins/.test(status), status.slice(0, 400));
+    await page.click('.bar button[aria-controls="panel"]');
+    const about5 = (await page.locator('.maplist .about').count()) ? await page.locator('.maplist .about').innerText() : '';
+    await page.click('.bar button[aria-controls="panel"]');
+    check(`${vp} where the ground is placed, and its height, are said under the List`, about5.includes('About this map') && about5.includes('The map Moppetopia Space Map is placed at 0, 0, at height 750 in 3D.'), about5.slice(0, 300));
+    const fits5 = await page.evaluate(() => { const b = document.querySelector('.top .status'); return b ? { sh: b.scrollHeight, ch: b.clientHeight } : null; });
+    check(`${vp} every line over the layout is read whole, none cut at the box's edge`, !!fits5 && fits5.sh <= fits5.ch + 1, JSON.stringify(fits5));
     check(`${vp} no buttons for lines on a layout`, (await page.locator('button:has-text("Show links")').count()) === 0);
     await page.waitForTimeout(300);
     await snap('layout');
@@ -1023,7 +1096,12 @@ for (const [vp, opts] of [
     const opened = await page.evaluate(() => ({ rows: document.querySelectorAll('.map-row').length, more: document.querySelectorAll('.part-more').length, focus: document.activeElement?.closest('li') === document.querySelectorAll('.maps-part .rows > li')[12] }));
     check(`${vp} All 213 maps opens the rest in place, the focus on the thirteenth`, opened.rows === 214 && opened.more === 0 && opened.focus, JSON.stringify(opened));
     check(`${vp} Sikelia's list leaves the pin counts out and says so in a person's words`, (await page.locator('.map-row').count()) === 214 && (await page.textContent('main')).includes('Pin counts are left out for a world this large.'));
-    await page.click('.map-row:has(.row-name:text-is("Sikelia"))');
+    const long9 = await page.evaluate(() => document.querySelector('.links3d-offer .long3d')?.textContent ?? null);
+    check(`${vp} Sikelia's press says before it is pressed that drawing its 8,899 elements takes a while`, long9 === 'This world has 8,899 elements you can see: drawing them can take a minute or more.', String(long9));
+    const farRow = page.locator('.maps-part .map-row:has(.row-name:text-is("Sikelia"))');
+    await farRow.scrollIntoViewIfNeeded();
+    const leftAt = await farRow.evaluate((b) => ({ id: b.dataset.map, index: [...document.querySelectorAll('.maps-part .map-row')].indexOf(b), top: Math.round(b.getBoundingClientRect().top), y: Math.round(scrollY) }));
+    await farRow.click();
     await complete();
     await page.waitForFunction(() => !document.querySelector('.status')?.textContent.includes('is being'), null, { timeout: 60_000 });
     const big = await mapper(() => window.__mapper.scene);
@@ -1031,6 +1109,10 @@ for (const [vp, opts] of [
     await page.waitForTimeout(500);
     await snap('sikelia');
     await page.click('button.back');
+    await page.waitForSelector('.map-row');
+    await page.waitForTimeout(400);
+    const backAt = await page.evaluate((id) => { const b = [...document.querySelectorAll('.maps-part .map-row')].find((x) => x.dataset.map === id); return { rows: document.querySelectorAll('.maps-part .map-row').length, more: document.querySelectorAll('.maps-part .part-more').length, top: b ? Math.round(b.getBoundingClientRect().top) : null, y: Math.round(scrollY), focus: !!b && document.activeElement === b }; }, leftAt.id);
+    check(`${vp} Back from a map pressed far down the unfolded list (row ${leftAt.index + 1}) returns to the list unfolded, the row where it stood and focused`, backAt.rows === 213 && backAt.more === 0 && backAt.top !== null && Math.abs(backAt.top - leftAt.top) <= 4 && backAt.focus, JSON.stringify({ leftAt, backAt }));
     await page.click('.map-row:has(.row-name:text-is("Sikelia: layout"))');
     await complete();
     await page.waitForFunction(() => !document.querySelector('.status')?.textContent.includes('is being'), null, { timeout: 60_000 });

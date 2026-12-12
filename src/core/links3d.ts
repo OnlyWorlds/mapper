@@ -127,17 +127,15 @@ export function madeUp(ids: readonly string[], rounded: ArrayLike<number>, typeO
 
 /** The page's head, and the made-up Map's name. */
 export const HEAD = 'By links, in 3D (not saved)';
-/** The bar's kind word on this view. */
-export const KIND_WORDS = 'a layout · 3D · not saved';
-export const OFFER_BUTTON = 'Draw one now (not saved)';
+/** The bar's kind word on this view: "not saved" is said once, in the title. */
+export const KIND_WORDS = 'a layout · 3D';
+export const OFFER_BUTTON = 'Draw one now';
 export const OFFER_WORDS = 'In 3D, from the elements you can see; the mapper writes nothing to the world.';
-export const UNSAVED_LINE = 'Not saved: the mapper writes nothing. Atlas saves a layout.';
-export const CHANGE_LINE = 'The method is not final; this device keeps the picture still meanwhile.';
-/** An account's or a key's picture is kept in the page's memory only. */
-export const CHANGE_PAGE_LINE = 'The method is not final; this page keeps the picture still meanwhile.';
-/** Said where the picture is not kept (no storage, or the write failed): its own line says so. */
-export const CHANGE_BARE_LINE = 'The method is not final.';
-export const FRESH_LINE = 'Laid out from nothing.';
+export const UNSAVED_LINE = 'To keep a layout, save one in Atlas.';
+/** Under the List: a public world's picture is kept on this device. */
+export const KEPT_DEVICE_LINE = 'This device keeps the picture, so the next press draws it the same and places only what is new.';
+/** Under the List: an account's or a key's picture is kept in the page's memory only. */
+export const KEPT_PAGE_LINE = 'This page keeps the picture while it is open, so the next press draws it the same and places only what is new.';
 export const AGAIN_BUTTON = 'Lay out again from nothing';
 export const LOST_LINE = 'No kept picture could be used, so this one was laid out from nothing.';
 /** A picture kept by an earlier version of the method: dropped, said once. */
@@ -159,7 +157,7 @@ export const START_BUTTON = 'Lay out';
 export function floorWords3d(n: number): string | null {
   if (n <= 0) return null;
   const one = n === 1;
-  return `${n.toLocaleString('en-US')} ${one ? 'element' : 'elements'} you can see ${one ? 'links' : 'link'} to no other and ${one ? 'is' : 'are'} on no plate, so ${one ? 'it stands' : 'they stand'} on the floor beside the picture.`;
+  return `${n.toLocaleString('en-US')} ${one ? 'element links' : 'elements link'} to nothing here, so ${one ? 'it stands' : 'they stand'} beside the picture.`;
 }
 
 /** The line under the picture: which picture it drew. */
@@ -170,6 +168,19 @@ export function keptWords(fresh: number): string {
 /** Above the ceiling: said where the press would be, and on the page itself for a shared link. */
 export function ceilingWords3d(): string {
   return `This world holds more than ${COUNT_CEILING.toLocaleString('en-US')} elements you can see, too many for the mapper to lay out here.`;
+}
+
+/** From this many served elements the press says, before it is pressed, that drawing takes a while. */
+export const LONG_AT = 5_000;
+
+/**
+ * Said under the press for a world of LONG_AT elements or more (the served total of the types the
+ * press reads), only what was measured: Sikelia's 8,901 took 75 to 92 s from press to picture on one
+ * run and 15 s on another; laid out alone, parts of its rows of up to 4,000 took 2 s or less, 6,000 took 17 s.
+ */
+export function longWords3d(total: number | null): string | null {
+  if (total === null || total < LONG_AT) return null;
+  return `This world has ${total.toLocaleString('en-US')} elements you can see: drawing them can take a minute or more.`;
 }
 
 /** When this tab read the world: a press uses that reading, a reload reads again. */

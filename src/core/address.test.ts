@@ -130,6 +130,32 @@ describe('the home’s sort in the address', () => {
   });
 });
 
+describe('a world page’s place, kept for Back', () => {
+  it('is kept on the entry a press leaves, not in the address, and not carried into the new entry', () => {
+    const h = new FakeHistory(`?world=${W}`);
+    const w = new AddressWriter(h, () => h.url);
+    expect(w.place()).toBeNull();
+    w.keepPlace({ open: ['maps'], row: M1, y: 4781, top: 200 });
+    expect(h.url).toBe(`?world=${W}`);
+    expect(h.entries).toHaveLength(1);
+    w.push({ ...w.current(), map: M1 });
+    expect(w.place()).toBeNull();
+    expect(w.depth()).toBe(1);
+    h.back();
+    expect(w.place()).toEqual({ open: ['maps'], row: M1, y: 4781, top: 200 });
+    expect(w.depth()).toBe(0);
+  });
+
+  it('reads a malformed place as none', () => {
+    const h = new FakeHistory(`?world=${W}`);
+    const w = new AddressWriter(h, () => h.url);
+    h.replaceState({ mapper: 1, map: null, depth: 0, place: { open: 'maps', row: 3, y: 'x' } }, '');
+    expect(w.place()).toBeNull();
+    h.replaceState({ mapper: 1, map: null, depth: 0, place: { open: ['maps', 7], row: 3, y: 10 } }, '');
+    expect(w.place()).toEqual({ open: ['maps'], row: null, y: 10, top: null });
+  });
+});
+
 describe('the address writer', () => {
   it('pushes a Map on a press, so Back returns to the list', () => {
     const { h, w } = setup();
