@@ -99,11 +99,11 @@ describe('Place without a drag', () => {
   it('steps right by a Pin’s diameter until it covers no other', () => {
     expect(placeSpot({ x: 1000, y: 1000 }, [{ x: 1000, y: 1000 }, { x: 1020, y: 1000 }], frame, 20)).toEqual([1040, 1000]);
   });
-  it('wraps to the next row down at the right edge, within the frame', () => {
-    expect(placeSpot({ x: 1990, y: 1000 }, [{ x: 1990, y: 1000 }], frame, 20)).toEqual([0, 980]);
+  it('wraps to the next row down, half a Pin inside the frame', () => {
+    expect(placeSpot({ x: 1990, y: 1000 }, [{ x: 1990, y: 1000 }], frame, 20)).toEqual([10, 980]);
   });
-  it('a centre outside the frame starts on its edge', () => {
-    expect(placeSpot({ x: -500, y: 5000 }, [], frame, 20)).toEqual([0, 2000]);
+  it('a centre outside the frame starts half a Pin inside its edge', () => {
+    expect(placeSpot({ x: -500, y: 5000 }, [], frame, 20)).toEqual([10, 1990]);
   });
 });
 
@@ -151,6 +151,20 @@ describe('the PIN, one name per road', () => {
   });
   it('a wrong one says what to do', () => expect(PIN_WRONG_LINE).toBe('That PIN is not right. Type it again.'));
   it('a take off says its cost', () => expect(STAYS_LINE).toBe('The element stays in the world. This cannot be undone.'));
+});
+
+describe('Place’s steps stay half a Pin inside the plan', () => {
+  it('twenty Places from the middle: each clear of the others, none on or past the edge', () => {
+    const frame = { w: 2000, h: 2000 };
+    const d = 70;
+    const taken: { x: number; y: number }[] = [];
+    for (let i = 0; i < 20; i++) taken.push((([x, y]) => ({ x, y }))(placeSpot({ x: 1000, y: 1000 }, taken, frame, d)));
+    expect(taken.every((p) => p.x >= d / 2 && p.x <= frame.w - d / 2 && p.y >= d / 2 && p.y <= frame.h - d / 2)).toBe(true);
+    expect(taken.every((p, i) => taken.every((q, j) => i === j || Math.hypot(p.x - q.x, p.y - q.y) >= d))).toBe(true);
+  });
+  it('a start on the edge is brought half a Pin inside', () => {
+    expect(placeSpot({ x: 1000, y: 2000 }, [], { w: 2000, h: 2000 }, 70)).toEqual([1000, 1965]);
+  });
 });
 
 describe('Place’s middle: the part of the plan in view', () => {

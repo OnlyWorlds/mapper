@@ -226,6 +226,33 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     await ctx.close();
   });
 
+
+  // Sign out with a change still waiting (held for the PIN) asks first, as Sign in does: Stay keeps the
+  // sign-in and the change; Leave signs out.
+  if (!phone) await part('signout-asks', async () => {
+    const { ctx, page, errors } = await session({ account: 'own' });
+    await signInTo(page, PIN_W);
+    await page.waitForSelector('.board-row', { timeout: 10_000 });
+    await place(page, 'Ada', 500, 500);
+    await until(page, (t) => window.__mapper.board?.ask === t, PIN_ASK);
+    await page.click('button.back');
+    await page.waitForSelector('.world-page .world-head button.signout', { timeout: 10_000 });
+    await page.click('.world-page .world-head button.signout');
+    const asked = await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 5000 }).then(() => true, () => false);
+    check(L('Sign out with a change waiting asks first, as Sign in does'), asked && (await page.evaluate(() => !!window.__mapper?.signedIn)));
+    if (asked) {
+      await page.click('dialog.leave-dialog .leave-stay');
+      await sleep(300);
+      check(L('Stay keeps the sign-in'), await page.evaluate(() => !!window.__mapper?.signedIn));
+      await page.click('.world-page .world-head button.signout');
+      await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 5000 });
+      await page.click('dialog.leave-dialog .leave-go');
+      const out = await until(page, () => !window.__mapper?.signedIn && !!document.querySelector('.home-head'), null, 15_000);
+      check(L('Leave signs out'), out && errors.length === 0, errors.join(' | '));
+    }
+    await ctx.close();
+  });
+
   if (!phone) await part('how', async () => {
     const { ctx, page } = await session({ account: 'own' });
     await page.goto(`${PROD}/`);
@@ -346,6 +373,10 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     await toHome(page);
     const t0 = keel.log.length;
     await page.click('button.signout');
+    // A change still waits: Sign out asks first, and Leave goes on with it.
+    const askedFirst = await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 3000 }).then(() => true, () => false);
+    check(L('Sign out from the home with changes waiting asks first'), askedFirst);
+    if (askedFirst) await page.click('dialog.leave-dialog .leave-go');
     const done = await until(page, (t) => (document.querySelector('.home .said')?.textContent ?? '').includes(t), SIGNED_OUT, 15_000);
     // The home's own reads (its cards' maps) go on meanwhile; the writes and revokes are what is read here.
     const after = keel.log.slice(t0).filter((e) => e.m !== 'OPTIONS' && e.m !== 'GET').map((e) => `${e.m} ${e.path}`);

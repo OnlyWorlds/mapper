@@ -265,9 +265,10 @@ export class App {
   /**
    * The page's own dialog: what leaving would do, as the board stands; Stay (focused first) or
    * Leave. Leave abandons what was not sent (the write on the wire finishes on its own). Without
-   * anything unconfirmed it answers Leave at once.
+   * anything unconfirmed it answers Leave at once. Sign out passes `abandon` false: its own drop says
+   * what was not saved, in its words.
    */
-  private askLeave(): Promise<boolean> {
+  private askLeave(abandon = true): Promise<boolean> {
     const board = this.world?.board;
     if (!board?.unconfirmed) return Promise.resolve(true);
     if (this.asking) return this.asking;
@@ -278,7 +279,7 @@ export class App {
         d.remove();
         this.asking = null;
         if (leave) {
-          board.abandon();
+          if (abandon) board.abandon();
           this.leaveAnswered = true;
         } else this.backToShown();
         done(leave);
@@ -505,7 +506,10 @@ export class App {
   /** Who is signed in, with Sign out: the home's head and a world page's say it alike. */
   private accountBox(): HTMLElement {
     const s = this.session!;
-    return h('div', { class: 'account' }, h('span', { class: 'who' }, 'Signed in as ', h('strong', {}, s.username)), button('Sign out', () => void this.signOut(), { class: 'signout quiet' }));
+    return h('div', { class: 'account' }, h('span', { class: 'who' }, 'Signed in as ', h('strong', {}, s.username)), button('Sign out', async () => {
+      // Changes still waiting are asked about first, as Sign in asks.
+      if (await this.askLeave(false)) void this.signOut();
+    }, { class: 'signout quiet' }));
   }
 
   /** Sign in with OnlyWorlds, offered only on the registered origin and only when signed out. */
@@ -1028,13 +1032,26 @@ export class App {
      */
     const reveal = () => {
       if (pinBox.hidden) return;
-      const vh = window.visualViewport?.height ?? window.innerHeight;
+      // The visible band: what the visual viewport shows (a phone's keyboard takes the rest).
+      const vv = window.visualViewport;
+      const seenTop = vv ? vv.offsetTop : 0;
+      const seenBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
       const m = 12;
       const top = pinBox.getBoundingClientRect().top;
       const bottom = Math.max(pinBox.getBoundingClientRect().bottom, msg.hidden ? 0 : msg.getBoundingClientRect().bottom);
-      const by = Math.min(bottom - (vh - m), top - m);
-      if (bottom > vh - m && by > 0) window.scrollBy(0, by);
+      const by = Math.min(bottom - (seenBottom - m), top - (seenTop + m));
+      if (bottom > seenBottom - m && by > 0) window.scrollBy(0, by);
     };
+    // A phone's keyboard rises after the field takes the focus: while the step is open, each change of
+    // the visible band reveals it again (a scroll does not change the band's size, so this never loops).
+    const onBand = () => reveal();
+    const listenBand = (on: boolean) => {
+      const vv = window.visualViewport;
+      if (!vv) return;
+      if (on) vv.addEventListener('resize', onBand);
+      else vv.removeEventListener('resize', onBand);
+    };
+    this.leave.signal.addEventListener('abort', () => listenBand(false), { once: true });
     /** A write key that may place pins, waiting for its PIN. */
     let pending: { key: string; meta: OwWorldMeta; me: OwMe; kind: string } | null = null;
     let checking = false;
@@ -1043,6 +1060,7 @@ export class App {
       pending = null;
       pinBox.hidden = true;
       open.disabled = false;
+      listenBand(false);
     };
     const finish = async (key: string, meta: OwWorldMeta, me: OwMe | null, kind: string, pin: string | null) => {
       closePin();
@@ -1096,6 +1114,7 @@ export class App {
       pinBox.hidden = false;
       say(null);
       pinInput.focus({ preventScroll: true });
+      listenBand(true);
       reveal();
     };
     const submitPin = async () => {
@@ -1664,11 +1683,14 @@ export class App {
         const a = asking;
         asking = null;
         showAsk(null);
+        // The ask's Cancel had the focus and is gone: it goes to the form's own press.
+        if (!make.disabled) make.focus();
         if (a && !a.own) return board.cancelPin();
         // Nothing was written: the attempt goes with nothing to undo.
         busy = false;
         lock(false);
         say(null);
+        make.focus();
       };
       form.addEventListener('submit', (e) => {
         e.preventDefault();

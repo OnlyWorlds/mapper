@@ -28,9 +28,9 @@ export interface MintedKey {
  * tool and the browser, read from the user agent. Never a secret, never a person's name.
  */
 export function keyName(ua: string): string {
-  const browser = /Edg\//.test(ua) ? 'Edge'
+  const browser = /Edg\/|EdgiOS\/|EdgA\//.test(ua) ? 'Edge'
     : /OPR\//.test(ua) ? 'Opera'
-    : /Firefox\//.test(ua) ? 'Firefox'
+    : /Firefox\/|FxiOS\//.test(ua) ? 'Firefox'
     : /Chrome\/|CriOS\//.test(ua) ? 'Chrome'
     : /Safari\//.test(ua) ? 'Safari'
     : null;

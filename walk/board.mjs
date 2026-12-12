@@ -473,7 +473,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       keel.fault({ on: (r) => r.m === 'PATCH', then: 'lose' });
       await dragPin(page, { x: ada.x, y: ada.y }, { x: 600, y: 1500 });
       await idle(page);
-      check(L('a lost move that landed counts as landed (nothing said)'), !(await board(page)).status && near(keelPinOf(keel, PLAN, C(0)), 600, keelPinOf(keel, PLAN, C(0))?.y ?? -1), JSON.stringify({ status: (await board(page)).status, at: keelPinOf(keel, PLAN, C(0)), from: ada, patches: keel.log.filter((r) => r.m === 'PATCH').length }));
+      check(L('a lost move that landed counts as landed (nothing said)'), !(await board(page)).status && near(keelPinOf(keel, PLAN, C(0)), 600, 1500), JSON.stringify({ status: (await board(page)).status, at: keelPinOf(keel, PLAN, C(0)), from: ada, patches: keel.log.filter((r) => r.m === 'PATCH').length }));
       await page.click('.board-bar .undo');
       await idle(page);
       await page.click('.board-bar .undo');
@@ -1062,6 +1062,8 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       const wrong = await until(page, (t) => document.querySelector('.new-map-form .pin-ask .error')?.textContent === t, PIN_WRONG, 8000);
       check(L('notes1: New map’s wrong PIN says to type it again, under the owner’s PIN asked by its name'), wrong && (await text(page, '.new-map-form .pin-ask label')) === PIN_ASK, await text(page, '.new-map-form .pin-ask label'));
       await page.click('.new-map-form .pin-cancel');
+      await sleep(150);
+      check(L('notes1: Cancel on New map’s PIN ask hands the focus to Make the map'), await page.evaluate(() => document.activeElement?.classList.contains('make-map') ?? false), await page.evaluate(() => document.activeElement?.className ?? null));
       await ctx.close();
       // A writer's world with no maps.
       const s2 = await session();
@@ -1129,6 +1131,13 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await sleep(250);
       const go = await page.evaluate(() => { const r = document.querySelector('.key-form .open-pin').getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight }; });
       check(L('notes1: on a phone the PIN step’s press stands above the fold'), go.top >= 0 && go.bottom <= go.vh, JSON.stringify(go));
+      // A keyboard rising after the focus (played as the window growing shorter): the step is shown again
+      // inside the band left.
+      await page.setViewportSize({ width: 390, height: 520 });
+      await sleep(400);
+      const kb = await page.evaluate(() => { const r = document.querySelector('.key-form .open-pin').getBoundingClientRect(); const v = window.visualViewport; return { top: Math.round(r.top), bottom: Math.round(r.bottom), seen: v ? Math.round(v.offsetTop + v.height) : innerHeight }; });
+      check(L('notes1: when a phone’s keyboard leaves less of the window, the PIN step’s press is shown again inside it'), kb.top >= 0 && kb.bottom <= kb.seen, JSON.stringify(kb));
+      await page.setViewportSize(opts.viewport);
       await page.fill('#world-pin', WORLD_PIN);
       await page.click('.key-form .open-pin');
       await page.waitForSelector('.world-page .map-row', { timeout: 10_000 });

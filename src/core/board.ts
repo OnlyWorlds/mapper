@@ -81,31 +81,36 @@ export function clampMove(from: { x: number; y: number }, to: { x: number; y: nu
 }
 
 /**
- * Place without a drag: the view's centre, stepped right by a Pin's diameter within the frame and
- * wrapping to the next row down, until the spot covers no other Pin. `step` is the diameter in map
- * units (at least 1). Answers the centre itself when the frame has no free spot.
+ * Place without a drag: the view's centre, stepped right by a Pin's diameter and wrapping to the next
+ * row down, until the spot covers no other Pin; every spot stays half a diameter inside the frame
+ * (d/2 to w - d/2, d/2 to h - d/2), so a Pin is never drawn on the plan's edge or off it. `step` is
+ * the diameter in map units (at least 1). A frame narrower than a diameter uses its middle on that
+ * axis. Answers the start itself when no spot is free.
  */
 export function placeSpot(centre: { x: number; y: number }, taken: readonly { x: number; y: number }[], frame: Pick<Frame, 'w' | 'h'>, step: number): [number, number] {
   const d = Math.max(1, step);
   const w = Math.floor(frame.w);
   const h = Math.floor(frame.h);
-  const [cx, cy] = clampDrop(centre.x, centre.y, frame);
+  const lo = d / 2;
+  const band = (v: number, size: number) => (size < d ? size / 2 : Math.min(size - lo, Math.max(lo, v)));
   const covers = (x: number, y: number) => taken.some((p) => Math.hypot(p.x - x, p.y - y) < d);
-  let x = cx;
-  let y = cy;
+  const sx = band(centre.x, w);
+  const sy = band(centre.y, h);
+  let x = sx;
+  let y = sy;
   const cols = Math.max(1, Math.floor(w / d) + 1);
   const rows = Math.max(1, Math.floor(h / d) + 1);
   for (let i = 0; i < cols * rows + cols; i++) {
     const [rx, ry] = roundXY(x, y);
     if (!covers(rx, ry)) return [rx, ry];
     x += d;
-    if (x > w) {
-      x = 0;
+    if (x > w - lo) {
+      x = band(0, w);
       y -= d;
-      if (y < 0) y = h;
+      if (y < lo) y = band(h, h);
     }
   }
-  return [cx, cy];
+  return roundXY(sx, sy);
 }
 
 /** One act that landed, for Undo. */
