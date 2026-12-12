@@ -575,7 +575,7 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     await page.click('.bar button[aria-controls="panel"]');
     const said3d = (await page.locator('.maplist .about').count()) ? await page.locator('.maplist .about').innerText() : '';
     await page.click('.bar button[aria-controls="panel"]');
-    check(`${L}: and says under the List that this page keeps the picture, not this device`, said3d.includes('This page keeps the picture while it is open') && !said3d.includes('This device keeps'), said3d.slice(0, 300));
+    check(`${L}: and says under the List that this page keeps the layout, not this device`, said3d.includes('This page keeps the layout while it is open') && !said3d.includes('This device keeps'), said3d.slice(0, 300));
     // Away and back in the same page: the account's picture is kept still.
     await to(`/?world=${SALT}`);
     await page.waitForSelector('.links3d-offer button.links3d-press', { timeout: 15_000 });

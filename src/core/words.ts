@@ -37,12 +37,17 @@ export interface ReadStep {
   calls: number;
 }
 
-/** "Reading Zones, read 3 of 4." while a step runs; null when every step is done. */
-export function progressLine(steps: readonly ReadStep[]): string | null {
+/**
+ * "Reading Zones, read 3 of 4." while a step runs; null when every step is done. While a retry
+ * waits (a 429) it says what still waits, never a count that reads as done: "Reading elements: 4 of
+ * 4 asked, waiting to read again."
+ */
+export function progressLine(steps: readonly ReadStep[], waiting = false): string | null {
   const i = steps.findIndex((s) => s.state !== 'done');
   if (i < 0) return null;
   const s = steps[i];
   if (s.state === 'failed') return null;
+  if (waiting) return `Reading ${s.name}: ${i + 1} of ${steps.length} asked, waiting to read again.`;
   return `Reading ${s.name}, read ${i + 1} of ${steps.length}.`;
 }
 
@@ -50,7 +55,42 @@ export function countsLine(c: Scene['counts']): string {
   return [plural(c.pins, 'pin'), plural(c.zones, 'zone'), plural(c.elements, 'element'), plural(c.lines, 'link line')].join(' · ');
 }
 
-/** An unsaved picture has no Pins or Zones of its own: its elements and link lines only. */
+/** How far a Map's reads have come: its Pins all read, its Zones all read, a read stopped by a failure. */
+export interface ReadSoFar {
+  pins: boolean;
+  zones: boolean;
+  stopped: boolean;
+}
+
+/** The element's name until its body is read, and once every read has landed and it was not served. */
+export const NOT_READ_YET = 'Not read yet';
+export const NOT_SEEN = 'An element this reader cannot see';
+/** A body served with an empty name: read and seen, so never said as one this reader cannot see. */
+export const NO_NAME = 'An element with no name';
+
+/**
+ * What an element is called: its name; else, for a body served with no name, NO_NAME; else
+ * NOT_READ_YET while the Map's reads have not all landed, and NOT_SEEN only once they have.
+ */
+export function nameWords(info: { name: string | null; served: boolean }, complete: boolean): string {
+  if (info.name) return info.name;
+  if (info.served) return NO_NAME;
+  return complete ? NOT_SEEN : NOT_READ_YET;
+}
+
+/**
+ * The count line while a Map's reads have not all landed: only what is counted whole is said as a
+ * count, and the rest is said as still being read (or not read yet, when a failure stopped the read).
+ * Zones come with their own read; elements are known once Pins and Zones are; link lines only at the end.
+ */
+export function partialCountsLine(c: Scene['counts'], so: ReadSoFar): string {
+  const rest = so.stopped ? 'not read yet' : 'still being read';
+  if (!so.pins) return `${plural(c.pins, 'pin')} so far · zones and links ${rest}`;
+  if (!so.zones) return `${plural(c.pins, 'pin')} · zones and links ${rest}`;
+  return [plural(c.pins, 'pin'), plural(c.zones, 'zone'), plural(c.elements, 'element'), `links ${rest}`].join(' · ');
+}
+
+/** An unsaved layout has no Pins or Zones of its own: its elements and link lines only. */
 export function elementsLine(c: Scene['counts']): string {
   return [plural(c.elements, 'element'), plural(c.lines, 'link line')].join(' · ');
 }

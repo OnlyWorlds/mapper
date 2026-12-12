@@ -191,6 +191,12 @@ button.quiet:hover, button.quiet:focus-visible { border-color: transparent; colo
 /* "How sign-in works" opens in place, and looks as every link does: underlined at rest, darker under the pointer. */
 .how summary { display: inline-block; cursor: pointer; color: var(--hover); font-size: 0.9rem; list-style: none; padding: 0.15rem 0; text-decoration: underline; text-underline-offset: 3px; }
 .how summary::-webkit-details-marker { display: none; }
+/* Its turn sign: a small triangle before the words, pointing at them shut and down once open, so it reads as opening in place. */
+.how summary::before { content: ''; display: inline-block; width: 0; height: 0; border-style: solid; border-width: 0.3em 0 0.3em 0.45em; border-color: transparent transparent transparent currentColor; margin-right: 0.4em; vertical-align: 0.05em; transition: transform 0.15s ease; }
+.how[open] summary::before { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .how summary::before { transition: none; } }
+/* Forced colours paint every border, the transparent ones too, which makes the triangle a square: keep its three clear sides clear, the fourth in the system's link colour, as the words are drawn. */
+@media (forced-colors: active) { .how summary::before { forced-color-adjust: none; border-color: transparent transparent transparent LinkText; } }
 .how summary:hover { color: var(--link-hover); }
 .how p { margin: 0.2rem 0 0.4rem; }
 .said:not([hidden]) { display: block; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.8rem 0; max-width: 42rem; }
@@ -263,6 +269,12 @@ button.signin:hover { border-color: var(--text); }
 .links3d-offer .long3d { margin-top: 0.2rem; }
 .held3d { margin: 0.1rem 0; }
 .held3d button { margin-left: 0.2rem; }
+
+/* A short, wide window (a phone on its side): 30vh is four lines, so a read's wait cut the status box's
+   last line in half. Here the box takes what the head's 60% leaves, and scrolls only past that. */
+@media (min-width: 641px) and (max-height: 500px) {
+  .extra, .status { max-height: none; }
+}
 
 /* A phone: the map fills the screen, the card and the list are sheets from the bottom. */
 @media (max-width: 640px) {

@@ -8,13 +8,13 @@ import { mkdirSync } from 'node:fs';
 import { serve } from './serve.mjs';
 
 const UNSAVED = 'To keep a layout, save one in Atlas.';
-const KEPT_HERE = 'This device keeps the picture, so the next press draws it the same while the method stays the same, and places only what is new.';
+const KEPT_HERE = 'This device keeps the layout, so the next press draws it the same while the method stays the same, and places only what is new.';
 /** A fresh picture says nothing beside its press "Lay out again from nothing". */
 const FRESH = '';
-const LOST = 'No kept picture could be used, so this one was laid out from nothing.';
-const OLD = 'The layout method has changed since the picture you last saw here, so that picture was dropped and this one was laid out from nothing.';
-const onFloor = (n) => `${n} ${n === 1 ? 'element links' : 'elements link'} to nothing here, so ${n === 1 ? 'it stands' : 'they stand'} beside the picture.`;
-const kept = (n) => `Kept the picture you last saw here; ${n} placed new.`;
+const LOST = 'No kept layout could be used, so this one was laid out from nothing.';
+const OLD = 'The layout method has changed since the layout you last saw here, so that layout was dropped and this one was laid out from nothing.';
+const onFloor = (n) => `${n} ${n === 1 ? 'element links' : 'elements link'} to nothing here, so ${n === 1 ? 'it stands' : 'they stand'} beside the layout.`;
+const kept = (n) => `Kept the layout you last saw here; ${n} placed new.`;
 const CEILING = 'This world holds more than 10,000 elements you can see, too many for the mapper to lay out here.';
 const NO_PLATE = 'This world has more than 10,000 pins, so its maps are not used: its pinned elements are laid out with the rest.';
 const EMPTY = 'Nothing to lay out for you here.';
@@ -288,7 +288,17 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
   check(`${vp} links3d "not saved" is said once, in the title; the line says Atlas keeps a layout`, notSaved === 1 && (await statusText()).includes(UNSAVED), `${notSaved} times: ${(await page.locator('.mapview .top').innerText()).slice(0, 300)}`);
   check(`${vp} links3d no machine's words over the map: no method note, no read time, no floor or plate`, !/method|Read at|floor|plate|Laid out from nothing/i.test(await page.locator('.mapview .top').innerText()), (await page.locator('.mapview .top').innerText()).slice(0, 300));
   const about1 = await aboutText();
-  check(`${vp} links3d under the List, how the picture was made: when the world was read, and that this device keeps it`, /Read at \d\d:\d\d; a reload reads again\./.test(about1) && about1.includes(KEPT_HERE), about1.slice(0, 300));
+  check(`${vp} links3d under the List, how the layout was made: when the world was read, and that this device keeps it`, /Read at \d\d:\d\d; a reload reads again\./.test(about1) && about1.includes(KEPT_HERE), about1.slice(0, 300));
+  // One name for one thing: the drawn view calls itself a layout, as its kind line does, never a picture.
+  const named3d = await (async () => {
+    const list = page.locator('.bar button[aria-controls="panel"]');
+    await list.click();
+    const heads = await page.locator('.maplist h2').allInnerTexts();
+    const said = `${await page.locator('.mapview .top').innerText()}\n${await page.locator('.maplist').innerText()}`;
+    await list.click();
+    return { heads, picture: said.match(/[^.\n]*picture[^.\n]*/gi) ?? [] };
+  })();
+  check(`${vp} links3d the drawn view calls itself a layout: "About this layout", "On this layout (N)", and no "picture" over the map or in the List`, named3d.heads[0] === 'About this layout' && /^On this layout \(\d+\)$/.test(named3d.heads[1] ?? '') && named3d.picture.length === 0, JSON.stringify(named3d));
   // The world's page already read every Pin for its counts (4 fit one read): the press reads them no more.
   check(`${vp} links3d it reads each element type keel counts above 0 once, and the Pins no more`, JSON.stringify([...reads1].sort()) === JSON.stringify(['character', 'location']), JSON.stringify(reads1));
   const on3d = await waitUntil(page, () => window.__mapper.view3d?.state === 'on', null, 30_000);
@@ -428,7 +438,7 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
   await page.locator('.links3d-offer button.links3d-press').click();
   await drawn();
   const second = await info();
-  check(`${vp} links3d a second press keeps the picture: "${kept(0)}"`, (await heldLine()) === kept(0) && second?.from === 'kept', String(await heldLine()));
+  check(`${vp} links3d a second press keeps the layout: "${kept(0)}"`, (await heldLine()) === kept(0) && second?.from === 'kept', String(await heldLine()));
   check(`${vp} links3d a second press in the tab reads no element type again`, wholeReads(from).length === 0, JSON.stringify(wholeReads(from)));
   const want = pointsById(moved);
   const got = pointsById(second ?? { ids: [], xyz: [] });

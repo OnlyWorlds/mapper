@@ -438,6 +438,34 @@ for (const [vp, opts] of [
       const focusHow = await look('.how summary');
       check(`${vp} "How sign-in works" takes the same 2 px teal focus outline as every press and link`, onHow && focusHow?.outline === 'solid 2px rgb(14, 116, 144)', JSON.stringify(focusHow));
     }
+    // Its turn sign: a small triangle drawn before the words, turned once the words are open, so it
+    // reads as opening in place; the details element's own state carries it, and it shuts again.
+    const turnSign = () => page.evaluate(() => {
+      const s = document.querySelector('.how summary');
+      if (!s) return null;
+      const b = getComputedStyle(s, '::before');
+      return { content: b.content, w: parseFloat(b.borderLeftWidth) || 0, h: (parseFloat(b.borderTopWidth) || 0) + (parseFloat(b.borderBottomWidth) || 0), colour: b.borderLeftColor, ink: getComputedStyle(s).color, turn: b.transform, open: s.parentElement.open };
+    });
+    const shut = await turnSign();
+    await page.click('.how summary');
+    await page.waitForTimeout(300);
+    const opened = await turnSign();
+    await page.click('.how summary');
+    await page.waitForTimeout(300);
+    const shutAgain = await turnSign();
+    // Under forced colours (Windows High Contrast) every border is painted the system colour, the
+    // clear ones too, unless the sign keeps them: still a triangle, in the words' colour. Chromium only
+    // (Playwright emulates forced colours there).
+    if (which === 'chromium') {
+      const fc = await ctx.newPage();
+      await fc.emulateMedia({ forcedColors: 'active' });
+      await fc.goto(`${site.url}/`);
+      await fc.waitForSelector('.how summary');
+      const forced = await fc.evaluate(() => { const s = document.querySelector('.how summary'); const b = getComputedStyle(s, '::before'); return { media: matchMedia('(forced-colors: active)').matches, clear: [b.borderTopColor, b.borderRightColor, b.borderBottomColor], side: b.borderLeftColor, ink: getComputedStyle(s).color }; });
+      await fc.close();
+      check(`${vp} under forced colours "How sign-in works" keeps a triangle: three clear sides, the fourth in its words' colour`, forced.media && forced.clear.every((c) => c === 'rgba(0, 0, 0, 0)') && forced.side === forced.ink, JSON.stringify(forced));
+    }
+    check(`${vp} "How sign-in works" has a turn sign in its own ink that turns when it opens in place, and back when it shuts`, !!shut && shut.content !== 'none' && shut.w > 0 && shut.h > 0 && shut.colour === shut.ink && !shut.open && shut.turn === 'none' && opened.open && opened.turn !== 'none' && !shutAgain.open && shutAgain.turn === 'none', JSON.stringify({ shut, opened, shutAgain }));
     // The globe beside a world's name: its word, and its ink at 3:1 or more on the ground in both schemes.
     const globe = async () => page.evaluate(() => {
       const m = document.querySelector('.world-name .ow-waymark__mark');
@@ -525,7 +553,7 @@ for (const [vp, opts] of [
     const kept = await page.evaluate(() => ({ tag: document.activeElement?.tagName ?? null, name: document.activeElement?.querySelector('.row-name')?.textContent ?? null }));
     check(`${vp} the list drawn again when the pin counts land keeps the keyboard on its row`, !before.toLowerCase().includes(' pin') && kept.tag === 'BUTTON' && kept.name === 'MoppetopiaMap', `${before} / ${JSON.stringify(kept)}`);
     const rows = await page.$$eval('.map-row', (els) => els.map((e) => e.textContent));
-    check(`${vp} the Maps list`, rows.length === 3 && rows.some((r) => r.includes('MoppetopiaMapa picture · 5 pins')) && rows.some((r) => r.includes('a layout · 3D · 170 pins')), JSON.stringify(rows));
+    check(`${vp} the Maps list`, rows.length === 3 && rows.some((r) => r.includes('MoppetopiaMap5 pins')) && !rows.some((r) => r.includes('a picture')) && rows.some((r) => r.includes('Moppetopia: layout170 pins')) && !rows.some((r) => r.includes('a layout')), JSON.stringify(rows));
     // Two parts, said apart: maps someone drew or pictured, layouts worked out from the links.
     const parts = await page.evaluate(() => {
       const part = (sel) => {
@@ -534,8 +562,8 @@ for (const [vp, opts] of [
       };
       return { maps: part('.maps-part'), layouts: part('.layouts-part') };
     });
-    check(`${vp} a world's page lists its Maps and its Layouts as two parts, each with its heading`, parts.maps?.head.startsWith('Maps') && parts.maps.words === 'Drawn or pictured by someone.' && parts.maps.rows.join('|') === 'Moppetopia Space Map|MoppetopiaMap'
-      && parts.layouts?.head.startsWith('Layouts') && parts.layouts.words === 'Worked out from the world’s links.' && parts.layouts.rows.join('|') === 'Moppetopia: layout', JSON.stringify(parts));
+    check(`${vp} a world's page lists its Maps and its Layouts as two parts, each with its heading`, parts.maps?.head.startsWith('Maps') && parts.maps.words === 'Each is a picture someone made.' && parts.maps.rows.join('|') === 'Moppetopia Space Map|MoppetopiaMap'
+      && parts.layouts?.head.startsWith('Layouts') && parts.layouts.words === 'Each is laid out in 3D from the world’s links.' && parts.layouts.rows.join('|') === 'Moppetopia: layout', JSON.stringify(parts));
     const press3d = await page.evaluate(() => {
       const b = document.querySelector('button.links3d-press');
       const list = document.querySelector('.layouts-part ul.layouts');
@@ -1089,6 +1117,123 @@ for (const [vp, opts] of [
     check(`${vp} Try again completes the map`, (await mapper(() => window.__mapper.scene.counts.zones)) > 0 && (await page.locator('.status .failure').count()) === 0);
   });
 
+  // A read held on a 429 while the List is open: until every read has landed no row says it cannot be
+  // seen and the count line says it is partial; once the read goes on, the rows and the counts mend.
+  await section('readwait', async () => {
+    faults.push({ match: `/marker/?limit=1000&map=${M_LAYOUT}`, answer: json(429, { error: { code: 'rate_limited', message: 'Too many requests.' } }, { 'RateLimit-Reset': '4' }) });
+    await page.goto(`${site.url}/?world=${M}&map=${M_LAYOUT}&view=flat`);
+    await page.waitForSelector('.status .wait');
+    await page.click('.tools button:text-is("List")');
+    await page.waitForSelector('.list-rows .row-name');
+    const read = () => page.evaluate(() => {
+      const names = [...document.querySelectorAll('.list-rows .row-name')].map((e) => e.textContent);
+      return { waiting: !!document.querySelector('.status .wait'), complete: window.__mapper.scene?.complete ?? null, counts: document.querySelector('.status .counts')?.textContent ?? null, rows: names.length, notYet: names.filter((n) => n === 'Not read yet').length, unseen: names.filter((n) => n === 'An element this reader cannot see').length };
+    });
+    const during = await read();
+    check(`${vp} while a read waits on a 429, every unread row says "Not read yet", none "cannot see"`, during.waiting && during.complete === false && during.rows > 0 && during.notYet === during.rows && during.unseen === 0, JSON.stringify(during));
+    check(`${vp} while a read waits on a 429, the count line says it is partial, never 0 zones or 0 link lines`, during.waiting && /^\d[\d,]* pins? (so far )?· zones and links still being read$/.test(during.counts ?? '') && !/\b0 (zones|link lines)\b/.test(during.counts ?? ''), String(during.counts));
+    await snap('read-wait');
+    await complete();
+    await page.waitForTimeout(300);
+    const after = await read();
+    const counts = await mapper(() => window.__mapper.scene.counts);
+    check(`${vp} once the read goes on after the wait, the rows mend: named, none "Not read yet"`, !after.waiting && after.complete && after.rows === during.rows && after.notYet === 0 && after.unseen === 0, JSON.stringify(after));
+    check(`${vp} once the read goes on after the wait, the count line counts everything`, after.counts === `${counts.pins} pins · ${counts.zones} zones · ${counts.elements} elements · ${counts.lines} link lines` && counts.zones > 0 && counts.lines > 0, String(after.counts));
+  });
+
+  // A read of the elements held on a 429, Moppetopia's saved layout in 3D, as a stranger meets it:
+  // every line of the status box whole (a phone on its side included), the progress line saying what
+  // still waits, the rows not read yet after the read ones (by type, then position), and the List
+  // naming the layout as its head does; a pictured map's List keeps "map".
+  await section('waitbox', async () => {
+    const sizes = phone ? [[844, 390], [390, 844]] : [[1440, 900], [844, 390]];
+    for (const [w, h] of sizes) {
+      const tag = `${w}x${h}${phone ? ' touch' : ''}`;
+      await page.setViewportSize({ width: w, height: h });
+      faults.push({ match: '/api/v2/narrative/?ids=', answer: json(429, { error: { code: 'rate_limited', message: 'Too many requests.' } }, { 'RateLimit-Reset': '9' }) });
+      await page.goto(`${site.url}/?world=${M}&map=${M_LAYOUT}`);
+      await page.waitForSelector('.status .wait');
+      // Past four seconds a running step adds "This read is taking a while.": the box at its fullest.
+      await page.waitForFunction(() => !!document.querySelector('.status .progress') && [...document.querySelectorAll('.status p')].some((p) => p.textContent === 'This read is taking a while.'), null, { timeout: 8000 }).catch(() => {});
+      const box = await page.evaluate(() => {
+        const b = document.querySelector('.status');
+        const r = b.getBoundingClientRect();
+        const lines = [...b.querySelectorAll('p')].map((p) => { const q = p.getBoundingClientRect(); return { text: p.textContent.slice(0, 40), top: Math.round(q.top - r.top), bottom: Math.round(q.bottom - r.top), whole: q.top >= r.top - 0.5 && q.bottom <= r.bottom + 0.5 }; });
+        return { waiting: !!b.querySelector('.wait'), sh: b.scrollHeight, ch: b.clientHeight, h: Math.round(r.height), lines };
+      });
+      check(`${vp} ${tag}: while a read waits every line of the status box is whole, nothing to scroll (${box.lines.length} lines)`, box.waiting && box.lines.length >= 4 && box.sh <= box.ch + 1 && box.lines.every((l) => l.whole), JSON.stringify(box).slice(0, 700));
+      const progress = await page.evaluate(() => [...document.querySelectorAll('.status .progress')].map((p) => p.textContent));
+      check(`${vp} ${tag}: while a retry waits the progress line says what still waits, never a done count`, progress.includes('Reading elements: 4 of 4 asked, waiting to read again.') && !progress.some((t) => /read \d+ of \d+/.test(t)), JSON.stringify(progress));
+      await snap(`waitbox-${w}`);
+      if (tag === '1440x900') {
+        await page.click('.tools button:text-is("List")');
+        await page.waitForSelector('.list-rows .row-name');
+        const list = await page.evaluate(() => ({
+          heads: [...document.querySelectorAll('.maplist h2')].map((e) => e.textContent),
+          rows: [...document.querySelectorAll('.list-rows .row')].map((b) => ({ name: b.querySelector('.row-name').textContent, meta: b.querySelector('.row-meta')?.textContent ?? '' })),
+        }));
+        const unread = list.rows.filter((r) => r.name === 'Not read yet');
+        const firstUnread = list.rows.findIndex((r) => r.name === 'Not read yet');
+        const named = list.rows.slice(0, firstUnread < 0 ? list.rows.length : firstUnread);
+        const key = (r) => { const m = r.meta.match(/^(.*) · (-?[\d.]+), (-?[\d.]+)$/); return m ? [m[1], Number(m[2]), Number(m[3])] : [r.meta, Infinity, Infinity]; };
+        const inOrder = unread.every((r, i) => { if (!i) return true; const [ta, xa, ya] = key(unread[i - 1]); const [tb, xb, yb] = key(r); const c = ta.localeCompare(tb, undefined, { sensitivity: 'base', numeric: true }); return c < 0 || (c === 0 && (xa < xb || (xa === xb && ya <= yb))); });
+        const namedSorted = named.every((r, i) => !i || named[i - 1].name.localeCompare(r.name, undefined, { sensitivity: 'base', numeric: true }) <= 0);
+        check(`${vp} ${tag}: rows not read yet follow the read ones (${named.length} read, ${unread.length} not yet), by type then position, never as one block among the names`, unread.length > 0 && named.length > 0 && list.rows.slice(firstUnread).every((r) => r.name === 'Not read yet') && inOrder && namedSorted, JSON.stringify({ firstUnread, around: list.rows.slice(Math.max(0, firstUnread - 2), firstUnread + 4) }));
+        check(`${vp} ${tag}: a saved layout's List says "About this layout" and "On this layout (N)", as its head says a layout`, list.heads[0] === 'About this layout' && list.heads[1] === `On this layout (${list.rows.length})`, JSON.stringify(list.heads));
+      }
+      await complete();
+    }
+    await page.setViewportSize(opts.viewport);
+    // A pictured map keeps "map" in its List.
+    await page.goto(`${site.url}/?world=${M}&map=${M_MAP}`);
+    await complete();
+    await page.click('.tools button:text-is("List")');
+    await page.waitForSelector('.list-rows .row-name');
+    const heads = await page.evaluate(() => [...document.querySelectorAll('.maplist h2')].map((e) => e.textContent));
+    check(`${vp} a pictured map's List keeps "On this map (N)"`, heads.some((t) => /^On this map \(\d+\)$/.test(t)) && !heads.some((t) => /layout/.test(t)), JSON.stringify(heads));
+  });
+
+  // A pressed Pin's name in the 3D view never runs under the card (nor any name under it, or under
+  // the zoom column): on a phone turned on its side, upright, and a desk window as narrow, pressed
+  // at Pins across the view, the card closed between presses.
+  await section('nameclear', async () => {
+    const sizes = phone ? [[844, 390], [390, 844]] : [[844, 390]];
+    for (const [w, h] of sizes) {
+      const tag = `${w}x${h}${phone ? ' touch' : ''}`;
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto(`${site.url}/?world=${M}&map=${M_LAYOUT}`);
+      await complete();
+      await page.waitForFunction(() => window.__mapper.view3d?.state === 'on', null, { timeout: 20_000 });
+      await page.waitForTimeout(600);
+      const under = () => page.evaluate(() => {
+        const boxes = [document.querySelector('.panel'), document.querySelector('.zoom')].filter((e) => e && !e.hidden).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+        const cut = (r) => boxes.some((b) => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top);
+        const spans = [...document.querySelectorAll('.labels3d .label3d')];
+        const lit = spans.filter((s) => s.classList.contains('on')).map((s) => { const r = s.getBoundingClientRect(); return { text: s.textContent, left: Math.round(r.left), right: Math.round(r.right), cut: cut(r), out: r.left < 0 || r.right > innerWidth }; });
+        return { names: spans.length, under: spans.filter((s) => cut(s.getBoundingClientRect())).map((s) => s.textContent), lit, card: !document.querySelector('.card')?.hidden };
+      });
+      const seen = [];
+      for (const q of [0.45, 0.55, 0.65, 0.75, 0.85]) {
+        const pts = await page.evaluate(() => {
+          const top = document.querySelector('.mapview .top')?.getBoundingClientRect().bottom ?? 0;
+          return window.__mapper.pins().map((p) => ({ id: p.id, at: window.__mapper.screenOf(p.id) })).filter((p) => p.at && p.at.x > 30 && p.at.x < innerWidth - 30 && p.at.y > top + 30 && p.at.y < innerHeight - 30).sort((a, b) => a.at.x - b.at.x);
+        });
+        if (!pts.length) break;
+        const p = pts[Math.min(pts.length - 1, Math.floor(q * pts.length))];
+        await press(p.at.x, p.at.y);
+        await page.waitForTimeout(900);
+        const u = await under();
+        if (u.card) seen.push({ at: Math.round(p.at.x), ...u });
+        if (await page.locator('.card .close').count()) await page.click('.card .close');
+        await page.waitForTimeout(500);
+      }
+      const bad = seen.filter((s) => s.under.length || s.lit.some((l) => l.cut || l.out));
+      check(`${vp} ${tag}: in 3D no name runs under the card or the zoom column after a press, the pressed Pin's own name drawn whole beside it (${seen.length} presses, ${seen.filter((s) => s.lit.length).length} with the pressed name drawn)`, seen.length >= 3 && seen.filter((s) => s.lit.length).length >= 3 && bad.length === 0, JSON.stringify(bad.length ? bad : seen).slice(0, 600));
+      await snap(`nameclear-${w}`);
+    }
+    await page.setViewportSize(opts.viewport);
+  });
+
   // 8. A stranger's text stays text; a picture on http is not drawn.
   await section('8', async () => {
     await page.goto(`${site.url}/?world=${H}`);
@@ -1117,9 +1262,17 @@ for (const [vp, opts] of [
     await page.click('.maps-part .part-more button');
     const opened = await page.evaluate(() => ({ rows: document.querySelectorAll('.map-row').length, more: document.querySelectorAll('.part-more').length, focus: document.activeElement?.closest('li') === document.querySelectorAll('.maps-part .rows > li')[12] }));
     check(`${vp} All ${S_MAPS} maps opens the rest in place, the focus on the thirteenth`, opened.rows === S_MAPS + 1 && opened.more === 0 && opened.focus, JSON.stringify(opened));
+    // A part whose rows are all one kind says it once, in its own line, and its rows drop it; a part of one row keeps its row's words.
+    const kinds9 = await page.evaluate(() => ({
+      maps: document.querySelector('.maps-part .part-words')?.textContent ?? null,
+      layouts: document.querySelector('.layouts-part .part-words')?.textContent ?? null,
+      mapMetas: [...new Set([...document.querySelectorAll('.maps-part .map-row .row-meta')].map((m) => m.textContent))],
+      layoutMetas: [...document.querySelectorAll('.layouts-part .map-row .row-meta')].map((m) => m.textContent),
+    }));
+    check(`${vp} Sikelia's parts say what their rows are in one line with no hedge ("Each is a picture someone made.", "Each is laid out in 3D from the world’s links.") and no row repeats it`, kinds9.maps === 'Each is a picture someone made.' && kinds9.mapMetas.every((m) => !m.includes('a picture')) && kinds9.layouts === 'Each is laid out in 3D from the world’s links.' && kinds9.layoutMetas.every((m) => !m.includes('a layout')), JSON.stringify(kinds9));
     check(`${vp} Sikelia's list leaves the pin counts out and says so in a person's words`, (await page.locator('.map-row').count()) === S_MAPS + 1 && (await page.textContent('main')).includes('Pin counts are left out for a world this large.'));
     const long9 = await page.evaluate(() => document.querySelector('.links3d-offer .long3d')?.textContent ?? null);
-    check(`${vp} Sikelia's press says before it is pressed that drawing its ${S_SEEN.toLocaleString('en-US')} elements takes a while`, long9 === `This world has ${S_SEEN.toLocaleString('en-US')} elements you can see: drawing them can take a minute or more.`, String(long9));
+    check(`${vp} Sikelia's press says before it is pressed that drawing its ${S_SEEN.toLocaleString('en-US')} elements takes a while`, long9 === `This world has ${S_SEEN.toLocaleString('en-US')} elements you can see: drawing them can take a while.`, String(long9));
     const farRow = page.locator('.maps-part .map-row:has(.row-name:text-is("Sikelia"))');
     await farRow.scrollIntoViewIfNeeded();
     const leftAt = await farRow.evaluate((b) => ({ id: b.dataset.map, index: [...document.querySelectorAll('.maps-part .map-row')].indexOf(b), top: Math.round(b.getBoundingClientRect().top), y: Math.round(scrollY) }));

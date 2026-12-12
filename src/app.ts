@@ -12,7 +12,7 @@ import { AddressWriter, backPlace, type Address, type EntryState } from './core/
 import { DEMOS } from './core/demos';
 import { accountOrder, homeOrder, mostMapsOrder, smallPicture, mostMapsWords, nameOrder, roleWords, rungOf, worldCount, type HomeSort, type WorldCount } from './core/home';
 import { encodeHold, flatHold, holdKey, holdsFor, isPublicKey, keepHold, keyHash12, pageHolds, readHold, type HoldRead, type PageHolds, type Who } from './core/hold';
-import { elementMapOrder, readMap, type MapReading } from './core/kinds';
+import { elementMapOrder, partLine, readMap, type MapReading } from './core/kinds';
 import {
   AGAIN_BUTTON, CANCEL_BUTTON, ceilingWords3d, EMPTY_LINE, FAILED_LINE, HEAD, KEPT_DEVICE_LINE, KEPT_PAGE_LINE, keptWords, KIND_WORDS, longWords3d, layingWords, LOST_LINE, MADE_UP_MAP,
   type Links3dAnswer, madeUp, NO_PLATE_LINE, OLD_LINE, pictureFrom, NO_STORE_LINE, NOT_KEPT_LINE, OFFER_BUTTON, OFFER_WORDS, PIN_CEILING, readAtWords, readingWords, roundPoints, spaceOf,
@@ -1337,12 +1337,15 @@ export class App {
    * home's path and rules: decoration, read lazily, and on any failure the quiet box stays, nothing
    * said; a plan keeps the box empty, so the rows stay level.
    */
-  private mapRow(ws: WorldState, r: MapReading, pressTo: Address, current = false, thumb = false, leaving?: (row: HTMLElement) => EntryState['back']): HTMLElement {
+  private mapRow(ws: WorldState, r: MapReading, pressTo: Address, current = false, thumb = false, leaving?: (row: HTMLElement) => EntryState['back'], kindSaid = false): HTMLElement {
     const count = ws.pinCounts ? ws.pinCounts.get(r.id) ?? 0 : null;
     const b: HTMLElement = button('', () => {
       this.go(pressTo, pressTo.map, leaving?.(b));
     }, { class: `row map-row${thumb ? ' with-thumb' : ''}`, 'aria-current': current ? 'true' : undefined, 'data-map': r.id });
-    const text = [h('span', { class: 'row-name' }, r.name), h('span', { class: 'row-meta' }, [r.words, count !== null ? plural(count, 'pin') : null].filter(Boolean).join(' · '))];
+    // The kind, unless the part says it once for all its rows; the pin count, when it is read. A row with neither is its name alone.
+    const meta = [kindSaid ? null : r.words, count !== null ? plural(count, 'pin') : null].filter(Boolean).join(' · ');
+    const text = [h('span', { class: 'row-name' }, r.name)];
+    if (meta) text.push(h('span', { class: 'row-meta' }, meta));
     if (!thumb) b.append(...text);
     else {
       const box = h('span', { class: 'row-thumb', 'aria-hidden': 'true' });
@@ -1369,13 +1372,17 @@ export class App {
     const layoutsCount = h('span', { class: 'part-count' });
     const countLine = h('p', { class: 'note' });
     countLine.hidden = true;
+    // Each part's own line (`partLine`): what its rows are; when it names their one kind, the rows drop it.
+    const mapsWords = h('p', { class: 'hint part-words' }, partLine('maps', []).line);
+    const layoutsWords = h('p', { class: 'hint part-words' }, partLine('layouts', []).line);
     // A long part folds after its first rows, so the part below it is in reach (Sikelia: 214 maps above its
     // Layouts); its "All N" press opens the rest in place and stays open through the redraws that follow.
     const open = new Set<HTMLElement>();
     // Back from a map pressed here: the parts open as they were, the pressed row where it stood. The
     // place depends on where the person came from: it rides on the entry a press here opened, and is
     // put back only when the history leaves that entry for this page (Back, or Back again after
-    // Forward). Come from the home, a reload or a link, the page stands as it first does.
+    // Forward). Come by the way home or a link, the page stands as it first does. A reload of the map
+    // keeps the place, since it rides on that entry: Back after it still finds it.
     const place = backPlace(this.left, ws.id);
     this.left = null;
     if (place?.open.includes('maps')) open.add(list);
@@ -1394,10 +1401,10 @@ export class App {
       this.keyNote && ws.reader === 'key' ? h('p', { class: 'note' }, this.keyNote) : null,
       status, countLine,
       h('section', { class: 'maps-part', 'aria-labelledby': 'maps-h' },
-        h('h2', { id: 'maps-h' }, 'Maps', mapsCount), ws.board && !ws.board.off ? this.newMap(ws, gen) : null, h('p', { class: 'hint part-words' }, 'Drawn or pictured by someone.'), list),
+        h('h2', { id: 'maps-h' }, 'Maps', mapsCount), ws.board && !ws.board.off ? this.newMap(ws, gen) : null, mapsWords, list),
       // The saved layouts first, under the count; then, a line of its own, the press that draws one now.
       h('section', { class: 'layouts-part', 'aria-labelledby': 'layouts-h' },
-        h('h2', { id: 'layouts-h' }, 'Layouts', layoutsCount), h('p', { class: 'hint part-words' }, 'Worked out from the world’s links.'), layoutList, this.layoutOffer(ws, () => keep(null))));
+        h('h2', { id: 'layouts-h' }, 'Layouts', layoutsCount), layoutsWords, layoutList, this.layoutOffer(ws, () => keep(null))));
     this.page.append(section);
     ws.onWait = (l) => {
       clear(status);
@@ -1437,14 +1444,16 @@ export class App {
       const readings = maps.map((m) => readMap(m, maps));
       readings.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
       const isLayout = (r: MapReading) => r.kind === 'layout' || r.kind === 'layout3d';
-      const parts: [HTMLElement, HTMLElement, MapReading[], string][] = [
+      const parts: [HTMLElement, HTMLElement, MapReading[], string, HTMLElement, 'maps' | 'layouts'][] = [
         // What this reader is served, never the world's whole: the empty lines say so.
-        [list, mapsCount, readings.filter((r) => !isLayout(r)), 'No maps you can see in this world.'],
-        [layoutList, layoutsCount, readings.filter(isLayout), 'No layouts you can see.'],
+        [list, mapsCount, readings.filter((r) => !isLayout(r)), 'No maps you can see in this world.', mapsWords, 'maps'],
+        [layoutList, layoutsCount, readings.filter(isLayout), 'No layouts you can see.', layoutsWords, 'layouts'],
       ];
-      for (const [ul, count, rs, none] of parts) {
+      for (const [ul, count, rs, none, words, part] of parts) {
+        const said = partLine(part, rs);
+        words.textContent = said.line;
         const shown = rs.length > PART_FOLD + 2 && !open.has(ul) ? rs.slice(0, PART_FOLD) : rs;
-        for (const r of shown) ul.append(this.mapRow(ws, r, { world: ws.id, map: r.id, element: null, type: null, at: null, measure: false }, false, ul === list, keep));
+        for (const r of shown) ul.append(this.mapRow(ws, r, { world: ws.id, map: r.id, element: null, type: null, at: null, measure: false }, false, ul === list, keep, said.kindSaid));
         if (shown.length < rs.length) {
           const what = ul === list ? 'maps' : 'layouts';
           ul.append(h('li', { class: 'part-more' }, button(`All ${rs.length.toLocaleString('en-US')} ${what}`, () => { open.add(ul); draw(ul); }, { class: 'more' })));
@@ -1964,8 +1973,8 @@ export class App {
       measure: this.writer.current().measure,
       infoOf: (id: string): ElementInfo => {
         const b = byId.get(id);
-        if (!b) return { id, type: null, name: null, hidden: false, knownOf: false };
-        return { id, type: typeof b.type === 'string' ? b.type : null, name: str(b, 'name'), hidden: b.hidden === true, knownOf: b.known_of === true };
+        if (!b) return { id, type: null, name: null, hidden: false, knownOf: false, served: false };
+        return { id, type: typeof b.type === 'string' ? b.type : null, name: str(b, 'name'), hidden: b.hidden === true, knownOf: b.known_of === true, served: true };
       },
       pinRow: (id: string) => pinById.get(id),
       pictureSized: () => {},
@@ -2093,8 +2102,8 @@ export class App {
   infoOf(ws: WorldState, id: string): ElementInfo {
     const b = ws.store.get(id);
     const t = ws.store.typeOf(id) ?? null;
-    if (!b) return { id, type: null, name: null, hidden: false, knownOf: false };
-    return { id, type: t, name: str(b, 'name'), hidden: b.hidden === true, knownOf: b.known_of === true };
+    if (!b) return { id, type: null, name: null, hidden: false, knownOf: false, served: false };
+    return { id, type: t, name: str(b, 'name'), hidden: b.hidden === true, knownOf: b.known_of === true, served: true };
   }
 
   private async mapPage(ws: WorldState, a: Address, gen: number, element: string | null, header: HTMLElement | null): Promise<void> {
@@ -2200,7 +2209,8 @@ export class App {
     ];
     const status: MapStatus = { progress: null, long: null, wait: null, failure: null, drawing: null, notes, count: null, about };
     const push = () => {
-      status.progress = progressLine(steps);
+      status.progress = progressLine(steps, !!status.wait);
+      status.read = { pins: steps[0].state === 'done', zones: steps[2].state === 'done', stopped: steps.some((st) => st.state === 'failed') };
       if (gen === this.gen) mv.setStatus({ ...status });
     };
     ws.onWait = (l) => {

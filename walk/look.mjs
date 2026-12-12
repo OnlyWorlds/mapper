@@ -3,13 +3,14 @@
 // "Sikelia". One page per size, moving inside the app so the world is read once a size; the page
 // keeps to one request at a time and waits out a 429 itself.
 //   npm run build && node walk/look.mjs [chromium|firefox]
-// Then the home, a world's page, its press and a layout with its List, and Sikelia's long list and
-// its Back, in light and dark at 1366 and 390 (LOOK=screens takes only these).
+// Then the home, a world's page, its press and a layout with its List (and a pressed Pin, and the
+// List while a read waits: the one 429 played here, every other answer the server's own), and
+// Sikelia's long list and its Back, in light and dark at 1366 and 390 (LOOK=screens takes only these).
 // Screenshots go to .scratch/look/.
 import { chromium, firefox } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { serve } from './serve.mjs';
-import { MOPPETOPIA as M, SIKELIA as S, M_ELEMENT, S_BIG } from './worlds.mjs';
+import { MOPPETOPIA as M, SIKELIA as S, M_ELEMENT, M_LAYOUT, S_BIG } from './worlds.mjs';
 
 const which = process.argv[2] === 'firefox' ? 'firefox' : 'chromium';
 const engine = which === 'firefox' ? firefox : chromium;
@@ -143,7 +144,32 @@ for (const scheme of ['light', 'dark']) {
     await page.waitForTimeout(1500);
     await snap('moppetopia-layout');
     await list('moppetopia-layout-list');
+    // A Pin pressed right of the middle: its name beside it, clear of the card.
+    const pts = await page.evaluate(() => window.__mapper.pins().map((p) => window.__mapper.screenOf(p.id)).filter((q) => q && q.x > 30 && q.x < innerWidth - 30 && q.y > 160 && q.y < innerHeight - 30).sort((a, b) => a.x - b.x));
+    if (pts.length) {
+      const q = pts[Math.floor(pts.length * 0.7)];
+      if (vp === '390') await page.touchscreen.tap(q.x, q.y);
+      else await page.mouse.click(q.x, q.y);
+      await page.waitForTimeout(1200);
+      await snap('moppetopia-layout-pressed');
+    }
     await page.click('.bar button.back');
+    // The same layout opened while a read waits: the List's rows not read yet, the count line partial.
+    // Only the first Markers read is answered here, with a 429; the page waits it out and reads again.
+    let held = false;
+    await page.route('https://www.onlyworlds.com/api/v2/marker/**', (route) => {
+      if (held) return route.continue();
+      held = true;
+      return route.fulfill({ status: 429, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'RateLimit-Reset', 'RateLimit-Reset': '6' }, body: JSON.stringify({ error: { code: 'rate_limited', message: 'Too many requests.' } }) });
+    });
+    await page.goto(`${site.url}/?world=${M}&map=${M_LAYOUT}`);
+    await page.waitForSelector('.status .wait', { timeout: 60_000 });
+    await page.click('.bar button[aria-controls="panel"]');
+    await page.waitForTimeout(300);
+    await snap('moppetopia-layout-wait-list');
+    await page.click('.bar button[aria-controls="panel"]');
+    await complete();
+    await page.unroute('https://www.onlyworlds.com/api/v2/marker/**');
 
     await page.goto(`${site.url}/?world=${S}`);
     await page.waitForSelector('.map-row');

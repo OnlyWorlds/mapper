@@ -46,6 +46,30 @@ export const KIND_WORDS: Record<MapKind, string> = {
   layout3d: 'a layout · 3D',
 };
 
+/** The one kind every row of a part is, else null (no rows, or rows of more than one kind). */
+export function oneKind(rs: readonly Pick<MapReading, 'kind'>[]): MapKind | null {
+  if (!rs.length) return null;
+  const k = rs[0].kind;
+  return rs.every((r) => r.kind === k) ? k : null;
+}
+
+/**
+ * A part of a world's page says what its rows are in one line, with no hedge; when the line names
+ * the rows' one kind, the rows drop it (`kindSaid`). A Maps part of more than one kind is drawn or
+ * pictured; every layout is laid out from the links, in 3D when every one is.
+ */
+export function partLine(part: 'maps' | 'layouts', rs: readonly Pick<MapReading, 'kind'>[]): { line: string; kindSaid: boolean } {
+  const k = oneKind(rs);
+  if (part === 'maps') {
+    if (k === 'picture') return { line: 'Each is a picture someone made.', kindSaid: true };
+    if (k === 'plan') return { line: 'Each is a plan someone drew, with no picture.', kindSaid: true };
+    return { line: 'Drawn or pictured by someone.', kindSaid: false };
+  }
+  if (!rs.length) return { line: 'Worked out from the world’s links.', kindSaid: false };
+  if (k === 'layout3d') return { line: 'Each is laid out in 3D from the world’s links.', kindSaid: true };
+  return { line: 'Each is laid out from the world’s links.', kindSaid: k === 'layout' };
+}
+
 export function readMap(map: Row, maps: readonly Row[], pins: readonly Row[] = []): MapReading {
   const lo = layoutOf(map, maps, pins);
   const raw = map.image_url;
