@@ -1022,7 +1022,8 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       };
       const before = await said();
       check(L('notes1: no hidden element drawn: no word of hidden elements over the map or under the List'), !before.over.includes('marked hidden') && !before.about.some((t) => t.includes('marked hidden')), JSON.stringify(before).slice(0, 400));
-      // Mill is marked hidden: placed, the line comes, under the List only.
+      // Mill is marked hidden: placed on a board, whose graph is a keeper's (hidden ends and their links
+      // drawn), the line would not be true, so it is said neither under the List nor over the map.
       await page.selectOption('#board-type', 'location');
       await until(page, () => [...document.querySelectorAll('.board-row')].some((b) => b.textContent.includes('Mill')));
       await page.locator('.board-row', { hasText: 'Mill' }).first().click();
@@ -1030,7 +1031,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await idle(page);
       await sleep(300);
       const after = await said();
-      check(L('notes1: a hidden element drawn: the line said once, under the List in About, not over the map'), !after.over.includes('marked hidden') && after.about.includes(hiddenLine), JSON.stringify(after).slice(0, 400));
+      check(L('notes1: a hidden element drawn on a board: its links are drawn, so no word of hidden elements, over the map or under the List'), !after.over.includes('marked hidden') && !after.about.includes(hiddenLine), JSON.stringify(after).slice(0, 400));
       // Undo of a move says where it goes back to; the card's take off says its cost.
       const gus = keelPinOf(keel, PLAN, GUS);
       await dragPin(page, { x: gus.x, y: gus.y }, { x: gus.x + 200, y: gus.y + 120 });

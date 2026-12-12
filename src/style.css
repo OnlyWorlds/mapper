@@ -360,7 +360,7 @@ button.quiet.danger:hover, button.quiet.danger:focus-visible { color: var(--erro
   .mapview.board .tools { margin-left: auto; }
   .mapview.board button, .mapview.board .ow-waymark__mark, .new-map button, .pin-step button { min-height: 44px; }
   .mapview.board button.quiet { min-height: 44px; padding-top: 0.5rem; padding-bottom: 0.5rem; }
-  .board-bar .saves button.undo { min-height: 44px; }
+  .board-bar .saves button.undo, .board-bar .saves button.new-sketch { min-height: 44px; }
 }
 /* A plan's row on a world page: the home's ring where a picture's small copy stands. */
 .row-thumb .wring { position: absolute; inset: 0; margin: auto; width: 34px; height: 34px; font-size: 15px; }
