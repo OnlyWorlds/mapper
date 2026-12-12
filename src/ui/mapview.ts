@@ -1411,7 +1411,7 @@ export class MapView implements ModeHost {
     });
     rows.sort((a, b) => byName(a.name, b.name));
     // How the picture was made first, so it is in reach however many rows follow.
-    box.append(this.aboutBox, h('h2', {}, `${this.unsaved ? 'On this picture' : 'On this map'} (${rows.length})`));
+    box.append(this.aboutBox, h('h2', {}, `${this.unsaved ? 'On this layout' : 'On this map'} (${rows.length})`));
     const ul = h('ul', { class: 'rows list-rows' });
     for (const r of rows) {
       const b = button('', () => this.selectElement(r.el, true), { class: 'row' });
@@ -1429,7 +1429,7 @@ export class MapView implements ModeHost {
     const box = this.aboutBox;
     clear(box);
     const about = this.aboutLines();
-    if (about.length) box.append(h('h2', {}, this.unsaved ? 'About this picture' : 'About this map'), ...about.map((t) => h('p', { class: 'note' }, t)));
+    if (about.length) box.append(h('h2', {}, this.unsaved ? 'About this layout' : 'About this map'), ...about.map((t) => h('p', { class: 'note' }, t)));
   }
 
   private toggleLines(): void {

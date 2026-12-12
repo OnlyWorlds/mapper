@@ -46,6 +46,21 @@ export const KIND_WORDS: Record<MapKind, string> = {
   layout3d: 'a layout · 3D',
 };
 
+/** A part of a world's page whose rows are all one kind says it once, after its own line, and its rows drop it. */
+export const ALL_KIND_WORDS: Record<MapKind, string> = {
+  picture: 'All are pictures.',
+  plan: 'All are plans, with no picture.',
+  layout: 'All are flat.',
+  layout3d: 'All are in 3D.',
+};
+
+/** The one kind of a part of two or more rows that are all that kind, else null (a single row keeps its own words). */
+export function oneKind(rs: readonly Pick<MapReading, 'kind'>[]): MapKind | null {
+  if (rs.length < 2) return null;
+  const k = rs[0].kind;
+  return rs.every((r) => r.kind === k) ? k : null;
+}
+
 export function readMap(map: Row, maps: readonly Row[], pins: readonly Row[] = []): MapReading {
   const lo = layoutOf(map, maps, pins);
   const raw = map.image_url;

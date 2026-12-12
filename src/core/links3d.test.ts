@@ -224,8 +224,8 @@ describe('the hold refused', () => {
 
 describe('the words', () => {
   it('say each state plainly, with no dash', () => {
-    expect(keptWords(0)).toBe('Kept the picture you last saw here; 0 placed new.');
-    expect(keptWords(1234)).toBe('Kept the picture you last saw here; 1,234 placed new.');
+    expect(keptWords(0)).toBe('Kept the layout you last saw here; 0 placed new.');
+    expect(keptWords(1234)).toBe('Kept the layout you last saw here; 1,234 placed new.');
     expect(readAtWords(new Date(2026, 10, 16, 9, 4))).toBe('Read at 09:04; a reload reads again.');
     expect(readingWords(1, 0)).toBe('Reading what you can see of the world: 1 element so far, 0 s.');
     expect(layingWords(2500, 3)).toBe('Laying out the 2,500 elements read, 3 s so far.');
@@ -234,12 +234,12 @@ describe('the words', () => {
     expect(KIND_WORDS).toBe('a layout · 3D');
     expect(OFFER_BUTTON).toBe('Draw one now');
     expect(floorWords3d(0)).toBeNull();
-    expect(floorWords3d(1)).toBe('1 element links to nothing here, so it stands beside the picture.');
-    expect(floorWords3d(1234)).toBe('1,234 elements link to nothing here, so they stand beside the picture.');
+    expect(floorWords3d(1)).toBe('1 element links to nothing here, so it stands beside the layout.');
+    expect(floorWords3d(1234)).toBe('1,234 elements link to nothing here, so they stand beside the layout.');
     expect(longWords3d(null)).toBeNull();
     expect(longWords3d(LONG_AT - 1)).toBeNull();
-    expect(longWords3d(8901)).toBe('This world has 8,901 elements you can see: drawing them can take a minute or more.');
-    expect(OLD_LINE).toBe('The layout method has changed since the picture you last saw here, so that picture was dropped and this one was laid out from nothing.');
+    expect(longWords3d(8901)).toBe('This world has 8,901 elements you can see: drawing them can take a while.');
+    expect(OLD_LINE).toBe('The layout method has changed since the layout you last saw here, so that layout was dropped and this one was laid out from nothing.');
     const all = [OLD_LINE, floorWords3d(1)!, floorWords3d(2)!, keptWords(3), KEPT_DEVICE_LINE, KEPT_PAGE_LINE, longWords3d(9000)!, LOST_LINE, NO_STORE_LINE, NOT_KEPT_LINE, NO_PLATE_LINE, EMPTY_LINE, FAILED_LINE, STOPPED_LINE, UNSAVED_LINE, OFFER_WORDS, ceilingWords3d(), HEAD];
     for (const w of all) {
       expect(w).not.toMatch(/[—–]/);

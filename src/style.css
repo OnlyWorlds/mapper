@@ -191,6 +191,10 @@ button.quiet:hover, button.quiet:focus-visible { border-color: transparent; colo
 /* "How sign-in works" opens in place, and looks as every link does: underlined at rest, darker under the pointer. */
 .how summary { display: inline-block; cursor: pointer; color: var(--hover); font-size: 0.9rem; list-style: none; padding: 0.15rem 0; text-decoration: underline; text-underline-offset: 3px; }
 .how summary::-webkit-details-marker { display: none; }
+/* Its turn sign: a small triangle before the words, pointing at them shut and down once open, so it reads as opening in place. */
+.how summary::before { content: ''; display: inline-block; width: 0; height: 0; border-style: solid; border-width: 0.3em 0 0.3em 0.45em; border-color: transparent transparent transparent currentColor; margin-right: 0.4em; vertical-align: 0.05em; transition: transform 0.15s ease; }
+.how[open] summary::before { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .how summary::before { transition: none; } }
 .how summary:hover { color: var(--link-hover); }
 .how p { margin: 0.2rem 0 0.4rem; }
 .said:not([hidden]) { display: block; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.8rem 0; max-width: 42rem; }

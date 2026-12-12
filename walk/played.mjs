@@ -434,6 +434,22 @@ for (const [vp, opts] of [
       const focusHow = await look('.how summary');
       check(`${vp} "How sign-in works" takes the same 2 px teal focus outline as every press and link`, onHow && focusHow?.outline === 'solid 2px rgb(14, 116, 144)', JSON.stringify(focusHow));
     }
+    // Its turn sign: a small triangle drawn before the words, turned once the words are open, so it
+    // reads as opening in place; the details element's own state carries it, and it shuts again.
+    const turnSign = () => page.evaluate(() => {
+      const s = document.querySelector('.how summary');
+      if (!s) return null;
+      const b = getComputedStyle(s, '::before');
+      return { content: b.content, w: parseFloat(b.borderLeftWidth) || 0, h: (parseFloat(b.borderTopWidth) || 0) + (parseFloat(b.borderBottomWidth) || 0), colour: b.borderLeftColor, ink: getComputedStyle(s).color, turn: b.transform, open: s.parentElement.open };
+    });
+    const shut = await turnSign();
+    await page.click('.how summary');
+    await page.waitForTimeout(300);
+    const opened = await turnSign();
+    await page.click('.how summary');
+    await page.waitForTimeout(300);
+    const shutAgain = await turnSign();
+    check(`${vp} "How sign-in works" has a turn sign in its own ink that turns when it opens in place, and back when it shuts`, !!shut && shut.content !== 'none' && shut.w > 0 && shut.h > 0 && shut.colour === shut.ink && !shut.open && shut.turn === 'none' && opened.open && opened.turn !== 'none' && !shutAgain.open && shutAgain.turn === 'none', JSON.stringify({ shut, opened, shutAgain }));
     // The globe beside a world's name: its word, and its ink at 3:1 or more on the ground in both schemes.
     const globe = async () => page.evaluate(() => {
       const m = document.querySelector('.world-name .ow-waymark__mark');
@@ -521,7 +537,7 @@ for (const [vp, opts] of [
     const kept = await page.evaluate(() => ({ tag: document.activeElement?.tagName ?? null, name: document.activeElement?.querySelector('.row-name')?.textContent ?? null }));
     check(`${vp} the list drawn again when the pin counts land keeps the keyboard on its row`, !before.toLowerCase().includes(' pin') && kept.tag === 'BUTTON' && kept.name === 'MoppetopiaMap', `${before} / ${JSON.stringify(kept)}`);
     const rows = await page.$$eval('.map-row', (els) => els.map((e) => e.textContent));
-    check(`${vp} the Maps list`, rows.length === 3 && rows.some((r) => r.includes('MoppetopiaMapa picture · 5 pins')) && rows.some((r) => r.includes('a layout · 3D · 170 pins')), JSON.stringify(rows));
+    check(`${vp} the Maps list`, rows.length === 3 && rows.some((r) => r.includes('MoppetopiaMap5 pins')) && !rows.some((r) => r.includes('a picture')) && rows.some((r) => r.includes('a layout · 3D · 170 pins')), JSON.stringify(rows));
     // Two parts, said apart: maps someone drew or pictured, layouts worked out from the links.
     const parts = await page.evaluate(() => {
       const part = (sel) => {
@@ -530,7 +546,7 @@ for (const [vp, opts] of [
       };
       return { maps: part('.maps-part'), layouts: part('.layouts-part') };
     });
-    check(`${vp} a world's page lists its Maps and its Layouts as two parts, each with its heading`, parts.maps?.head.startsWith('Maps') && parts.maps.words === 'Drawn or pictured by someone.' && parts.maps.rows.join('|') === 'Moppetopia Space Map|MoppetopiaMap'
+    check(`${vp} a world's page lists its Maps and its Layouts as two parts, each with its heading`, parts.maps?.head.startsWith('Maps') && parts.maps.words === 'Drawn or pictured by someone. All are pictures.' && parts.maps.rows.join('|') === 'Moppetopia Space Map|MoppetopiaMap'
       && parts.layouts?.head.startsWith('Layouts') && parts.layouts.words === 'Worked out from the world’s links.' && parts.layouts.rows.join('|') === 'Moppetopia: layout', JSON.stringify(parts));
     const press3d = await page.evaluate(() => {
       const b = document.querySelector('button.links3d-press');
@@ -1178,9 +1194,17 @@ for (const [vp, opts] of [
     await page.click('.maps-part .part-more button');
     const opened = await page.evaluate(() => ({ rows: document.querySelectorAll('.map-row').length, more: document.querySelectorAll('.part-more').length, focus: document.activeElement?.closest('li') === document.querySelectorAll('.maps-part .rows > li')[12] }));
     check(`${vp} All ${S_MAPS} maps opens the rest in place, the focus on the thirteenth`, opened.rows === S_MAPS + 1 && opened.more === 0 && opened.focus, JSON.stringify(opened));
+    // A part whose rows are all one kind says it once, in its own line, and its rows drop it; a part of one row keeps its row's words.
+    const kinds9 = await page.evaluate(() => ({
+      maps: document.querySelector('.maps-part .part-words')?.textContent ?? null,
+      layouts: document.querySelector('.layouts-part .part-words')?.textContent ?? null,
+      mapMetas: [...new Set([...document.querySelectorAll('.maps-part .map-row .row-meta')].map((m) => m.textContent))],
+      layoutMetas: [...document.querySelectorAll('.layouts-part .map-row .row-meta')].map((m) => m.textContent),
+    }));
+    check(`${vp} Sikelia's Maps, all pictures, say so once ("Drawn or pictured by someone. All are pictures.") and no row says "a picture"; its one layout keeps its row's words`, kinds9.maps === 'Drawn or pictured by someone. All are pictures.' && kinds9.mapMetas.every((m) => !m.includes('a picture')) && kinds9.layouts === 'Worked out from the world’s links.' && kinds9.layoutMetas.length === 1 && kinds9.layoutMetas[0].startsWith('a layout'), JSON.stringify(kinds9));
     check(`${vp} Sikelia's list leaves the pin counts out and says so in a person's words`, (await page.locator('.map-row').count()) === S_MAPS + 1 && (await page.textContent('main')).includes('Pin counts are left out for a world this large.'));
     const long9 = await page.evaluate(() => document.querySelector('.links3d-offer .long3d')?.textContent ?? null);
-    check(`${vp} Sikelia's press says before it is pressed that drawing its ${S_SEEN.toLocaleString('en-US')} elements takes a while`, long9 === `This world has ${S_SEEN.toLocaleString('en-US')} elements you can see: drawing them can take a minute or more.`, String(long9));
+    check(`${vp} Sikelia's press says before it is pressed that drawing its ${S_SEEN.toLocaleString('en-US')} elements takes a while`, long9 === `This world has ${S_SEEN.toLocaleString('en-US')} elements you can see: drawing them can take a while.`, String(long9));
     const farRow = page.locator('.maps-part .map-row:has(.row-name:text-is("Sikelia"))');
     await farRow.scrollIntoViewIfNeeded();
     const leftAt = await farRow.evaluate((b) => ({ id: b.dataset.map, index: [...document.querySelectorAll('.maps-part .map-row')].indexOf(b), top: Math.round(b.getBoundingClientRect().top), y: Math.round(scrollY) }));

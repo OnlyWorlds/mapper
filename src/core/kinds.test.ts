@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { elementMapOrder, linesAlwaysOn, readMap } from './kinds';
+import { ALL_KIND_WORDS, elementMapOrder, linesAlwaysOn, oneKind, readMap } from './kinds';
 import type { Row } from './types';
 
 const maps: Row[] = [
@@ -13,6 +13,15 @@ const maps: Row[] = [
 ];
 
 describe('the kinds of Map', () => {
+  it('says a part’s one kind once, only for two or more rows of it', () => {
+    const r = Object.fromEntries(maps.map((m) => [m.id, readMap(m, maps)]));
+    expect(oneKind([r.p, r.p])).toBe('picture');
+    expect(ALL_KIND_WORDS.picture).toBe('All are pictures.');
+    expect(oneKind([r.p])).toBeNull();
+    expect(oneKind([r.p, r.n])).toBeNull();
+    expect(oneKind([r.l3, r.m])).toBe('layout3d');
+    expect(oneKind([r.l, r.l3])).toBeNull();
+  });
   it('words each kind', () => {
     const w = Object.fromEntries(maps.map((m) => [m.id, readMap(m, maps).words]));
     expect(w).toEqual({ p: 'a picture', n: 'a plan', d: 'a plan', h: 'a plan', l: 'a layout', l3: 'a layout · 3D', m: 'a layout · 3D' });
