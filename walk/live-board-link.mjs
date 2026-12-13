@@ -16,14 +16,14 @@
 // its recorded id and read back 401; the walk's key, then its token. Every id is written to
 // .scratch/live-board-link-ids.json as it is made.
 //
-//   CREW_WALK_ACCOUNTS=<file> [LIVE_PIN=…] [LIVE_WORLD=<id>] node walk/live-board-link.mjs <b|c|d> [chromium|firefox]
+//   CREW_WALK_<X>_LOGIN=… CREW_WALK_<X>_PASSWORD=… [CREW_WALK_<X>_PIN=…] [LIVE_WORLD=<id>] node walk/live-board-link.mjs <b|c|d> [chromium|firefox]
 //
-// LIVE_PIN, LIVE_WORLD and MAPPER_URL as in walk/live-board-signin.mjs; claim the account first.
+// CREW_WALK_<X>_PIN, LIVE_WORLD and MAPPER_URL as in walk/live-board-signin.mjs; claim the account first.
 // LIVE_PLAYED=1 walks the same steps against the played keel and this build (dist, or MAPPER_DIST) served
 // as https://maps.onlyworlds.com inside the browser, nothing reaching any server: the script's own check.
 //   LIVE_PLAYED=1 node walk/live-board-link.mjs [chromium|firefox]
 import { chromium, firefox } from '@playwright/test';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { linkFields, OwV2Client } from '@onlyworlds/sdk';
 import { hostFor } from './host.mjs';
 import { playedKeel } from './keel.mjs';
@@ -39,23 +39,28 @@ const SIGNED_OUT = 'Signed out, and the sign-in is removed from your OnlyWorlds 
 const PLAYED_PIN = '2468';
 const tag = `${PLAYED ? 'played ' : ''}${which}`;
 
-// ---- the account: the crew's file (live), or a played one
-let email = 'walker@played.example';
+// ---- the account: from the environment (live; set from outside the repository, never printed), or a played one
+let login = 'walker@played.example';
 let password = 'played';
+let PIN = PLAYED ? PLAYED_PIN : null;
 if (!PLAYED) {
   const letter = args.map((a) => /^(crew-walk-)?([bcd])$/.exec(a)?.[2]).find(Boolean);
-  if (!letter || !process.env.CREW_WALK_ACCOUNTS) {
-    console.error('usage: CREW_WALK_ACCOUNTS=<file> node walk/live-board-link.mjs <b|c|d> [chromium|firefox], or LIVE_PLAYED=1');
+  if (!letter) {
+    console.error('usage: node walk/live-board-link.mjs <b|c|d> [chromium|firefox], with CREW_WALK_<X>_LOGIN and _PASSWORD set; or LIVE_PLAYED=1');
     process.exit(2);
   }
-  const row = readFileSync(process.env.CREW_WALK_ACCOUNTS, 'utf8').split(String.fromCharCode(10)).map((l) => l.trim()).find((l) => l.startsWith(`crew-walk-${letter} `) && l.includes('@'));
-  if (!row) {
-    console.error(`no account crew-walk-${letter} in CREW_WALK_ACCOUNTS`);
-    process.exit(2);
+  const env = (k) => process.env[`CREW_WALK_${letter.toUpperCase()}_${k}`];
+  for (const k of ['LOGIN', 'PASSWORD']) {
+    if (!env(k)) {
+      console.error(`set CREW_WALK_${letter.toUpperCase()}_${k}: the team's walk-accounts runner sets it, from outside the repository`);
+      process.exit(2);
+    }
   }
-  [, email, password] = row.split(/\s+/);
+  login = env('LOGIN');
+  password = env('PASSWORD');
+  PIN = env('PIN') || null;
 }
-const PIN = process.env.LIVE_PIN ?? (PLAYED ? PLAYED_PIN : null);
+const signInAs = login.includes('@') ? { email: login } : { username: login };
 
 let failures = 0;
 const check = (name, ok, detail = '') => {
@@ -135,7 +140,7 @@ if (PLAYED) {
   secret.walkToken = t.token;
   made.walkToken = t.id;
 } else {
-  const w = await new OwV2Client({ client: 'mapper-walk', fetch: (i, init = {}) => fetch(i, { ...init, signal: AbortSignal.timeout(20_000) }) }).signInWithPassword({ email, password, tokenName: 'mapper live board walk' });
+  const w = await new OwV2Client({ client: 'mapper-walk', fetch: (i, init = {}) => fetch(i, { ...init, signal: AbortSignal.timeout(20_000) }) }).signInWithPassword({ ...signInAs, password, tokenName: 'mapper live board walk' });
   secret.walkToken = w.token;
   made.walkToken = w.id;
 }
@@ -328,13 +333,13 @@ try {
     for (let i = 1; i <= 10; i++) await page.mouse.move(from.x + ((to.x - from.x) * i) / 10, from.y + ((to.y - from.y) * i) / 10);
     await page.mouse.up();
   }
-  /** Every write answered; a PIN the board asks for typed once (LIVE_PIN), its answer waited for too. */
+  /** Every write answered; a PIN the board asks for typed once (CREW_WALK_<X>_PIN), its answer waited for too. */
   async function settle() {
     for (let i = 0; i < 2; i++) {
       await until(() => !window.__mapper?.board?.queued || !!window.__mapper?.board?.ask, null, 60_000);
       const b = await board();
       if (!b?.ask) return;
-      if (!PIN) throw new Error(`the board asks for a PIN ("${b.ask}"): set LIVE_PIN`);
+      if (!PIN) throw new Error(`the board asks for a PIN ("${b.ask}"): set CREW_WALK_<X>_PIN`);
       await page.fill('#board-pin', PIN);
       await page.click('.board-bar .pin-save');
       await until(() => !window.__mapper?.board?.ask, null, 30_000);
@@ -363,7 +368,7 @@ try {
       await mark();
       if (where === 'signin') {
         if (++seen.signInPage > 1) throw new Error(`sign-in ${n}: keel's sign-in page came back after the login`);
-        await page.fill('input[name="login"]', email);
+        await page.fill('input[name="login"]', login);
         await page.fill('input[name="password"]', password);
         await page.locator('form button[type="submit"]').first().click();
       } else {
