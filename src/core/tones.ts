@@ -49,9 +49,16 @@ export function toneOf(supertype: unknown, subtype: unknown): Tone | null {
   return toneOfWords(supertype) ?? toneOfWords(subtype);
 }
 
-/** What a Zone or Marker is, in its card's words: "River", "line · River", or null when it says nothing. */
+/** Supertypes that only name a shape, which the card already says ("A line of 9 points"). */
+export const SHAPE_WORDS: ReadonlySet<string> = new Set(['line', 'polygon', 'point', 'area']);
+
+/**
+ * What a Zone or Marker is, in its card's words: "Territory · Settled", "River", or null when it
+ * says nothing. A supertype that is only a shape word is left out ("line" with "River" reads "River").
+ */
 export function kindWords(supertype: unknown, subtype: unknown): string | null {
-  const s = typeof supertype === 'string' ? supertype.trim() : '';
+  const raw = typeof supertype === 'string' ? supertype.trim() : '';
+  const s = SHAPE_WORDS.has(raw.toLowerCase()) ? '' : raw;
   const b = typeof subtype === 'string' ? subtype.trim() : '';
   if (s && b) return `${s} · ${b}`;
   return s || b || null;

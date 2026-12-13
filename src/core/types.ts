@@ -40,7 +40,7 @@ export interface ZoneItem extends ItemBase {
   area: number;
   /** What its supertype (then subtype) says it is, as a colour's tone (`tones.ts`); null keeps today's colour. */
   tone?: Tone | null;
-  /** Its supertype and subtype in the card's words ("line · River"), or null. */
+  /** Its supertype and subtype in the card's words ("Territory · Settled", or "River" where the supertype is only a shape word), or null. */
   said?: string | null;
 }
 

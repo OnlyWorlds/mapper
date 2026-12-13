@@ -1306,7 +1306,7 @@ for (const [vp, opts] of [
     const zones9 = await mapper(() => window.__mapper.zones());
     const zoneRows9 = new Map(Object.entries(fx.api).filter(([k]) => k.startsWith('/api/v2/zone/') && k.includes(S)).flatMap(([, v]) => JSON.parse(v.body).data ?? []).map((z) => [z.id, z]));
     const toneWant = (z) => { const st = (z?.subtype ?? '').toLowerCase(); return /\b(river|sea)\b/.test(st) ? 'water' : /\b(route|path)\b/.test(st) ? 'road' : null; };
-    const toneBad = zones9.filter((z) => z.tone !== toneWant(zoneRows9.get(z.element)) || z.said !== [zoneRows9.get(z.element)?.supertype, zoneRows9.get(z.element)?.subtype].filter((x) => x && x.trim()).join(' · '));
+    const toneBad = zones9.filter((z) => z.tone !== toneWant(zoneRows9.get(z.element)) || z.said !== ([['line', 'polygon', 'point', 'area'].includes((zoneRows9.get(z.element)?.supertype ?? '').trim().toLowerCase()) ? '' : zoneRows9.get(z.element)?.supertype, zoneRows9.get(z.element)?.subtype].filter((x) => x && x.trim()).join(' · ') || null));
     const tally9 = zones9.reduce((a, z) => ((a[z.tone ?? 'none'] = (a[z.tone ?? 'none'] ?? 0) + 1), a), {});
     check(`${vp} notes6: each of Sikelia's 344 Zones takes its tone from its words (water ${tally9.water}, road ${tally9.road}, today's colour ${tally9.none})`, zones9.length === 344 && toneBad.length === 0 && tally9.water === 128 && tally9.road === 201, JSON.stringify({ tally9, bad: toneBad.slice(0, 2) }));
     // A river pressed: its card names it a river, and it is drawn in the water's blue.
@@ -1348,7 +1348,7 @@ for (const [vp, opts] of [
       await rp.screenshot({ path: `.scratch/shots/played-${which}-${vp}-${String(++shot).padStart(2, '0')}-sikelia-river.png` });
     }
     await rp.close();
-    check(`${vp} notes6: a river pressed: its card says Zone, then "line · River"`, !!river && riverCard?.type === 'Zone' && riverCard?.said === 'line · River', JSON.stringify({ river: river?.id ?? null, riverCard }));
+    check(`${vp} notes6: a river pressed: its card says Zone, then "River" (the shape word left out)`, !!river && riverCard?.type === 'Zone' && riverCard?.said === 'River', JSON.stringify({ river: river?.id ?? null, riverCard }));
     // notes6: the way back is the house's back control: an arrow and the name of where it goes (the
     // world's page, Sikelia), said to a screen reader as "Back to Sikelia".
     const back9 = await page.evaluate(() => { const b = document.querySelector('.mapview button.back'); return b ? { seen: b.innerText.replace(/\s+/g, ' ').trim(), name: b.querySelector('.back-name')?.textContent ?? null, arrowHidden: b.querySelector('.back-arrow')?.getAttribute('aria-hidden') ?? null, said: b.textContent.replace('←', '').replace(/\s+/g, ' ').trim(), h: Math.round(b.getBoundingClientRect().height) } : null; });

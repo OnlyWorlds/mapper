@@ -1771,7 +1771,7 @@ export class MapView implements ModeHost {
     const type = info.type ?? pins[0]?.elementType ?? (zones.length ? 'zone' : null);
     const name = h('h2', { class: 'el-name' }, this.called(info));
     const block = h('div', { class: 'block' }, name, h('p', { class: 'type' }, typeName(type)));
-    // What a Zone is, by its supertype and subtype (or its Markers'), when it says: "line · River".
+    // What a Zone is, by its supertype and subtype (or its Markers'), when it says: "River" (a shape word as the supertype is left out).
     for (const said of new Set(zones.map((z) => z.said).filter((x): x is string => !!x))) block.append(h('p', { class: 'kind-said' }, said));
     if (info.name && type) {
       try {
