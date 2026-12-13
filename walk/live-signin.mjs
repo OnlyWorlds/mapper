@@ -21,11 +21,13 @@
 // Every request carries its own time limit. Credentials, tokens and the callback's code are never
 // printed, and no screenshot is taken on keel's sign-in page. Screenshots go to .scratch/live-signin/.
 // Claim the test account first, as the team's other walks do, so no two walks sign in on it at once.
-//   CREW_WALK_ACCOUNTS=<file> node walk/live-signin.mjs <b|c|d> [chromium|firefox] [phone]
+//   CREW_WALK_<X>_LOGIN=… CREW_WALK_<X>_PASSWORD=… node walk/live-signin.mjs <b|c|d> [chromium|firefox] [phone]
+// X is the letter in upper case; LOGIN is the account's name (or its address), and the values come from
+// outside the repository (the team's walk-accounts runner sets them), read here and never printed.
 // MAPPER_URL=<origin> reads another host; keel returns a sign-in only to https://maps.onlyworlds.com,
 // and the mapper offers Sign in only there, so another origin stops at step 1 with a FAIL.
 // LIVE_IP=<ip> pins the host, as walk/live.mjs does. Exits 1 on any failed check, 2 on the watchdog.
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium, firefox } from '@playwright/test';
 import { OwV2Client } from '@onlyworlds/sdk';
@@ -50,17 +52,16 @@ const SHOTS = fileURLToPath(new URL('../.scratch/live-signin/', import.meta.url)
 mkdirSync(SHOTS, { recursive: true });
 const shotName = (name) => `${SHOTS}${which}-${phone ? 'phone' : 'desk'}-${letter}-${name}.png`;
 
-// The account, from the crew's file outside the repository (as the parlor's walk/accounts.mjs reads it).
-if (!process.env.CREW_WALK_ACCOUNTS) {
-  console.error("set CREW_WALK_ACCOUNTS to the crew's accounts file (outside the repo)");
+// The account, from the environment (set from outside the repository), never printed.
+const fromEnv = (k) => {
+  const name = `CREW_WALK_${letter.toUpperCase()}_${k}`;
+  if (process.env[name]) return process.env[name];
+  console.error(`set ${name}: the team's walk-accounts runner sets it, from outside the repository`);
   process.exit(2);
-}
-const row = readFileSync(process.env.CREW_WALK_ACCOUNTS, 'utf8').split(String.fromCharCode(10)).map((l) => l.trim()).find((l) => l.startsWith(`${label} `) && l.includes('@'));
-if (!row) {
-  console.error(`no account ${label} in CREW_WALK_ACCOUNTS`);
-  process.exit(2);
-}
-const [, email, password] = row.split(/\s+/);
+};
+const login = fromEnv('LOGIN');
+const password = fromEnv('PASSWORD');
+const signInAs = login.includes('@') ? { email: login } : { username: login };
 
 let failures = 0;
 const check = (name, ok, detail = '') => {
@@ -98,7 +99,7 @@ const waitUntil = async (pred, ms) => {
 };
 
 // 0. The walk's own token: minted first and recorded, for the account's lists and the take-back.
-const walk = await new OwV2Client({ client: 'mapper-walk', fetch: limited(20_000) }).signInWithPassword({ email, password, tokenName: 'mapper live sign-in walk' });
+const walk = await new OwV2Client({ client: 'mapper-walk', fetch: limited(20_000) }).signInWithPassword({ ...signInAs, password, tokenName: 'mapper live sign-in walk' });
 const acct = async (method, path) => {
   const r = await fetch(`${API}${path}`, { method, headers: bearer(walk.token), signal: AbortSignal.timeout(20_000) });
   return { status: r.status, body: r.status === 204 ? null : await r.json().catch(() => null) };
@@ -254,7 +255,7 @@ async function signIn(n) {
     }
     if (where === 'signin') {
       if (++seen.signInPage > 1) throw new Error(`sign-in ${n}: keel's sign-in page came back after the login (refused, or its budget spent)`);
-      await page.fill('input[name="login"]', email);
+      await page.fill('input[name="login"]', login);
       await page.fill('input[name="password"]', password);
       await mark();
       await page.locator('form button[type="submit"]').first().click();
