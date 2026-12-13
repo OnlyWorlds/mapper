@@ -214,6 +214,11 @@ export class MapView implements ModeHost {
   private moves = new Map<string, [number, number]>();
   /** The sketch selected (a sketch is no scene item: the board keeps it in page memory). */
   sketchSelected: string | null = null;
+  /**
+   * The sketch selected by its own making, until the person presses anything else or selects it again:
+   * Backspace (a Mac's delete key) takes a sketch only when a press selected it, never one just named.
+   */
+  private sketchJustMade: string | null = null;
   /** A sketch being dragged: where it started, where the pointer went down, where it is drawn now. */
   private sketchGrab: { id: string; from: { x: number; y: number }; down: [number, number]; at: [number, number] | null } | null = null;
   /** The name field of a sketch being made, open at a point of the frame. */
@@ -696,6 +701,7 @@ export class MapView implements ModeHost {
       if (made) {
         this.clearPending = true;
         this.selectSketch(made);
+        this.sketchJustMade = made;
       }
       this.canvas.focus({ preventScroll: true });
     };
@@ -724,6 +730,7 @@ export class MapView implements ModeHost {
   /** A sketch selected by a press (its card shows Make it an element and Delete sketch). */
   selectSketch(id: string | null): void {
     this.sketchSelected = id;
+    this.sketchJustMade = null;
     if (id) {
       this.selection.clear();
       this.many = [];
@@ -1215,7 +1222,14 @@ export class MapView implements ModeHost {
       this.restored++;
       this.invalidate();
     });
+    // Any press, by pointer or by another key, ends a just-made sketch's hold on Backspace.
+    on(this.root, 'pointerdown', () => {
+      this.sketchJustMade = null;
+    }, { capture: true });
     on(window, 'keydown', (e: KeyboardEvent) => {
+      const justMade = this.sketchJustMade;
+      // (The Enter that made it reaches here too, from its name field: that one is not another press.)
+      if (e.key !== 'Backspace' && (e.target as HTMLElement | null)?.id !== 'sketch-name') this.sketchJustMade = null;
       if (e.key === 'Escape' && !this.els.panel.hidden && document.activeElement !== this.canvas) this.clearSelection();
       if (!this.board || inTextField(document.activeElement)) return;
       if ((e.key === 'z' || e.key === 'Z') && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
@@ -1224,10 +1238,11 @@ export class MapView implements ModeHost {
         return;
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        // A sketch element has no undo: only Delete takes it (and its card's press), never Backspace,
-        // which a person still typing its name may press once more after Enter.
+        // A sketch element has no undo: Backspace (a Mac's delete key) takes it only when a press
+        // selected it, never right after its own making, when a person still typing its name may
+        // press it once more after Enter. Delete and its card's press always do.
         if (this.sketchSelected) {
-          if (e.key !== 'Delete') return;
+          if (e.key === 'Backspace' && justMade === this.sketchSelected) return;
           e.preventDefault();
           const id = this.sketchSelected;
           this.selectSketch(null);

@@ -283,6 +283,17 @@ export async function boardLinkWalk({ browser, which, vp, opts, check, base, onl
     }
     await sleep(150);
     check(L('Delete removes a sketch'), !(await sketchOf(page, 'Finch')));
+    // notes6: a sketch element selected by a press is taken by Backspace (a Mac's delete key), as it
+    // was before; only one just made keeps through it.
+    const robin = await newSketch(page, 'Robin');
+    await page.click('.card .card-bar .close');
+    await page.click('button[aria-label="Fit the map"]');
+    await sleep(200);
+    await pressAt(page, robin.x, robin.y);
+    await page.waitForSelector('.sketch-card', { state: 'visible', timeout: 5000 });
+    await page.keyboard.press('Backspace');
+    await sleep(150);
+    check(L('notes6: a sketch element selected by a press is deleted by Backspace'), !(await sketchOf(page, 'Robin')) && (await page.locator('.sketch-card').count()) === 0);
     check(L('making, moving and deleting sketches writes nothing'), keel.writes.length === writes0, JSON.stringify(keel.writes.slice(writes0)));
     const kept = await page.evaluate(async () => ({ local: localStorage.length, session: sessionStorage.length, idb: indexedDB.databases ? (await indexedDB.databases()).map((d) => d.name) : [], url: location.href }));
     const named = sent.filter((r) => r.includes('Wren') || r.includes('Finch'));
