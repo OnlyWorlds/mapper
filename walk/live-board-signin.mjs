@@ -463,10 +463,22 @@ try {
   check('a reload is signed out', (await page.evaluate(() => window.__mapper.signedIn)) === false);
   // The first sign-in's token is revoked as the page leaves, and its key with it (bound to the token):
   // one request, keepalive, best effort (a page that leaves can lose it; the README's known gap). Read
-  // back and said, not counted: the teardown takes back by id whatever is still live.
-  const firstKey = await keyStatus(secret.keys.get(made.pageKeys[0]));
-  const firstToken = await tokenStatus(secret.tokens.get(made.pageTokens[0]));
-  note(`after the reload, the first sign-in's key reads ${firstKey} and its token ${firstToken}${firstKey === 401 && firstToken === 401 ? ' (both revoked as the page left)' : ' (left live by the leaving page: the teardown takes them back by id)'}`);
+  // back in that order: the token first, waited for until it reads 401 (the keepalive DELETE is not
+  // waited for by the page, so a read sent before it lands still answers 200), then its bound key at
+  // 0, 5 and 30 s, which keel revokes in the same commit as the token. A token still live after 8 s
+  // means the leaving request was lost: said, not counted; the teardown takes back by id what is live.
+  const firstToken = await until401(() => tokenStatus(secret.tokens.get(made.pageTokens[0])));
+  if (firstToken === 401) {
+    const firstKeyKey = secret.keys.get(made.pageKeys[0]);
+    const reads = [await keyStatus(firstKeyKey)];
+    await sleep(5000);
+    reads.push(await keyStatus(firstKeyKey));
+    await sleep(25000);
+    reads.push(await keyStatus(firstKeyKey));
+    check("after the reload, the leaving page's token reads 401, and its bound key reads 401 at 0, 5 and 30 s after", reads.every((s) => s === 401), JSON.stringify(reads));
+  } else {
+    note(`after the reload, the first sign-in's token still reads ${firstToken} after 8 s (the leaving page's revoke was lost: the teardown takes it and its key back by id)`);
+  }
   await page.goto(`${BASE}/`);
   await page.waitForSelector('.home-head', { timeout: 30_000 });
   const second = await signIn(2);
