@@ -29,7 +29,7 @@ import { plural, progressLine, type ReadStep } from './core/words';
 import { Api, asFailure, ENDED_LINE, failureWords, ReadFailure, ReadQueue } from './net/api';
 import { LostAnswer, WriteClient } from './net/write';
 import { Minter } from './work/mint';
-import { revokeAfter, type Ending } from './work/ending';
+import { revokeAfter, revokeKeysWithoutToken, type Ending } from './work/ending';
 import { sketchesDroppedWords, BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk, NO_MAPS_WRITER_LINE, noLayoutsWriterWords } from './core/board';
 import { Board, type CreateAttempt, type MapResult } from './work/board';
 import { openHolds } from './net/holds';
@@ -108,7 +108,7 @@ const waitWords = (reader: Reader, n: number) =>
   reader === 'account' ? `OnlyWorlds asks for a pause between reads; reading again in ${n} s.` : `OnlyWorlds lets a visitor read 60 times a minute; reading again in ${n} s.`;
 
 /** Sign out while a write is on the wire: what the page waits for. */
-const SIGNING_OUT_WAITS_LINE = 'Signing out when your last change is kept…';
+const SIGNING_OUT_WAITS_LINE = 'Signing out once your last change has finished…';
 const SIGN_IN_HINT = 'Signed in, the mapper reads your worlds, and can make a key to save maps in a world you own or build. It makes that key at your first change in the world, and removes it when you sign out. Your sign-in is kept in this page’s memory. It is removed when you sign out, and ends by itself before six hours are up. A reload asks you to sign in again.';
 /** The key's end: the board removed its key and the token, ten minutes before keel would end the token. */
 const KEY_END_LINE = 'Your sign-in ended, so the mapper signed you out. Sign in again to go on.';
@@ -466,13 +466,15 @@ export class App {
    * a page read on the token goes to the home; a public world's page stays where it is, and the line
    * waits for the home.
    */
-  private endSession(line: string): void {
+  private endSession(line: string, revoke = false): void {
     if (!this.session) return;
     const a = this.writer.current();
     const onTokenPage = !!a.world && (this.mine === null || this.readerFor(a.world) === 'account');
     const e = this.dropSession();
-    // The token works no more: its keys cannot be revoked with it, and nothing is minted after.
-    e?.minter?.close();
+    // `revoke` (a page back from the cache): the token and its keys taken back as Sign out does. Else
+    // the token works no more: its keys cannot be revoked with it, and nothing is minted after.
+    if (e && revoke) void revokeAfter(e);
+    else e?.minter?.close();
     this.notice = this.withSketches(e?.dropped ? `${line} ${droppedWords(e.dropped, 'ended')}` : line, 'ended');
     if (!a.world) void this.route();
     else if (onTokenPage) this.go(HOME);
@@ -537,16 +539,17 @@ export class App {
     // Started here, the handler's first call: measured in Firefox under Playwright, a revoke started
     // from here left the page in every run, and one started a call deeper was cut off in most.
     void revokeToken(s);
+    revokeKeysWithoutToken(s, this.minter?.held() ?? []); // no token id: nothing went above, so each key by its id
   }
 
-  /** The page is shown again. Back from the back/forward cache it holds a token it revoked, so it signs out. */
+  /**
+   * The page is shown again. Back from the back/forward cache it holds a token it revoked, so it signs
+   * out, and, alive again, takes Sign out's road: the token's revoke once more (covering a hide that
+   * lost its own), then each key by its id (work/ending.ts).
+   */
   pageShown(persisted: boolean): void {
     this.leaving = false;
-    if (persisted && this.session) {
-      // One more revoke costs a request and covers a hide that lost its own (the keys go with it).
-      void revokeToken(this.session);
-      this.endSession(LEFT_LINE);
-    }
+    if (persisted && this.session) this.endSession(LEFT_LINE, true);
   }
 
   /**

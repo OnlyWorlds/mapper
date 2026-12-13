@@ -8,7 +8,7 @@ import { WorldStore } from '../core/store';
 import { ReadQueue } from '../net/api';
 import { WriteClient } from '../net/write';
 import { Board, type BoardOptions } from './board';
-import { revokeAfter } from './ending';
+import { revokeAfter, revokeKeysWithoutToken } from './ending';
 import { Minter } from './mint';
 
 const W = '0195e200-0000-7000-8000-000000000001';
@@ -206,6 +206,19 @@ describe('a page that leaves', () => {
     expect(await revokeToken({ token: t.token, tokenId: t.id }, { fetchImpl: keelFetch(keel) })).toBe('revoked');
     return keel.liveKeys().map((k) => (k.token === other?.token ? 'other tab' : 'own'));
   };
+
+  it('a sign-in with no token id: its token’s revoke sends nothing, so each key goes by its id, keepalive, before the call returns', () => {
+    const sent: string[] = [];
+    const f = ((url: string, init: RequestInit) => {
+      sent.push(`${init.method} ${url.replace(BASE, '')} keepalive=${init.keepalive}`);
+      return new Promise<Response>(() => {});
+    }) as unknown as typeof fetch;
+    const keys = [{ world: W, id: 'key-1' }, { world: W, id: 'key-2' }];
+    expect(revokeKeysWithoutToken({ token: 'ow_a_t', tokenId: 'tok-9' }, keys, { fetchImpl: f })).toBe(0);
+    expect(sent).toEqual([]);
+    expect(revokeKeysWithoutToken({ token: 'ow_a_t', tokenId: null }, keys, { fetchImpl: f })).toBe(2);
+    expect(sent).toEqual([`DELETE /account/worlds/${W}/keys/key-1 keepalive=true`, `DELETE /account/worlds/${W}/keys/key-2 keepalive=true`]);
+  });
 
   it('one tab: the token’s revoke takes the key', async () => {
     expect(await run(1, true)).toEqual([]);

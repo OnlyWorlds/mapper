@@ -20,7 +20,7 @@ const PIN_REQUIRED = 'Set a PIN on your OnlyWorlds account to save maps in world
 const KEY_END = 'Your sign-in ended, so the mapper signed you out. Sign in again to go on.';
 const ENDED = 'Your sign-in ended on OnlyWorlds, so the mapper is signed out. Sign in again to go on.';
 const SIGNED_OUT = 'Signed out, and the sign-in is removed from your OnlyWorlds account.';
-const SIGNING_OUT_WAITS = 'Signing out when your last change is kept…';
+const SIGNING_OUT_WAITS = 'Signing out once your last change has finished…';
 const DROPPED_OUT = 'A change was not saved: you signed out before it was sent. Sign in again to keep placing.';
 const HOW = 'Signed in, the mapper reads your worlds, and can make a key to save maps in a world you own or build.';
 
@@ -62,8 +62,8 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
   mkdirSync('.scratch/shots', { recursive: true });
   let shotN = 0;
 
-  /** A context with the played keel: `account` is who signs in; `expires` the token's end (ms from the exchange) or null. */
-  async function session({ account, expires = 6 * 3600e3, clock = false } = {}) {
+  /** A context with the played keel: `account` is who signs in; `expires` the token's end (ms from the exchange) or null; `tokenId: false` an exchange that names no token id. */
+  async function session({ account, expires = 6 * 3600e3, clock = false, tokenId = true } = {}) {
     const keel = makeKeel();
     const ctx = await browser.newContext(opts);
     const page = await ctx.newPage();
@@ -91,7 +91,7 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
         const at = await page.evaluate(() => Date.now()).catch(() => Date.now());
         return route.fulfill({
           status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': PROD },
-          body: JSON.stringify({ token: t.token, token_id: t.id, token_type: 'bearer', expires_at: expires === null ? null : new Date(at + expires).toISOString(), account: { id: `acc-${account}`, username: account } }),
+          body: JSON.stringify({ token: t.token, token_id: tokenId ? t.id : undefined, token_type: 'bearer', expires_at: expires === null ? null : new Date(at + expires).toISOString(), account: { id: `acc-${account}`, username: account } }),
         });
       }
       const a = keel.handle({ method: req.method(), url: req.url(), headers: req.headers(), body: req.postData() });
@@ -452,13 +452,11 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     await ctx.close();
   });
 
-  // signout-sketch. A sketch is dropped by a sign-out, so Sign out asks first, saying so; Stay keeps it,
-  // and a sign-out then says the sketch went.
   // leave. A page that leaves sends its token's revoke alone: every key the sign-in made is bound to
   // the token, so keel takes it with it, even while another tab of the mapper is signed in as the same
   // person (an unbound key would pass to that tab's token). Played by a synthetic pagehide (the page
-  // stays, so every request is seen), then a pageshow from the back/forward cache, which revokes the
-  // token once more and signs out.
+  // stays, so every request is seen), then a pageshow from the back/forward cache, which signs out
+  // as Sign out does: the token's revoke once more, then the key by its id.
   if (!phone) await part('leave', async () => {
     const { keel, ctx, page, errors, asked } = await session({ account: 'own' });
     await signInTo(page, OWN_W);
@@ -481,12 +479,34 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
     await until(page, () => !window.__mapper?.signedIn, null, 10_000);
     await sleep(300);
+    for (let i = 0; i < 50 && keel.log.slice(t1).filter((e) => e.m === 'DELETE').length < 2; i++) await sleep(50);
     const shown = keel.log.slice(t1).filter((e) => e.m !== 'OPTIONS' && e.m !== 'GET').map((e) => `${e.m} ${e.path}`);
-    check(L('leave: back from the cache, the page revokes its token once more and signs out, no key’s revoke'), shown.join() === `DELETE /account/tokens/${tid}` && (await page.evaluate(() => window.__mapper.signedIn)) === false, shown.join(', ') || 'nothing');
+    check(L('leave: back from the cache, the page signs out as Sign out does: its token once more, then the key by its id'), shown.join() === [`DELETE /account/tokens/${tid}`, `DELETE /account/worlds/${OWN_W}/keys/${key?.id}`].join() && (await page.evaluate(() => window.__mapper.signedIn)) === false, shown.join(', ') || 'nothing');
     check(L('leave: no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close();
   });
 
+  // leave-noid. An exchange that names no token id (keel always sends one; the page holds the case):
+  // the token's revoke has nothing to send, so a leaving page sends each key's revoke by its id.
+  if (!phone) await part('leave-noid', async () => {
+    const { keel, ctx, page, errors } = await session({ account: 'own', tokenId: false });
+    await signInTo(page, OWN_W);
+    await page.waitForSelector('.board-row', { timeout: 10_000 });
+    await place(page, 'Ada', 500, 500);
+    await idle(page);
+    const key = keel.minted[0];
+    const t0 = keel.log.length;
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false })));
+    for (let i = 0; i < 50 && !keel.log.slice(t0).some((e) => e.m === 'DELETE'); i++) await sleep(50);
+    await sleep(300);
+    const hidden = keel.log.slice(t0).filter((e) => e.m !== 'OPTIONS' && e.m !== 'GET').map((e) => `${e.m} ${e.path}`);
+    check(L('leave with no token id: pagehide sends the key’s revoke by its id, and it is revoked'), !!key && hidden.join() === `DELETE /account/worlds/${OWN_W}/keys/${key.id}` && key.revoked === true, hidden.join(', ') || 'nothing');
+    check(L('leave with no token id: no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
+    await ctx.close();
+  });
+
+  // signout-sketch. A sketch is dropped by a sign-out, so Sign out asks first, saying so; Stay keeps it,
+  // and a sign-out then says the sketch went.
   if (!phone) await part('signout-sketch', async () => {
     const { ctx, page, errors } = await session({ account: 'own' });
     await signInTo(page, OWN_W);

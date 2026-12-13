@@ -22,6 +22,17 @@ export interface Revoked {
   token: RevokeOutcome;
 }
 
+/**
+ * A leaving page whose sign-in holds no token id (a keel that sent none): its token's revoke sent
+ * nothing, so each key goes by its id, keepalive, none awaited, as before keys were bound. Answers
+ * how many were sent.
+ */
+export function revokeKeysWithoutToken(s: Pick<SignedIn, 'token' | 'tokenId'>, keys: readonly { world: string; id: string }[], opts: { fetchImpl?: typeof fetch } = {}): number {
+  if (s.tokenId) return 0;
+  for (const k of keys) void revokeKey(s, k.world, k.id, { fetchImpl: opts.fetchImpl });
+  return keys.length;
+}
+
 /** The waits, then the token, then the keys by id. Answers what each revoke did. */
 export async function revokeAfter(e: Ending, opts: { limitMs?: number; fetchImpl?: typeof fetch } = {}): Promise<Revoked> {
   const limit = opts.limitMs ?? TIME_LIMIT_MS;
