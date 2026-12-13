@@ -9,6 +9,7 @@ export interface MintedRow {
   idem: string | null;
   revoked: boolean;
   keep: boolean;
+  bound: boolean;
   scope: string;
 }
 export interface PlayedKeel {

@@ -1,13 +1,14 @@
 // The write keys a sign-in makes: one per world, at the first board act there, minted on the account
-// token (`POST /account/worlds/{id}/keys`, scope write, not kept past the token). One mint per world at
-// a time: acts that meet a mint in flight wait for it. A mint whose answer is lost may have made a key
-// all the same, so the key it made is asked for by its Idempotency-Key (`madeWorldKey`), revoked by
-// the id keel names, and the mint is sent again under a new key (the same key sent again would make a
-// key the lookup cannot find). A key that lands after the lookup answered "none" goes with the token
-// when the token is revoked and no other tab of the mapper is signed in as this person; with one, it
-// passes to that tab's token and stays live until that one is revoked. A 4xx made nothing. A 409 `pin_required` is the account with no PIN of its own (a
-// member's write key waits for one). The mint goes through the world's queue, one request at a time
-// with its reads and writes, on a fetch of its own that no page signal stops.
+// token (`POST /account/worlds/{id}/keys`, scope write, not kept past the token, bound to it). Bound:
+// the token's revoke revokes the key, and keel never passes it to another of the mapper's tokens (another
+// tab signed in as the same person); not kept, it ends with the token's own end at the latest. One mint
+// per world at a time: acts that meet a mint in flight wait for it. A mint whose answer is lost may have
+// made a key all the same, so the key it made is asked for by its Idempotency-Key (`madeWorldKey`),
+// revoked by the id keel names, and the mint is sent again under a new key (the same key sent again
+// would make a key the lookup cannot find). A key that lands after the lookup answered "none" is bound
+// too, and goes with the token's revoke. A 4xx made nothing. A 409 `pin_required` is the account with
+// no PIN of its own (a member's write key waits for one). The mint goes through the world's queue, one
+// request at a time with its reads and writes, on a fetch of its own that no page signal stops.
 import { OwApiError, OwV2Client } from '@onlyworlds/sdk';
 import { revokeKey, type SignedIn } from '../auth/account';
 import { BASE_URL, ReadQueue, TimeLimitError, TIME_LIMIT_MS } from '../net/api';
@@ -129,7 +130,7 @@ export class Minter {
       const idempotencyKey = crypto.randomUUID();
       try {
         this.sent++;
-        const got = await queue.run(() => this.#client.mintWorldKey(world, { scope: 'write', name: keyName(globalThis.navigator?.userAgent ?? ''), keep: false, idempotencyKey }));
+        const got = await queue.run(() => this.#client.mintWorldKey(world, { scope: 'write', name: keyName(globalThis.navigator?.userAgent ?? ''), keep: false, bound: true, idempotencyKey }));
         const k: MintedKey = { world, id: got.id, key: got.key };
         if (this.#closed) {
           // The sign-in ended while it was made: taken back by its id at once, never used.
@@ -161,6 +162,6 @@ export class Minter {
     }
     if (!row || row.revoked) return;
     const out = await queue.run(() => revokeKey(this.#o.session, world, row.id, { fetchImpl: this.#o.fetch }));
-    if (out !== 'revoked') console.warn('[mapper] a key a lost mint made was not revoked; it goes with the token when that is revoked, unless another tab of the mapper is signed in');
+    if (out !== 'revoked') console.warn('[mapper] a key a lost mint made was not revoked; it is bound to the token, and goes with it');
   }
 }

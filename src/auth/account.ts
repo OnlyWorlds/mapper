@@ -1,9 +1,9 @@
 // What a sign-in holds: one account token, in this page's memory only, and the write keys it made
-// (one per world the person places pins in, made at their first change there; work/mint.ts). The
-// mapper removes them when it is done with them: on Sign out and at the key's end (ten minutes before
-// the token's own), each key by its id, then the token, each answer awaited; when the page is left,
-// and when a page comes back from the back/forward cache, the token first, then each key, all sent at
-// once and none awaited (a leaving page often delivers only its first request; work/ending.ts).
+// (one per world the person places pins in, made at their first change there, each bound to the
+// token; work/mint.ts). The mapper removes them when it is done with them: on Sign out and at the key's
+// end (ten minutes before the token's own), the token, then each key by its id, each answer awaited;
+// when the page is left, and when a page comes back from the back/forward cache, the token's revoke
+// alone, not awaited, which takes the keys with it on keel (work/ending.ts).
 import { BASE_URL } from '../net/api';
 
 export interface SignedIn {
@@ -24,8 +24,8 @@ export const TOKEN_HOURS_MS = 6 * 3600 * 1000;
 
 /**
  * When the board ends its key and the sign-in: ten minutes before the token's `expiresAt`, or, where
- * keel named none, ten minutes before six hours from the sign-in. A minted key outlives its token on
- * keel, so it is revoked while the token still can. Never before `now`.
+ * keel named none, ten minutes before six hours from the sign-in: the board stops before its key ends
+ * with the token, and the two are revoked while the token still can. Never before `now`.
  */
 export function keyEndAt(s: Pick<SignedIn, 'expiresAt' | 'signedInAt'>, now: number = Date.now()): number {
   const named = s.expiresAt ? Date.parse(s.expiresAt) : Number.NaN;
@@ -81,9 +81,9 @@ export const KEY_END_CHECK_MS = 60_000;
 
 /**
  * The key's end, watched: `fire` runs once, at `keyEndAt`. A timer alone can come late (a machine that
- * sleeps stops some browsers' timer clocks, and the key would then outlive its token), so the wall
- * clock is read again when the page is shown, focused or back online, and every minute; past the end,
- * it fires at once. Answers the stop, for a sign-in that ends sooner.
+ * sleeps stops some browsers' timer clocks, and the board would then write on a key past its end), so
+ * the wall clock is read again when the page is shown, focused or back online, and every minute; past
+ * the end, it fires at once. Answers the stop, for a sign-in that ends sooner.
  */
 export function watchKeyEnd(s: Pick<SignedIn, 'expiresAt' | 'signedInAt'>, fire: () => void, opts: { now?: () => number; win?: EventTarget | null; doc?: (EventTarget & { visibilityState?: string }) | null } = {}): () => void {
   const now = opts.now ?? Date.now;

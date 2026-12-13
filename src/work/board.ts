@@ -266,6 +266,11 @@ export class Board {
     };
   }
 
+  /** A change is being written now (its key made, its request sent or about to be): it finishes on its own. */
+  get writing(): boolean {
+    return this.current !== null && !this.preparing;
+  }
+
   /**
    * Leave, asked and answered: the write on the wire finishes on its own (writes take no page signal)
    * and its answer goes nowhere visible; queued and held acts are dropped, nothing sent; unsettled

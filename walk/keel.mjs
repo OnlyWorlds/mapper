@@ -30,12 +30,15 @@
 //     `?world=` by its owner or a member;
 //   - POST /account/worlds/{id}/keys mints a world key (owner: the owner's key; member: a person's key
 //     at their role), never replayed: a second mint under the same Idempotency-Key makes a second key;
-//     a member's write key while their account has no PIN is 409 `pin_required`;
+//     a member's write key while their account has no PIN is 409 `pin_required`; `keep` and `bound`
+//     are true or false, and both true is 422 `invalid_request` naming `bound`; the row says `kept`,
+//     `bound` and `ended`;
 //   - GET /account/worlds/{id}/keys/made?key= names the key a mint under that key made (revoked or
 //     not), one 404 for anything else; DELETE /account/worlds/{id}/keys/{keyId} revokes it (204, a
 //     revoked one too), and a revoked key then answers 401 `key_revoked`;
 //   - DELETE /account/tokens/{id} revokes one of the account's tokens: its unkept keys go with it, unless the account
-//     holds another live token of the same client, which takes them; a revoked or ended token is 401.
+//     holds another live token of the same client and this one was live, when that one takes them; a
+//     bound key never passes, it goes with its own token; a revoked or ended token is 401.
 // Faults are queued by the walk: `keel.fault({ on, then })`, used once each (see `handle`).
 
 import { FIELD_SCHEMA } from '@onlyworlds/sdk';
@@ -252,12 +255,14 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       const hit = [...tokens.entries()].find(([, o]) => o.id === decodeURIComponent(parts[2]) && o.account === t.account);
       if (!hit) return json(404, envelope('not_found', 'No such token.'));
       const [gone, row] = hit;
+      const wasLive = !row.revoked && !row.ended;
       row.revoked = true;
-      // Its unkept keys: another live token of the same client takes them, else they go with it.
-      const heir = [...tokens.entries()].find(([, o]) => o !== row && !o.revoked && !o.ended && o.account === row.account && o.client === row.client);
+      // Its unkept keys: another live token of the same client takes them (only from a token live until
+      // now, and never a bound key), else they go with it.
+      const heir = wasLive ? [...tokens.entries()].find(([, o]) => o !== row && !o.revoked && !o.ended && o.account === row.account && o.client === row.client) : null;
       for (const k of minted) {
-        if (k.token !== gone || k.revoked) continue;
-        if (heir) k.token = heir[0];
+        if (k.token !== gone || k.revoked || k.keep) continue;
+        if (heir && !k.bound) k.token = heir[0];
         else {
           k.revoked = true;
           keys[k.key].revoked = true;
@@ -280,20 +285,22 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       if (m === 'POST' && !parts[4]) {
         const body = JSON.parse(req.body ?? '{}');
         const scope = body.scope === 'read' ? 'read' : 'write';
+        for (const f of ['keep', 'bound']) if (f in body && typeof body[f] !== 'boolean') return json(422, envelope('invalid_request', `${f} must be true or false.`, { param: f }));
+        if (body.keep === true && body.bound === true) return json(422, envelope('invalid_request', 'A key is kept or bound to its token, not both: send one of keep and bound as true.', { param: 'bound' }));
         if (at.role !== 'owner' && scope === 'write' && !accOf(t.account).pin) return json(409, envelope('pin_required', 'Set an account PIN first: a write key for a membership needs one.'));
         const n = minted.length + 1;
         const id = `key-${n}`;
         const key = `ow_${scope === 'write' ? 'w' : 'r'}_minted${String(n).padStart(30, '0')}`;
         const person = at.role !== 'owner';
         keys[key] = { world: w.id, scope, kind: person ? 'person' : 'owner', role: person ? at.member_role : 'owner', account: t.account, membership: person ? at.membership : null };
-        minted.push({ id, key, world: w.id, account: t.account, token: bearer, idem: req.headers['idempotency-key'] ?? null, revoked: false, keep: !!body.keep, scope, name: typeof body.name === 'string' ? body.name : null });
-        return json(201, { id, name: body.name ?? '', last4: key.slice(-4), scope: scope.toUpperCase(), last_used_at: null, revoked: false, key, kept: !!body.keep });
+        minted.push({ id, key, world: w.id, account: t.account, token: bearer, idem: req.headers['idempotency-key'] ?? null, revoked: false, keep: !!body.keep, bound: !!body.bound, scope, name: typeof body.name === 'string' ? body.name : null });
+        return json(201, { id, name: body.name ?? '', last4: key.slice(-4), scope: scope.toUpperCase(), last_used_at: null, revoked: false, ended: false, key, kept: !!body.keep, bound: !!body.bound });
       }
       if (m === 'GET' && parts[4] === 'made') {
         const want = u.searchParams.get('key');
         const k = minted.find((x) => x.world === w.id && x.account === t.account && want && x.idem === want);
         if (!k) return json(404, envelope('not_found', 'Not found.'));
-        return json(200, { id: k.id, name: '', last4: k.key.slice(-4), scope: k.scope.toUpperCase(), last_used_at: null, revoked: k.revoked, kept: k.keep });
+        return json(200, { id: k.id, name: '', last4: k.key.slice(-4), scope: k.scope.toUpperCase(), last_used_at: null, revoked: k.revoked, ended: !k.keep && !!tokens.get(k.token)?.ended, kept: k.keep, bound: k.bound });
       }
       if (m === 'DELETE' && parts[4]) {
         const k = minted.find((x) => x.world === w.id && x.id === decodeURIComponent(parts[4]) && (at.role === 'owner' || x.account === t.account));

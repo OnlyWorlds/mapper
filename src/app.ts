@@ -29,7 +29,7 @@ import { plural, progressLine, type ReadStep } from './core/words';
 import { Api, asFailure, ENDED_LINE, failureWords, ReadFailure, ReadQueue } from './net/api';
 import { LostAnswer, WriteClient } from './net/write';
 import { Minter } from './work/mint';
-import { revokeAfter, revokeLeaving, type Ending } from './work/ending';
+import { revokeAfter, type Ending } from './work/ending';
 import { sketchesDroppedWords, BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk, NO_MAPS_WRITER_LINE, noLayoutsWriterWords } from './core/board';
 import { Board, type CreateAttempt, type MapResult } from './work/board';
 import { openHolds } from './net/holds';
@@ -107,6 +107,8 @@ const HOME: Address = { world: null, type: null, element: null, map: null, at: n
 const waitWords = (reader: Reader, n: number) =>
   reader === 'account' ? `OnlyWorlds asks for a pause between reads; reading again in ${n} s.` : `OnlyWorlds lets a visitor read 60 times a minute; reading again in ${n} s.`;
 
+/** Sign out while a write is on the wire: what the page waits for. */
+const SIGNING_OUT_WAITS_LINE = 'Signing out when your last change is kept…';
 const SIGN_IN_HINT = 'Signed in, the mapper reads your worlds, and can make a key to save maps in a world you own or build. It makes that key at your first change in the world, and removes it when you sign out. Your sign-in is kept in this page’s memory. It is removed when you sign out, and ends by itself before six hours are up. A reload asks you to sign in again.';
 /** The key's end: the board removed its key and the token, ten minutes before keel would end the token. */
 const KEY_END_LINE = 'Your sign-in ended, so the mapper signed you out. Sign in again to go on.';
@@ -413,8 +415,9 @@ export class App {
     this.mine = null;
     this.pinRequired = false;
     this.minter = new Minter({ session: s, onEnded: () => this.endSession(ENDED_LINE) });
-    // The key's end: a minted key outlives its token on keel, so ten minutes before the token's own end
-    // (or six hours from the sign-in, where keel named none) the key is revoked by its id, then the token.
+    // The key's end: ten minutes before the token's own end (or six hours from the sign-in, where keel
+    // named none) the boards end, so no change is sent on a key about to end with its token, and the
+    // token is revoked, then the key by its id.
     this.expiry = watchKeyEnd(s, () => this.keyEnd());
   }
 
@@ -477,7 +480,8 @@ export class App {
 
   /**
    * The key's end, ten minutes before the token's: the boards end as at a sign-out, the key is revoked
-   * by its id once the write in flight is done, then the token, and the page says the sign-in ended.
+   * with the token once the write in flight is done (then by its id, work/ending.ts), and the page
+   * says the sign-in ended.
    */
   private keyEnd(): void {
     if (!this.session) return;
@@ -521,50 +525,42 @@ export class App {
   /** Late words not yet said: the home says them after its line. */
   private lateWords: string[] = [];
 
-  /** The page is leaving: its token is revoked as it goes, then its keys by their ids. */
+  /**
+   * The page is leaving: its token's revoke alone, sent at once, keepalive, not awaited (a page going
+   * away cannot wait for an answer, and often delivers only its first request: Firefox, measured).
+   * Every key this sign-in made is bound to the token (work/mint.ts), so keel revokes them with it.
+   */
   pageHidden(): void {
     this.leaving = true;
     const s = this.session;
     if (!s) return;
-    // The token's revoke is started here, the handler's first call, as the page always did, then the
-    // keys (revokeNow, below, says why the token goes first). Measured in Firefox under Playwright: a
-    // revoke started from here left the page in every run; the same request started one call deeper,
-    // inside revokeLeaving, was cut off with the handler in most.
+    // Started here, the handler's first call: measured in Firefox under Playwright, a revoke started
+    // from here left the page in every run, and one started a call deeper was cut off in most.
     void revokeToken(s);
-    revokeLeaving(s, this.minter?.held() ?? [], { token: false });
-  }
-
-  /**
-   * A page that leaves revokes its token, then each key this sign-in made by its id: all sent at once,
-   * keepalive, nothing awaited, in that order. A leaving page often delivers only its first request, so
-   * the token goes first: alone, it takes a lone tab's keys with it on keel; with another tab of the
-   * mapper signed in, the keys pass to that tab's token (the README's known gap). See revokeLeaving.
-   */
-  private revokeNow(): void {
-    if (this.session) revokeLeaving(this.session, this.minter?.held() ?? []);
   }
 
   /** The page is shown again. Back from the back/forward cache it holds a token it revoked, so it signs out. */
   pageShown(persisted: boolean): void {
     this.leaving = false;
     if (persisted && this.session) {
-      // One more revoke costs a request and covers a hide that lost its own.
-      this.revokeNow();
+      // One more revoke costs a request and covers a hide that lost its own (the keys go with it).
+      void revokeToken(this.session);
       this.endSession(LEFT_LINE);
     }
   }
 
   /**
    * Sign out: the reads in flight stop and every act not yet sent is dropped; the mint and the write
-   * in flight finish (each bounded); then each key is revoked by its id, then the token; then the page
-   * says which happened.
+   * in flight finish (each bounded); then the token is revoked, then each key by its id (work/ending.ts
+   * says why both); then the page says what the token's revoke did. While a write finishes, the page
+   * says that it waits for it.
    */
   private async signOut(): Promise<void> {
     const e = this.dropSession(SIGN_IN_AGAIN_LINE);
     if (!e) return;
     this.gen++;
     this.teardown();
-    this.says('Signing out…');
+    this.says(e.boards.some((b) => b.writing) ? SIGNING_OUT_WAITS_LINE : 'Signing out…');
     const out = await revokeAfter(e);
     const line = out.token === 'revoked' ? SIGNED_OUT_LINE : UNCONFIRMED_LINE;
     this.notice = this.withSketches(e.dropped ? `${droppedWords(e.dropped, 'signed-out')} ${line}` : line, 'signed-out');

@@ -20,6 +20,7 @@ const PIN_REQUIRED = 'Set a PIN on your OnlyWorlds account to save maps in world
 const KEY_END = 'Your sign-in ended, so the mapper signed you out. Sign in again to go on.';
 const ENDED = 'Your sign-in ended on OnlyWorlds, so the mapper is signed out. Sign in again to go on.';
 const SIGNED_OUT = 'Signed out, and the sign-in is removed from your OnlyWorlds account.';
+const SIGNING_OUT_WAITS = 'Signing out when your last change is kept…';
 const DROPPED_OUT = 'A change was not saved: you signed out before it was sent. Sign in again to keep placing.';
 const HOW = 'Signed in, the mapper reads your worlds, and can make a key to save maps in a world you own or build.';
 
@@ -304,7 +305,9 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     await page.click('button.back');
     await page.waitForSelector('.world-page .world-head button.signout', { timeout: 10_000 });
     await page.click('.world-page .world-head button.signout');
-    const asked = await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 1200 }).then(() => true, () => false);
+    const waits = await until(page, (t) => document.querySelector('.intro .progress')?.textContent === t, SIGNING_OUT_WAITS, 1500);
+    const asked = await page.locator('dialog.leave-dialog[open]').count() > 0;
+    check(L('while the write finishes, Sign out says it waits for it'), waits, await text(page, '.intro .progress'));
     const out = await until(page, () => !window.__mapper?.signedIn && !!document.querySelector('.home-head'), null, 15_000);
     check(L('Sign out with only a write in flight asks nothing, and the write lands before the key goes'), !asked && out && pinsOf(keel, OWN_W).length === 1 && errors.length === 0, JSON.stringify({ asked, out, pins: pinsOf(keel, OWN_W).length }));
     await ctx.close();
@@ -411,7 +414,7 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     // The revokes go out once the home is drawn: waited for, up to a few seconds.
     for (let i = 0; i < 50 && keel.log.slice(before).filter((e) => e.m === 'DELETE').length < 2; i++) await sleep(100);
     const dels = keel.log.slice(before).filter((e) => e.m === 'DELETE').map((e) => e.path);
-    check(L('at the key’s end: the key revoked by its id, then the token'), !!key && dels.join() === [`/account/worlds/${OWN_W}/keys/${key.id}`, `/account/tokens/${asked.tokens[0]?.id}`].join() && key.revoked === true, dels.join(', '));
+    check(L('at the key’s end: the token revoked, taking the key bound to it, then the key by its id'), !!key && dels.join() === [`/account/tokens/${asked.tokens[0]?.id}`, `/account/worlds/${OWN_W}/keys/${key.id}`].join() && key.revoked === true && key.bound === true, dels.join(', '));
     check(L('the page says the sign-in ended, at the home, signed out'), home && (await page.evaluate(() => window.__mapper.signedIn)) === false, await text(page, '.home .said'));
     check(L('no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close();
@@ -439,11 +442,11 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     // The home's own reads (its cards' maps) go on meanwhile; the writes and revokes are what is read here.
     const after = keel.log.slice(t0).filter((e) => e.m !== 'OPTIONS' && e.m !== 'GET').map((e) => `${e.m} ${e.path}`);
     const key = keel.minted[0];
-    // The write's answer is held 2.5 s on the way back: the key's revoke waits for it.
+    // The write's answer is held 2.5 s on the way back: the token's revoke waits for it.
     const post = pinPosts(keel)[0];
-    const del = keel.log.find((e) => e.m === 'DELETE' && e.path.includes('/keys/'));
+    const del = keel.log.find((e) => e.m === 'DELETE' && e.path.startsWith('/account/tokens/'));
     const waited = !!post && !!del && del.at - post.at >= 2400;
-    check(L('sign-out with a write in flight: the write finishes, then the key by its id, then the token'), done && waited && after.join() === [`DELETE /account/worlds/${OWN_W}/keys/${key?.id}`, `DELETE /account/tokens/${asked.tokens[0]?.id}`].join() && pinsOf(keel, OWN_W).length === 1, `${after.join(', ')}; the key's revoke ${del && post ? del.at - post.at : '?'} ms after the write`);
+    check(L('sign-out with a write in flight: the write finishes, then the token (its bound key with it), then the key by its id'), done && waited && after.join() === [`DELETE /account/tokens/${asked.tokens[0]?.id}`, `DELETE /account/worlds/${OWN_W}/keys/${key?.id}`].join() && pinsOf(keel, OWN_W).length === 1 && keel.liveKeys().length === 0, `${after.join(', ')}; the token's revoke ${del && post ? del.at - post.at : '?'} ms after the write`);
     check(L('the act still waiting is dropped, said with "Sign in again to keep placing."'), (await text(page, '.home .said'))?.startsWith(DROPPED_OUT) === true && pinPosts(keel).length === 1, await text(page, '.home .said'));
     check(L('no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close();
@@ -451,6 +454,39 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
 
   // signout-sketch. A sketch is dropped by a sign-out, so Sign out asks first, saying so; Stay keeps it,
   // and a sign-out then says the sketch went.
+  // leave. A page that leaves sends its token's revoke alone: every key the sign-in made is bound to
+  // the token, so keel takes it with it, even while another tab of the mapper is signed in as the same
+  // person (an unbound key would pass to that tab's token). Played by a synthetic pagehide (the page
+  // stays, so every request is seen), then a pageshow from the back/forward cache, which revokes the
+  // token once more and signs out.
+  if (!phone) await part('leave', async () => {
+    const { keel, ctx, page, errors, asked } = await session({ account: 'own' });
+    await signInTo(page, OWN_W);
+    await page.waitForSelector('.board-row', { timeout: 10_000 });
+    await place(page, 'Ada', 500, 500);
+    await idle(page);
+    const key = keel.minted[0];
+    check(L('leave: the key the sign-in made is bound to its token'), !!key && key.bound === true && key.keep === false, JSON.stringify(key && { bound: key.bound, keep: key.keep }));
+    // Another tab of the mapper, signed in as the same person.
+    keel.newToken('own');
+    const t0 = keel.log.length;
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false })));
+    const tid = asked.tokens[0]?.id;
+    for (let i = 0; i < 50 && !keel.log.slice(t0).some((e) => e.m === 'DELETE'); i++) await sleep(50);
+    await sleep(300);
+    const hidden = keel.log.slice(t0).filter((e) => e.m !== 'OPTIONS' && e.m !== 'GET').map((e) => `${e.m} ${e.path}`);
+    check(L('leave: pagehide sends the token’s revoke alone'), hidden.join() === `DELETE /account/tokens/${tid}`, hidden.join(', ') || 'nothing');
+    check(L('leave: the bound key goes with its token, never to the other tab'), key?.revoked === true && keel.liveKeys().length === 0, JSON.stringify(keel.liveKeys().map((k) => k.id)));
+    const t1 = keel.log.length;
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await until(page, () => !window.__mapper?.signedIn, null, 10_000);
+    await sleep(300);
+    const shown = keel.log.slice(t1).filter((e) => e.m !== 'OPTIONS' && e.m !== 'GET').map((e) => `${e.m} ${e.path}`);
+    check(L('leave: back from the cache, the page revokes its token once more and signs out, no key’s revoke'), shown.join() === `DELETE /account/tokens/${tid}` && (await page.evaluate(() => window.__mapper.signedIn)) === false, shown.join(', ') || 'nothing');
+    check(L('leave: no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
+    await ctx.close();
+  });
+
   if (!phone) await part('signout-sketch', async () => {
     const { ctx, page, errors } = await session({ account: 'own' });
     await signInTo(page, OWN_W);

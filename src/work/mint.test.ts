@@ -30,12 +30,20 @@ describe('the mint: one per world at a time', () => {
     expect(minter.holds(W)).toBe(true);
   });
 
-  it('asks for a write key, named, not kept past the token, under an Idempotency-Key', async () => {
+  it('asks for a write key, named, not kept past the token, bound to it, under an Idempotency-Key', async () => {
     const { keel, minter, q } = setup();
     await minter.key(W, q);
     const m = mints(keel)[0];
-    expect(JSON.parse(m.body ?? '{}')).toEqual({ scope: 'write', name: keyName(globalThis.navigator?.userAgent ?? ''), keep: false });
+    expect(JSON.parse(m.body ?? '{}')).toEqual({ scope: 'write', name: keyName(globalThis.navigator?.userAgent ?? ''), keep: false, bound: true });
     expect(m.idem).toBeTruthy();
+    expect(keel.minted[0]).toMatchObject({ keep: false, bound: true });
+  });
+
+  it('a lost mint sent again is bound too', async () => {
+    const { keel, minter, q } = setup();
+    keel.fault({ on: (r) => r.m === 'POST' && r.path.endsWith('/keys'), then: 'lose' });
+    await minter.key(W, q);
+    expect(mints(keel).map((m) => JSON.parse(m.body ?? '{}').bound)).toEqual([true, true]);
   });
   it('names the key by the tool and the browser, never a secret or a person', () => {
     expect(keyName('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')).toBe('Maps, signed in on Chrome');

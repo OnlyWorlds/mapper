@@ -8,8 +8,8 @@
 //      consent page when asked; the world opened from its card.
 //   3. New map (the world's PIN typed where it is asked); three elements placed, one moved, its move
 //      undone. The key the sign-in made is recorded by its id as the page receives it.
-//   4. Reload: signed out (the first sign-in's key and token, revoked as the page left, read back and
-//      said: best effort, never counted). Sign in again (no consent page now), the map opened: the board
+//   4. Reload: signed out (the first sign-in's token, revoked as the page left, and the key bound to it,
+//      read back and said: best effort, never counted). Sign in again (no consent page now), the map opened: the board
 //      as it was left. One change (a move, then its undo), so this sign-in makes its own key.
 //   5. Sign out, from the home. Read back with the walk's own calls: that key answers 401 on /me, and
 //      that token 401 on /account.
@@ -285,6 +285,8 @@ try {
     if (m.type() === 'error' && new URL(page.url()).hostname === HOST && !/^Failed to load resource|CORS request did not succeed/.test(m.text())) errors.push(m.text());
   });
   // Every token and key the page receives, by id as it lands: the values stay in memory, unprinted.
+  // Each key's `bound`, as its mint answered it.
+  const boundOf = new Map();
   page.on('response', async (r) => {
     const u = r.url().split('?')[0];
     const m = r.request().method();
@@ -300,6 +302,7 @@ try {
       const b = await r.json().catch(() => null);
       if (typeof b?.id === 'string' && typeof b?.key === 'string') {
         secret.keys.set(b.id, b.key);
+        boundOf.set(b.id, b.bound);
         made.pageKeys.push(b.id);
         keep();
       }
@@ -438,6 +441,7 @@ try {
   check('three placed: three Pins in the world, each where it was dropped', made.pins.length === 3 && placed.every((r, i) => r.status === 200 && Math.abs(r.json.x - spots[i][0]) <= 6 && Math.abs(r.json.y - spots[i][1]) <= 6), JSON.stringify(placed.map((r) => [r.status, r.json?.x, r.json?.y])));
   const pinKeys = new Set(made.pageKeys);
   check('every write went on the one key the sign-in made', made.pageKeys.length === 1 && pinKeys.size === 1, `${made.pageKeys.length} key(s)`);
+  check('the key the sign-in made is bound to its token (the mint answered `bound: true`)', boundOf.get(made.pageKeys[0]) === true, String(boundOf.get(made.pageKeys[0])));
 
   // Move the second, then undo the move.
   await drag(await screenOf(spots[1][0], spots[1][1]), await screenOf(spots[1][0] + 150, spots[1][1] - 300));
@@ -457,9 +461,9 @@ try {
   await page.reload();
   await page.waitForFunction(() => !!window.__mapper, null, { timeout: 30_000 });
   check('a reload is signed out', (await page.evaluate(() => window.__mapper.signedIn)) === false);
-  // The first sign-in's token and key are revoked as the page leaves: keepalive, best effort (a page
-  // that leaves can lose its revokes; the contract's known gap). Read back and said, not counted: the
-  // teardown takes back by id whatever is still live.
+  // The first sign-in's token is revoked as the page leaves, and its key with it (bound to the token):
+  // one request, keepalive, best effort (a page that leaves can lose it; the README's known gap). Read
+  // back and said, not counted: the teardown takes back by id whatever is still live.
   const firstKey = await keyStatus(secret.keys.get(made.pageKeys[0]));
   const firstToken = await tokenStatus(secret.tokens.get(made.pageTokens[0]));
   note(`after the reload, the first sign-in's key reads ${firstKey} and its token ${firstToken}${firstKey === 401 && firstToken === 401 ? ' (both revoked as the page left)' : ' (left live by the leaving page: the teardown takes them back by id)'}`);
@@ -491,7 +495,7 @@ try {
   await page.click('button.signout');
   const out = await until((t) => (document.querySelector('.home .said')?.textContent ?? '').startsWith(t), SIGNED_OUT, 30_000);
   check('Sign out says the sign-in is removed', out, await page.locator('.home .said').textContent().catch(() => ''));
-  // Sign out revokes the key its sign-in made by its id, then the token: both read back 401.
+  // Sign out revokes the token, which takes the key bound to it, then the key by its id: both read back 401.
   const keyBack = await until401(() => keyStatus(secret.keys.get(made.pageKeys[1])));
   check('after Sign out, the key that sign-in made reads back 401', keyBack === 401, String(keyBack));
   const tokBack = await until401(() => tokenStatus(secret.tokens.get(made.pageTokens[1])));

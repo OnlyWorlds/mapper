@@ -3,11 +3,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { keelFetch, playedKeel } from '../../walk/keel.mjs';
 import { KEY_REFUSED_LINE, PIN_PERSON_ASK_LINE, PIN_REQUIRED_LINE, PIN_WRONG_LINE, SIGN_IN_AGAIN_LINE } from '../core/board';
+import { revokeToken } from '../auth/account';
 import { WorldStore } from '../core/store';
 import { ReadQueue } from '../net/api';
 import { WriteClient } from '../net/write';
 import { Board, type BoardOptions } from './board';
-import { revokeAfter, revokeLeaving } from './ending';
+import { revokeAfter } from './ending';
 import { Minter } from './mint';
 
 const W = '0195e200-0000-7000-8000-000000000001';
@@ -188,47 +189,54 @@ describe('the key keel no longer takes', () => {
 });
 
 describe('a page that leaves', () => {
-  it('sends the token’s revoke first, then each key’s by its id, all in one task, keepalive', () => {
-    const sent: string[] = [];
-    const f = ((url: string, init: RequestInit) => {
-      sent.push(`${init.method} ${url.replace(BASE, '')} keepalive=${init.keepalive}`);
-      return new Promise<Response>(() => {});
-    }) as unknown as typeof fetch;
-    revokeLeaving({ token: 'ow_a_t', tokenId: 'tok-9' }, [{ world: W, id: 'key-1' }, { world: W, id: 'key-2' }], { fetchImpl: f });
-    // Nothing awaited: every request is on its way before the call returns.
-    expect(sent).toEqual([
-      'DELETE /account/tokens/tok-9 keepalive=true',
-      `DELETE /account/worlds/${W}/keys/key-1 keepalive=true`,
-      `DELETE /account/worlds/${W}/keys/key-2 keepalive=true`,
-    ]);
-  });
-
-  it('the trade: token first wins when only the first request lands; with two tabs, the key passes to the other tab', async () => {
-    /** A leaving page that delivers all its requests, or only the first (its retries refused too). */
-    const leaving = (keel: ReturnType<typeof playedKeel>, onlyFirst: boolean) => {
-      const real = keelFetch(keel);
-      let first: string | null = null;
-      return ((url: string, init: RequestInit) => {
-        first ??= url;
-        return !onlyFirst || url === first ? real(url, init) : Promise.reject(new TypeError('the page was gone'));
-      }) as unknown as typeof fetch;
-    };
-    const run = async (tabs: 1 | 2, onlyFirst: boolean) => {
-      const { keel, t, board, idle } = setup();
-      const other = tabs === 2 ? keel.newToken('own') : null;
+  // App's pageHidden sends the token's revoke alone (the board-signin walk reads its requests); here,
+  // what keel does with it: every key the sign-in made is bound to the token and goes with it.
+  const run = async (tabs: 1 | 2, bound: boolean) => {
+    const { keel, t, minter, board, idle } = setup();
+    const other = tabs === 2 ? keel.newToken('own') : null;
+    if (bound) {
       board.place(MAP, el(ADA, 'Ada'), 100, 100);
       await idle();
-      revokeLeaving({ token: t.token, tokenId: t.id }, keel.minted.map((k) => ({ world: k.world, id: k.id })), { fetchImpl: leaving(keel, onlyFirst) });
-      await new Promise((r) => setTimeout(r, 20));
-      return { live: keel.liveKeys().map((k) => (k.token === other?.token ? 'other tab' : 'own')), tokenLive: !keel.tokens.get(t.token)?.revoked };
-    };
-    // One tab, everything lands: nothing left.
-    expect(await run(1, false)).toEqual({ live: [], tokenLive: false });
-    // One tab, only the first request lands (Firefox often): the token, and its keys go with it.
-    expect(await run(1, true)).toEqual({ live: [], tokenLive: false });
-    // Two tabs: the key passes to the other tab's token and stays live there, the known gap (keys first
-    // would revoke it, but a leaving page that delivers only a key leaves its token live).
-    expect(await run(2, false)).toEqual({ live: ['other tab'], tokenLive: false });
+      expect(minter.held()).toHaveLength(1);
+    } else {
+      // A key minted as the mapper did before it bound its keys: the same body without `bound`.
+      const body = { scope: 'write', name: 'Maps, signed in', keep: false };
+      await keelFetch(keel)(`${BASE}/account/worlds/${W}/keys`, { method: 'POST', headers: { Authorization: `Bearer ${t.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    }
+    expect(await revokeToken({ token: t.token, tokenId: t.id }, { fetchImpl: keelFetch(keel) })).toBe('revoked');
+    return keel.liveKeys().map((k) => (k.token === other?.token ? 'other tab' : 'own'));
+  };
+
+  it('one tab: the token’s revoke takes the key', async () => {
+    expect(await run(1, true)).toEqual([]);
+  });
+
+  it('two tabs signed in as the same person: the bound key goes with its own token, never to the other tab', async () => {
+    expect(await run(2, true)).toEqual([]);
+    // An unbound key would have passed to the other tab's token and stayed live there.
+    expect(await run(2, false)).toEqual(['other tab']);
+  });
+});
+
+describe('the played keel’s `bound`', () => {
+  const mint = async (body: unknown) => {
+    const { keel, t } = setup();
+    const res = await keelFetch(keel)(`${BASE}/account/worlds/${W}/keys`, { method: 'POST', headers: { Authorization: `Bearer ${t.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json(), live: keel.liveKeys().length };
+  };
+
+  it('refused beside keep, as keel refuses it: 422 naming bound, no key made', async () => {
+    const out = await mint({ scope: 'write', keep: true, bound: true });
+    expect(out).toMatchObject({ status: 422, live: 0, body: { error: { code: 'invalid_request', param: 'bound' } } });
+  });
+
+  it('taken beside keep: false, and said on the row', async () => {
+    const out = await mint({ scope: 'write', keep: false, bound: true });
+    expect(out).toMatchObject({ status: 201, live: 1, body: { kept: false, bound: true, ended: false, revoked: false } });
+  });
+
+  it('a bound that is not true or false is refused', async () => {
+    expect((await mint({ bound: 'yes' })).status).toBe(422);
   });
 });
 
@@ -252,34 +260,52 @@ describe('the sign-in’s end, and sign-out’s order', () => {
     expect(board.status).toBe(SIGN_IN_AGAIN_LINE);
   });
 
-  it('sign-out’s order: the mint and the write in flight first, then the key by its id, then the token', async () => {
+  it('sign-out’s order: the mint and the write in flight first, then the token, then the key by its id', async () => {
     const { keel, t, minter, board } = setup();
     keel.fault({ on: (r) => r.m === 'POST' && r.path === '/pin/', then: null, delayMs: 150 });
     board.place(MAP, el(ADA, 'Ada'), 100, 100);
     board.place(MAP, el(BEN, 'Ben'), 300, 300);
     await new Promise((r) => setTimeout(r, 60));
+    // Ada's write is on the wire: Sign out says it waits for it.
+    expect(board.writing).toBe(true);
     const dropped = board.end(SIGN_IN_AGAIN_LINE);
     expect(dropped).toBe(1);
     const at = keel.log.length;
     const out = await revokeAfter({ s: { token: t.token, tokenId: t.id }, minter, boards: [board], dropped }, { fetchImpl: keelFetch(keel) });
+    expect(board.writing).toBe(false);
     const after = keel.log.slice(at).map((e) => `${e.m} ${e.path}`);
-    expect(after).toEqual([`DELETE /account/worlds/${W}/keys/key-1`, `DELETE /account/tokens/${t.id}`]);
-    expect(out).toEqual({ keys: [{ id: 'key-1', out: 'revoked' }], token: 'revoked' });
+    expect(after).toEqual([`DELETE /account/tokens/${t.id}`, `DELETE /account/worlds/${W}/keys/key-1`]);
+    // The token's revoke took the bound key; the key's own revoke after it is a 401, never said.
+    expect(out).toEqual({ keys: [{ id: 'key-1', out: 'unconfirmed' }], token: 'revoked' });
     // Ada's write landed before the key went.
     expect(keel.rows(W, 'pin')).toHaveLength(1);
     expect(keel.liveKeys()).toHaveLength(0);
     expect(keel.tokens.get(t.token)?.revoked).toBe(true);
   });
 
-  it('sign-out with a mint in flight: the act waiting for its key is dropped and counted; the mint lands, then its key is revoked by its id before the token', async () => {
+  it('sign-out whose token revoke is lost: the key by its id after it is revoked all the same', async () => {
+    const { keel, t, minter, board, idle } = setup();
+    board.place(MAP, el(ADA, 'Ada'), 100, 100);
+    await idle();
+    // Twice: the revoke is sent once more without keepalive when the first fails.
+    for (let i = 0; i < 2; i++) keel.fault({ on: (r) => r.m === 'DELETE' && r.path.startsWith('/account/tokens/'), then: 'drop' });
+    const out = await revokeAfter({ s: { token: t.token, tokenId: t.id }, minter, boards: [board], dropped: 0 }, { fetchImpl: keelFetch(keel) });
+    expect(out).toEqual({ keys: [{ id: 'key-1', out: 'revoked' }], token: 'unconfirmed' });
+    expect(keel.liveKeys()).toHaveLength(0);
+  });
+
+  it('sign-out with a mint in flight: the act waiting for its key is dropped and counted; the mint lands, and its key goes with the token', async () => {
     const { keel, t, minter, board } = setup();
     keel.fault({ on: (r) => r.m === 'POST' && r.path.endsWith('/keys'), then: null, delayMs: 150 });
     board.place(MAP, el(ADA, 'Ada'), 100, 100);
     await new Promise((r) => setTimeout(r, 40));
+    // A key being made is no change being written: Sign out says only "Signing out…".
+    expect(board.writing).toBe(false);
     expect(board.end(SIGN_IN_AGAIN_LINE)).toBe(1);
     const out = await revokeAfter({ s: { token: t.token, tokenId: t.id }, minter, boards: [board], dropped: 1 }, { fetchImpl: keelFetch(keel) });
     expect(board.busy.size).toBe(0);
-    expect(out.keys.map((k) => k.out)).toEqual(['revoked']);
+    expect(out.token).toBe('revoked');
+    expect(out.keys).toHaveLength(1);
     expect(pinPosts(keel)).toHaveLength(0);
     expect(keel.liveKeys()).toHaveLength(0);
   });
