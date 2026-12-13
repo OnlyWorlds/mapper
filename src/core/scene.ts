@@ -7,7 +7,7 @@ import { BOARD_SIZE } from './board';
 import { Grid } from './hit';
 import { linePhrase, type End } from './link';
 import type { MapReading } from './kinds';
-import { cp, byName, linkId, str } from './rows';
+import { cp, byName, str } from './rows';
 import type { Slice } from './slice';
 import { kindWords, toneOf, type Tone } from './tones';
 import { placedOn } from './unplaced';
@@ -146,14 +146,11 @@ export function pinItem(p: OwMapSpace['pins'][number], type: string | null): Pin
 
 /** A Zone's outline on one Map, placed at that Map's offset in the opened frame. */
 /**
- * What a Zone's outline is, by its words: the Zone's supertype and subtype; where the Zone says none,
- * the first of the outline's Markers (by id) that says one. The tone reads the same words.
+ * What a Zone is, by its own words: its supertype and subtype, read for its tone and for its card. A
+ * Zone that says neither keeps today's colour and says nothing.
  */
-export function zoneWords(zone: Row | undefined, markers: readonly Row[]): { tone: Tone | null; said: string | null } {
-  const own = { tone: toneOf(zone?.supertype, zone?.subtype), said: kindWords(zone?.supertype, zone?.subtype) };
-  if (own.said) return own;
-  const m = [...markers].sort((a, b) => cp(a.id, b.id)).find((k) => kindWords(k.supertype, k.subtype));
-  return m ? { tone: toneOf(m.supertype, m.subtype), said: kindWords(m.supertype, m.subtype) } : own;
+export function zoneWords(zone: Row | undefined): { tone: Tone | null; said: string | null } {
+  return { tone: toneOf(zone?.supertype, zone?.subtype), said: kindWords(zone?.supertype, zone?.subtype) };
 }
 
 export function zoneItem(o: OwMapSpace['zones'][number], offset: [number, number], words: { tone: Tone | null; said: string | null } = { tone: null, said: null }): ZoneItem {
@@ -285,14 +282,7 @@ export function build(input: BuildInput, cache: GraphCache): Scene {
 
   const zones: ZoneItem[] = [];
   const zoneRows = new Map(slice.zones.map((z) => [z.id, z]));
-  const markersOf = new Map<string, Row[]>();
-  for (const k of slice.markers) {
-    const key = `${linkId(k.zone)}@${linkId(k.map)}`;
-    const l = markersOf.get(key);
-    if (l) l.push(k);
-    else markersOf.set(key, [k]);
-  }
-  const wordsOf = (o: OwMapSpace['zones'][number]) => zoneWords(zoneRows.get(o.zone), markersOf.get(`${o.zone}@${o.map}`) ?? []);
+  const wordsOf = (o: OwMapSpace['zones'][number]) => zoneWords(zoneRows.get(o.zone));
   for (const o of ms.zones) {
     if (o.map === slice.mapId) zones.push(zoneItem(o, [0, 0], wordsOf(o)));
     else if (slice.groundId && o.map === slice.groundId) zones.push(zoneItem(o, reading.groundOffset, wordsOf(o)));

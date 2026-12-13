@@ -1224,7 +1224,10 @@ export class MapView implements ModeHost {
         return;
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        // A sketch element has no undo: only Delete takes it (and its card's press), never Backspace,
+        // which a person still typing its name may press once more after Enter.
         if (this.sketchSelected) {
+          if (e.key !== 'Delete') return;
           e.preventDefault();
           const id = this.sketchSelected;
           this.selectSketch(null);

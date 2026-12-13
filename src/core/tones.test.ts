@@ -75,11 +75,12 @@ describe('a Zone or Marker’s card names what it is', () => {
   });
 });
 
-describe('a Zone outline’s words: the Zone’s, else its Markers’', () => {
-  it('reads the Zone first, then the first Marker by id that says something', async () => {
+describe('a Zone’s words are its own', () => {
+  it('reads the Zone’s supertype and subtype; a Zone with neither keeps today’s colour and says nothing', async () => {
     const { zoneWords } = await import('./scene');
-    expect(zoneWords({ id: 'z', supertype: 'line', subtype: 'River' }, [{ id: 'm', supertype: 'Road' }])).toEqual({ tone: 'water', said: 'River' });
-    expect(zoneWords({ id: 'z' }, [{ id: 'm2', subtype: 'Forest' }, { id: 'm1', supertype: 'Boundary' }, { id: 'm0' }])).toEqual({ tone: 'border', said: 'Boundary' });
-    expect(zoneWords(undefined, [])).toEqual({ tone: null, said: null });
+    expect(zoneWords({ id: 'z', supertype: 'line', subtype: 'River' })).toEqual({ tone: 'water', said: 'River' });
+    expect(zoneWords({ id: 'z', supertype: 'Boundary' })).toEqual({ tone: 'border', said: 'Boundary' });
+    expect(zoneWords({ id: 'z' })).toEqual({ tone: null, said: null });
+    expect(zoneWords(undefined)).toEqual({ tone: null, said: null });
   });
 });

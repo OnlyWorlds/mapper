@@ -351,7 +351,7 @@ button.danger { color: var(--error); }
 .block h2.el-name { display: flex; align-items: center; }
 .block h2.el-name .ow-waymark { flex: none; }
 .block h2.el-name .ow-waymark__mark { align-items: center; }
-.kind-said { margin-top: 0; }
+.kind-said { margin-top: 0; overflow-wrap: anywhere; }
 /* Sketches (page memory only) and a line between two elements. */
 .board-bar .saves button.new-sketch { min-height: 1.9rem; }
 .sketch-ask { position: absolute; z-index: 6; }

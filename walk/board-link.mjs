@@ -228,6 +228,11 @@ export async function boardLinkWalk({ browser, which, vp, opts, check, base, onl
     const fOpen = await openAtOnce(page, 'Finch');
     check(L('notes6: a sketch element made by New sketch element opens its card at once ("Sketch element, not saved"), the keyboard on the map, the sketch in sight'), fOpen.card && fOpen.name === 'Finch' && fOpen.head === 'Sketch element, not saved' && fOpen.focus && fOpen.inSight, JSON.stringify(fOpen));
     check(L('notes6: the press says New sketch element'), (await text(page, '.board-bar .new-sketch')) === 'New sketch element');
+    // A sketch element has no undo: Backspace, pressed once more after its name's Enter, keeps it.
+    await page.keyboard.press('Backspace');
+    await sleep(150);
+    const keptBs = await page.evaluate(() => ({ card: !!document.querySelector('.sketch-card'), focus: document.activeElement?.classList.contains('surface') ?? false }));
+    check(L('notes6: Backspace after naming a sketch element (Enter, then Backspace) never deletes it'), !!(await sketchOf(page, 'Finch')) && keptBs.card && keptBs.focus, JSON.stringify(keptBs));
     await snap('sketch-at-once');
     // notes6: each type in Make it an element carries its icon beside its name, drawing only.
     const icons = await page.evaluate(() => [...document.querySelectorAll('.sketch-card .type-row')].map((b) => {
