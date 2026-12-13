@@ -443,3 +443,9 @@ a.back-to { color: var(--text); text-decoration: none; }
   .seg button { min-height: 44px; }
   .zoom button { min-width: 44px; }
 }
+
+/* Forced colours drop the fill and the line under: a pressed toggle and the sort's chosen press keep
+   a solid Highlight edge, so they differ from the rest by more than bold. */
+@media (forced-colors: active) {
+  .tools button.toggle[aria-pressed="true"], .seg button[aria-pressed="true"] { forced-color-adjust: none; background: ButtonFace; color: ButtonText; border-color: Highlight; box-shadow: inset 0 0 0 2px Highlight; }
+}

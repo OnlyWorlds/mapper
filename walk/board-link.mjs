@@ -332,10 +332,10 @@ export async function boardLinkWalk({ browser, which, vp, opts, check, base, onl
     await idle(page);
     // the new element stays selected, its card open, Link to one press away.
     await sleep(150);
-    const kept = await page.evaluate(() => ({ sel: window.__mapper.selection, name: document.querySelector('.card .block h2.el-name')?.textContent ?? null, linkTo: !!document.querySelector('.card .link-to') && !document.querySelector('.card .link-to').disabled }));
+    const kept = await page.evaluate(() => ({ focus: document.activeElement?.classList.contains('link-to') ?? false, sel: window.__mapper.selection, name: document.querySelector('.card .block h2.el-name')?.textContent ?? null, linkTo: !!document.querySelector('.card .link-to') && !document.querySelector('.card .link-to').disabled }));
     const wrenEl = keel.rows(WORLD, 'character').find((r) => r.name === 'Wren');
     const wrenPin = wrenEl ? keel.rows(WORLD, 'pin').find((r) => r.element_id === wrenEl.id) : null;
-    check(L('after Make it an element the new element stays selected, its card open with Link to'), !!wrenPin && kept.sel.length === 1 && kept.sel[0] === `pin:${wrenPin.id}` && (kept.name ?? '').startsWith('Wren') && kept.linkTo, JSON.stringify(kept));
+    check(L('after Make it an element the new element stays selected, its card open with Link to, the keyboard on it'), kept.focus && !!wrenPin && kept.sel.length === 1 && kept.sel[0] === `pin:${wrenPin.id}` && (kept.name ?? '').startsWith('Wren') && kept.linkTo, JSON.stringify(kept));
     await snap('promoted-card');
     if (await page.locator('.card .card-bar .close').isVisible().catch(() => false)) await page.click('.card .card-bar .close');
     const el = keel.rows(WORLD, 'character').find((r) => r.name === 'Wren');

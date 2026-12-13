@@ -1041,6 +1041,22 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await sleep(200);
       const delAsk = await page.evaluate(() => ({ q: document.querySelector('.card .take-off-q')?.textContent ?? null, focus: document.activeElement?.classList.contains('take-off-yes') ?? false }));
       check(L('Delete asks as the card’s press does, its focus on Take off, nothing sent'), delAsk.q === 'Take Ben off this map? This cannot be undone.' && delAsk.focus && keelPinOf(keel, PLAN, C(1)) !== null, JSON.stringify(delAsk));
+      // Cancel gives the keyboard back to the map the Delete came from.
+      await page.locator('.card .take-off-no').focus();
+      await page.keyboard.press('Enter');
+      await sleep(150);
+      const back = await page.evaluate(() => ({ ask: !!document.querySelector('.card .take-off-yes'), map: document.activeElement?.matches('canvas.surface') ?? false }));
+      check(L('Cancel after Delete gives the keyboard back to the map, nothing sent'), !back.ask && back.map && keelPinOf(keel, PLAN, C(1)) !== null, JSON.stringify(back));
+      // A held Enter: its first press asks, its repeat on Take off presses nothing.
+      await page.locator('.card .take-off').focus();
+      await page.keyboard.down('Enter');
+      await sleep(100);
+      await page.keyboard.down('Enter');
+      await page.keyboard.down('Enter');
+      await page.keyboard.up('Enter');
+      await sleep(300);
+      const held = await page.evaluate(() => ({ ask: !!document.querySelector('.card .take-off-yes'), focus: document.activeElement?.classList.contains('take-off-yes') ?? false }));
+      check(L('a held Enter asks once, and its repeat never confirms Take off'), held.ask && held.focus && keelPinOf(keel, PLAN, C(1)) !== null && keel.log.filter((r) => r.m === 'DELETE').length === 0, JSON.stringify(held));
       await page.keyboard.press('Enter');
       await idle(page);
       check(L('Delete, then Enter on Take off, takes the selected Pin out'), keelPinOf(keel, PLAN, C(1)) === null);

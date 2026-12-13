@@ -1664,6 +1664,16 @@ for (const [vp, opts] of [
     await page.goto(`${site.url}/`);
     await page.waitForSelector('.demos .world-card');
     const sortLabel = await page.textContent('.sort-label');
+    // Forced colours drop fills and shadows: the chosen sort keeps a Highlight edge of its own.
+    const forcedLook = async (on, off) => {
+      if (which !== 'chromium') return null;
+      await page.emulateMedia({ forcedColors: 'active' });
+      const r = await mapper(([a, b]) => { const p = document.querySelector(a); const q = document.querySelector(b); if (!p || !q) return null; const cp = getComputedStyle(p); const cq = getComputedStyle(q); return { media: matchMedia('(forced-colors: active)').matches, on: cp.borderTopColor, off: cq.borderTopColor, shadow: cp.boxShadow }; }, [on, off]);
+      await page.emulateMedia({ forcedColors: 'none' });
+      return r;
+    };
+    const sortForced = await forcedLook('.seg button[aria-pressed="true"]', '.seg button[aria-pressed="false"]');
+    if (which === 'chromium') check(`${vp} under forced colours the chosen sort keeps a Highlight edge, more than bold`, !!sortForced && sortForced.media && sortForced.on !== sortForced.off && sortForced.shadow !== 'none', JSON.stringify(sortForced));
     check(`${vp} signed out, the sort says what it sorts`, sortLabel === 'Sort the public worlds', sortLabel);
     if (!phone) {
       const span = await mapper(() => {
@@ -1712,6 +1722,8 @@ for (const [vp, opts] of [
     const linesOff = await look('button.lines-toggle');
     await page.click('button.lines-toggle');
     const linesOn = await look('button.lines-toggle');
+    const toolForced = await forcedLook('button.list-toggle[aria-pressed="true"]', '.zoom button');
+    if (which === 'chromium') check(`${vp} under forced colours a pressed toggle keeps a Highlight edge, more than bold`, !!toolForced && toolForced.media && toolForced.on !== toolForced.off && toolForced.shadow !== 'none', JSON.stringify(toolForced));
     check(`${vp} Show links says it is pressed, and looks it, its word the same`, linesOff?.pressed === 'false' && linesOn?.pressed === 'true' && linesOn.bg !== linesOff.bg && linesOn.shadow !== 'none' && linesOn.text === 'Show links', JSON.stringify({ linesOff, linesOn }));
     await snap('closewalk-toolbar-pressed');
     // The List scrolled to its foot, then a row pressed: the Selected card starts at the sheet's top.
@@ -1724,6 +1736,18 @@ for (const [vp, opts] of [
     const sheet = await mapper(() => { const p = document.querySelector('.panel'); const c = document.querySelector('.card .card-bar .close').getBoundingClientRect(); const pr = p.getBoundingClientRect(); return { top: p.scrollTop, closeIn: c.top >= pr.top - 1 && c.bottom <= pr.bottom + 1 && c.top >= 0 }; });
     check(`${vp} a row pressed in a scrolled List opens Selected at the sheet's top, Close in view`, before > 0 && sheet.top === 0 && sheet.closeIn, JSON.stringify({ before, ...sheet }));
     await snap('closewalk-selected-from-scrolled-list');
+    // A press on the map that selects starts the sheet at its top too.
+    await mapper(() => { const p = document.querySelector('.panel'); p.scrollTop = p.scrollHeight; });
+    const scrolled = await mapper(() => document.querySelector('.panel').scrollTop);
+    const spot = await mapper(() => {
+      const ok = (x, y) => { const el = document.elementFromPoint(x, y); return el?.tagName === 'CANVAS'; };
+      for (const p of window.__mapper.pins()) { const s = window.__mapper.screenOf(p.id); if (s && ok(s.x, s.y) && s.x > 20 && s.y > 20) return s; }
+      return null;
+    });
+    if (spot) await press(spot.x, spot.y);
+    await page.waitForTimeout(200);
+    const pressTop = await mapper(() => ({ top: document.querySelector('.panel').scrollTop, sel: window.__mapper.selection.length }));
+    check(`${vp} a press on the map that selects starts the sheet at its top`, scrolled > 0 && !!spot && pressTop.sel > 0 && pressTop.top === 0, JSON.stringify({ scrolled, spot, ...pressTop }));
     // The card's link line: the words Link to offers, from the end that holds the field.
     const said = await mapper(() => [...document.querySelectorAll('.card .block ul.rows li button')].map((b) => b.textContent));
     let lines = said;
@@ -1738,7 +1762,14 @@ for (const [vp, opts] of [
     }
     check(`${vp} the card says each link as "Holder: phrase Other", never "names B as its"`, lines.length > 0 && lines.every((t) => /^[^:]+: [a-z]/.test(t) && !/ names .* as its /.test(t)), JSON.stringify(lines.slice(0, 4)));
     // A row of several links: each its own line (a line break), never joined by semicolons.
-    const rowLines = await mapper(() => [...document.querySelectorAll('.card .block ul.rows li button')].map((b) => ({ lines: [...b.querySelectorAll('.link-line')].map((l) => l.textContent), brs: b.querySelectorAll('br').length, semi: b.textContent.includes(';') })));
+    const readRows = () => mapper(() => [...document.querySelectorAll('.card .block ul.rows li button')].map((b) => ({ lines: [...b.querySelectorAll('.link-line')].map((l) => l.textContent), brs: b.querySelectorAll('br').length, semi: b.textContent.includes(';') })));
+    let rowLines = await readRows();
+    // An element whose row holds more than one link: the first in the List that has one.
+    for (let i = 0, n = await rows.count(); i < n && !rowLines.some((r) => r.lines.length > 1); i++) {
+      await rows.nth(i).click();
+      await page.waitForTimeout(40);
+      rowLines = await readRows();
+    }
     check(`${vp} a card row of several links puts each on its own line, no semicolons`, rowLines.length > 0 && rowLines.every((r) => !r.semi && r.lines.length >= 1 && r.brs === r.lines.length - 1 && r.lines.every((t) => /^[^:]+: [a-z]/.test(t))) && rowLines.some((r) => r.lines.length > 1), JSON.stringify(rowLines.filter((r) => r.lines.length > 1).slice(0, 2)));
     await snap('closewalk-card-link-line');
     // A 3D layout's subtitle follows Flat and 3D.

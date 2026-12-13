@@ -281,7 +281,7 @@ describe('a promote cut short', () => {
 });
 
 describe('Undo never names a Pin taken off', () => {
-  it('from the press on: its own place, and the links made from or to its element, leave Undo', async () => {
+  it('from the press on Undo names neither its place nor the links of its element; they leave when it lands', async () => {
     const { board, store, end, idle } = setup();
     const pa = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
     await idle();
@@ -292,10 +292,12 @@ describe('Undo never names a Pin taken off', () => {
     await idle();
     expect(undoWords(board.undoTop!)).toBe('Undo linking Ada and the Harbour');
     expect(board.takeOut(pa)).toBe(true);
-    // At the press, before the delete has landed: nothing on Undo names Ada.
+    // At the press, before the delete has landed: Undo names nothing of Ada's, and its entries wait.
     expect(board.unconfirmed).toBe(true);
-    expect(board.undo.entries().map((e) => undoWords(e))).toEqual(['Undo placing the Harbour']);
+    expect(undoWords(board.undoTop!)).toBe('Undo placing the Harbour');
+    expect(board.undo.entries()).toHaveLength(3);
     await idle();
+    expect(board.undo.entries().map((e) => undoWords(e))).toEqual(['Undo placing the Harbour']);
     expect(store.has(pa)).toBe(false);
     expect(undoWords(board.undoTop!)).toBe('Undo placing the Harbour');
     expect(board.undoTop!.pin).toBe(ph);
@@ -310,7 +312,51 @@ describe('Undo never names a Pin taken off', () => {
     board.link(offer);
     await idle();
     board.takeOut(ph);
+    expect(undoWords(board.undoTop!)).toBe('Undo placing Ada');
+    await idle();
     expect(board.undo.entries().map((e) => undoWords(e))).toEqual(['Undo placing Ada']);
+  });
+  it('a take off refused keeps its entries, named again by Undo', async () => {
+    const { board, keel, store, end, idle } = setup();
+    const pa = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    await idle();
+    board.place(MAP, { id: HARBOUR, type: 'location', name: 'the Harbour' }, 300, 300);
+    await idle();
+    const offer = offerSheet({ start: end(ADA), other: end(HARBOUR), rowOf: (id) => store.get(id), nameOf: () => null, busy: () => false }).groups[0].offers.find((o) => o.field === 'birthplace')!;
+    board.link(offer);
+    await idle();
+    keel.fault({ on: (r) => r.m === 'DELETE', then: { status: 400, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: { code: 'invalid_request', message: 'No.' } }) } });
+    board.takeOut(pa);
+    expect(undoWords(board.undoTop!)).toBe('Undo placing the Harbour');
+    await idle();
+    expect(store.has(pa)).toBe(true);
+    expect(board.undo.entries()).toHaveLength(3);
+    expect(undoWords(board.undoTop!)).toBe('Undo linking Ada and the Harbour');
+    expect(board.canUndo).toBe(true);
+  });
+  it('both Pins of one element taken off together: its links leave too (a Pin being taken off keeps nothing)', async () => {
+    const { board, store, end, idle } = setup();
+    const a1 = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    await idle();
+    const a2 = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 900, 900);
+    await idle();
+    board.place(MAP, { id: HARBOUR, type: 'location', name: 'the Harbour' }, 300, 300);
+    await idle();
+    const offer = offerSheet({ start: end(ADA), other: end(HARBOUR), rowOf: (id) => store.get(id), nameOf: () => null, busy: () => false }).groups[0].offers.find((o) => o.field === 'birthplace')!;
+    board.link(offer);
+    await idle();
+    // One of two taken off: Ada keeps a Pin, so her link stays on Undo.
+    board.takeOut(a1);
+    await idle();
+    expect(undoWords(board.undoTop!)).toBe('Undo linking Ada and the Harbour');
+    // Both at once: the second is on its way when the first lands, so neither keeps the link.
+    const b1 = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 500, 500);
+    await idle();
+    board.takeOut(a2);
+    board.takeOut(b1);
+    expect(undoWords(board.undoTop!)).toBe('Undo placing the Harbour');
+    await idle();
+    expect(board.undo.entries().map((e) => undoWords(e))).toEqual(['Undo placing the Harbour']);
   });
 });
 

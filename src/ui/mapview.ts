@@ -209,6 +209,10 @@ export class MapView implements ModeHost {
   private kindEl!: HTMLElement;
   /** Take off this map asked about: the Pins its confirm names, until it is answered or the selection changes. */
   private offAsk: string[] | null = null;
+  /** Where the ask came from: Cancel gives the keyboard back there (the map after Delete, else the card's press). */
+  private offFrom: 'map' | 'press' = 'press';
+  /** A sketch just made an element: the keyboard goes to its card's Link to once that can be pressed. */
+  private focusLinkTo = false;
   /** A Pin item to select once the scene draws it (a sketch just made an element). */
   private selectOnDraw: string | null = null;
   /** The sketch rows the List drew last, so a sketch's change draws the List again only when its rows change. */
@@ -757,7 +761,11 @@ export class MapView implements ModeHost {
 
   /** Select a Pin item once the scene draws it (now, if it already does): a sketch just made an element. */
   selectWhenDrawn(item: string): void {
-    if (this.scene?.byId.has(item)) return this.select([item]);
+    if (this.scene?.byId.has(item)) {
+      this.select([item]);
+      this.focusLinkTo = true;
+      return this.renderCard();
+    }
     this.selectOnDraw = item;
   }
 
@@ -971,6 +979,7 @@ export class MapView implements ModeHost {
       this.fromPeek = false;
       this.offAsk = null;
       this.clearPending = true;
+      this.focusLinkTo = true;
       this.els.panel.scrollTop = 0;
     }
     this.placeCamera();
@@ -1126,12 +1135,17 @@ export class MapView implements ModeHost {
     this.sketchSelected = null;
     this.many = ids.length > 1 ? ids : [];
     this.selection = new Set(ids);
+    this.offAsk = null;
+    this.selectOnDraw = null;
+    this.focusLinkTo = false;
     this.peek = false;
     this.focusHeld = false;
     this.fromPeek = false;
     this.clearPending = ids.length > 0;
     this.holdClear = ids.length > 0;
     this.renderCard();
+    // A press that selects starts the sheet at its top, as a List row does.
+    if (ids.length) this.els.panel.scrollTop = 0;
     this.invalidate();
   }
 
@@ -1294,7 +1308,7 @@ export class MapView implements ModeHost {
         e.preventDefault();
         // Take off has no undo: Delete asks as the card's press does (once: pressed again, the ask stands).
         if (this.offAsk) return this.els.card.querySelector<HTMLElement>('.take-off-yes')?.focus({ preventScroll: true });
-        this.askOff(pins);
+        this.askOff(pins, 'map');
       }
     });
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -1658,6 +1672,7 @@ export class MapView implements ModeHost {
     this.selection = new Set(ids);
     this.offAsk = null;
     this.selectOnDraw = null;
+    this.focusLinkTo = false;
     this.many = [];
     this.peek = false;
     this.focusHeld = false;
@@ -1825,6 +1840,14 @@ export class MapView implements ModeHost {
     for (const el of elements) card.append(this.elementBlock(el, items));
     for (const line of items.filter((i): i is LineItem => i.kind === 'line')) card.append(this.lineBlock(line));
     if (keep) card.querySelector<HTMLElement>(`[data-keep="${CSS.escape(keep)}"]`)?.focus({ preventScroll: true });
+    // A sketch just made an element: the keyboard on its Link to, once Link to can be pressed.
+    if (this.focusLinkTo) {
+      const to = card.querySelector<HTMLButtonElement>('.link-to');
+      if (to && !to.disabled) {
+        this.focusLinkTo = false;
+        to.focus({ preventScroll: true });
+      }
+    }
     this.showPanel();
   }
 
@@ -1911,9 +1934,10 @@ export class MapView implements ModeHost {
    * Take off this map asked about (its card's press, or Delete): the card says what goes and that it
    * cannot be undone, with Take off in the danger colour and Cancel; the keyboard's focus on Take off.
    */
-  private askOff(pins: string[]): void {
+  private askOff(pins: string[], from: 'map' | 'press' = 'press'): void {
     if (!this.board || !pins.length) return;
     this.offAsk = pins;
+    this.offFrom = from;
     this.renderCard();
     this.els.card.querySelector<HTMLElement>('.take-off-yes')?.focus({ preventScroll: true });
   }
@@ -1928,10 +1952,17 @@ export class MapView implements ModeHost {
       if (this.selection.size) this.renderCard();
     }, { class: 'danger take-off-yes', 'data-keep': 'take-off-yes', 'aria-describedby': 'take-off-q' });
     yes.disabled = pins.some((pin) => board.saving().has(pin));
+    // A held key's repeat never confirms: the Enter that opened the ask, still down, presses nothing.
+    yes.addEventListener('keydown', (e) => {
+      if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+    });
     const no = button('Cancel', () => {
+      const from = this.offFrom;
       this.offAsk = null;
       this.renderCard();
-      this.els.card.querySelector<HTMLElement>(`[data-keep="${CSS.escape(`take-off-${pins[0]}`)}"]`)?.focus({ preventScroll: true });
+      // The keyboard goes back where the ask came from: the map after Delete, the card's press after the press.
+      if (from === 'map') (this.surface?.canvas ?? this.canvas).focus({ preventScroll: true });
+      else this.els.card.querySelector<HTMLElement>(`[data-keep="${CSS.escape(`take-off-${pins[0]}`)}"]`)?.focus({ preventScroll: true });
     }, { class: 'quiet take-off-no', 'data-keep': 'take-off-no' });
     return h('div', { class: 'take-off-ask', role: 'group', 'aria-labelledby': 'take-off-q' }, q, h('p', { class: 'take-off-row' }, yes, ' ', no));
   }

@@ -791,11 +791,11 @@ export class Board {
     if (!row || !this.canAct(pinId)) return false;
     const was = seqOf(row);
     const name = this.nameOfPin(pinId);
-    // Undo never names a Pin taken off, from the press on: its own entries go now, and the links made
-    // from or to its element, unless the element keeps another Pin.
-    this.undo.dropPin(pinId);
     const el = linkId(row.element_id);
-    if (el && !this.w.store.ofType('pin').some((p) => p.id !== pinId && linkId(p.element_id) === el)) this.undo.dropLinksOf(el);
+    // Undo never names a Pin being taken off (its entries are hidden from the press on); they leave
+    // when the take off lands, with the links made from or to its element, and come back if it is refused.
+    this.offing.add(pinId);
+    const end = () => this.offing.delete(pinId);
     this.drafts.set(pinId, { ...row });
     this.busy.add(pinId);
     this.say(null);
@@ -803,20 +803,68 @@ export class Board {
       pin: pinId,
       name,
       notDone: 'taken off',
-      drop: () => this.done(pinId),
-      run: () => this.guard(pinId, () => this.deletePin(pinId, was, name, 'taken off', () => this.undo.dropPin(pinId))),
+      drop: () => {
+        end();
+        this.done(pinId);
+      },
+      run: () => this.guard(pinId, async () => {
+        let held = false;
+        try {
+          await this.deletePin(pinId, was, name, 'taken off', () => undefined);
+          if (!this.w.store.has(pinId)) this.tookOff(pinId, el);
+        } catch (e) {
+          held = e instanceof PinNeeded;
+          throw e;
+        } finally {
+          if (!held) end();
+        }
+      }),
     });
     return true;
   }
 
+  /** Pins with a take off queued or in flight. */
+  private readonly offing = new Set<string>();
+
+  /** The element of a Pin, as the store or a draft has it. */
+  private elementOfPin(pinId: string): string | null {
+    const pin = this.w.store.get(pinId) ?? this.drafts.get(pinId);
+    return pin ? linkId(pin.element_id) : null;
+  }
+
+  /** Whether an element keeps a Pin besides this one: none being taken off counts. */
+  private keepsPin(el: string, pinId: string): boolean {
+    return this.w.store.ofType('pin').some((p) => p.id !== pinId && !this.offing.has(p.id) && linkId(p.element_id) === el);
+  }
+
+  /** A take off landed: its Pin's entries are gone with it, and the links of an element left with no Pin. */
+  private tookOff(pinId: string, el: string | null): void {
+    this.undo.dropPin(pinId);
+    if (el && !this.keepsPin(el, pinId)) this.undo.dropLinksOf(el);
+  }
+
+  /** An entry Undo neither names nor takes back now: one on a Pin being taken off, or a link of its element. */
+  private offHidden(e: UndoEntry): boolean {
+    if (!this.offing.size) return false;
+    if (this.offing.has(e.pin)) return true;
+    if (e.act !== 'link') return false;
+    for (const pin of this.offing) {
+      const el = this.elementOfPin(pin);
+      if (el && (e.pin === el || e.link?.other === el) && !this.keepsPin(el, pin)) return true;
+    }
+    return false;
+  }
+
   /** The words the Undo press says, or null when there is nothing to undo now. */
   get undoTop(): UndoEntry | null {
-    return this.undo.top();
+    const list = this.undo.entries();
+    for (let i = list.length - 1; i >= 0; i--) if (!this.offHidden(list[i])) return list[i];
+    return null;
   }
 
   /** Undo is pressable: an act landed since the board opened, and no write is queued. */
   get canUndo(): boolean {
-    return this.undo.size > 0 && !this.unconfirmed && this.open_;
+    return this.undoTop !== null && !this.unconfirmed && this.open_;
   }
 
   /** Take back the last act that landed: a place deletes the Pin, a move moves it back. Its seq is ownSeq. */
