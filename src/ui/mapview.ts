@@ -24,7 +24,7 @@ import { countsLine, elementsLine, nameWords, outLine, partialCountsLine, plural
 import { Picture } from '../view/picture';
 import { readTheme, Renderer, type Theme } from '../view/render';
 import type { Surface3D } from '../view/three3d';
-import { button, clear, h, isPhone, typeName } from './dom';
+import { backButton, button, clear, h, isPhone, typeName } from './dom';
 import { makeModes, SLOP, type ModeHost, type ModeName } from './modes';
 import { clampDrop, clampMove, ELEMENTS_TOGGLE, SKETCH_NAME_LABEL, STAYS_LINE, TAKE_OFF, TOUCH_GAP_PX, visibleMiddle, type Sketch } from '../core/board';
 import { PIN_R } from '../view/render';
@@ -51,8 +51,8 @@ export interface BoardHooks {
   listShown?(open: boolean): void;
   /** This Map's sketches now: drawn, picked, dragged; none without a board. */
   sketches?(): readonly Sketch[];
-  /** A sketch made at a point of the frame (rounded and clamped), with this name. */
-  makeSketch?(name: string, x: number, y: number): void;
+  /** A sketch made at a point of the frame (rounded and clamped), with this name: its id, or null when none was made. */
+  makeSketch?(name: string, x: number, y: number): string | null;
   moveSketch?(id: string, x: number, y: number): void;
   deleteSketch?(id: string): void;
   /** The card's part for a sketch: Make it an element, Delete sketch. */
@@ -73,6 +73,8 @@ export interface MapViewHost {
   /** A picture's natural size arrived (or its time limit passed: null), for a Map with no written size. */
   pictureSized(url: string, size: { w: number; h: number } | null): void;
   back(): void;
+  /** Where `back` goes, by name (the back control's words); null or absent: "Back". */
+  backName?: string | null;
 }
 
 export interface MapStatus {
@@ -298,7 +300,7 @@ export class MapView implements ModeHost {
     this.renderer = new Renderer(this.canvas);
     this.theme = readTheme(document.documentElement);
 
-    const back = button('Back', () => this.host.back(), { class: 'back' });
+    const back = backButton(host.backName ?? null, () => this.host.back());
     const title = h('h1', { class: 'map-name', title: reading.name }, reading.name);
     const kind = h('span', { class: 'kind' }, reading.words);
     const listBtn = button('List', () => this.toggleList(), { 'aria-expanded': 'false', 'aria-controls': 'panel' });
@@ -688,7 +690,13 @@ export class MapView implements ModeHost {
       done = true;
       const name = input.value.trim();
       this.closeSketchAsk();
-      if (make && name) this.board?.makeSketch?.(name, x, y);
+      const made = make && name ? this.board?.makeSketch?.(name, x, y) ?? null : null;
+      // A sketch just made opens its card at once, as a press on it does; the keyboard goes back to
+      // the map, where a press leaves it (Delete then deletes the sketch, as after a press).
+      if (made) {
+        this.clearPending = true;
+        this.selectSketch(made);
+      }
       this.canvas.focus({ preventScroll: true });
     };
     input.addEventListener('keydown', (e) => {
@@ -1640,7 +1648,9 @@ export class MapView implements ModeHost {
     if (!s || (!this.camera && !this.is3d)) return;
     const pins = [...this.selection].map((id) => s.byId.get(id)).filter((it): it is PinItem => it?.kind === 'pin');
     const pin = pins[0];
-    if (!pin) return;
+    // A sketch just made (its card opened at once) is kept clear as a selected Pin is: flat only.
+    const sketch = !pin && this.sketchSelected && !this.is3d ? this.sketchList().find((k) => k.id === this.sketchSelected) ?? null : null;
+    if (!pin && !sketch) return;
     const root = this.root.getBoundingClientRect();
     const top = this.els.head.getBoundingClientRect().bottom - root.top;
     let right = this.view.w;
@@ -1659,7 +1669,7 @@ export class MapView implements ModeHost {
     const m = 24;
     const clear = (x: number, y: number) => x >= m && x <= right - m && y >= top + m && y <= bottom - m
       && !(zoom && x >= zoom[0] - m && x <= zoom[2] + m && y >= zoom[1] - m && y <= zoom[3] + m);
-    if (this.surface && this.is3d) {
+    if (this.surface && this.is3d && pin) {
       const sf = this.surface;
       const p = sf.project(pin.x, pin.y, pin.z);
       if (p && clear(p[0], p[1])) return;
@@ -1669,7 +1679,7 @@ export class MapView implements ModeHost {
     if (!this.camera) return;
     // Every selected Pin (a press over several selects them all): their box is kept in the free part,
     // its middle on the free part's middle.
-    const pts = pins.map((p) => toScreen(this.camera!, this.view, p.x, p.y));
+    const pts = (sketch ? [sketch] : pins).map((p) => toScreen(this.camera!, this.view, p.x, p.y));
     const x0 = Math.min(...pts.map((q) => q[0])), x1 = Math.max(...pts.map((q) => q[0]));
     const y0 = Math.min(...pts.map((q) => q[1])), y1 = Math.max(...pts.map((q) => q[1]));
     if (x0 >= m && x1 <= right - m && y0 >= top + m && y1 <= bottom - m && pts.every((q) => clear(q[0], q[1]))) return;
@@ -1761,6 +1771,8 @@ export class MapView implements ModeHost {
     const type = info.type ?? pins[0]?.elementType ?? (zones.length ? 'zone' : null);
     const name = h('h2', { class: 'el-name' }, this.called(info));
     const block = h('div', { class: 'block' }, name, h('p', { class: 'type' }, typeName(type)));
+    // What a Zone is, by its supertype and subtype (or its Markers'), when it says: "line · River".
+    for (const said of new Set(zones.map((z) => z.said).filter((x): x is string => !!x))) block.append(h('p', { class: 'kind-said' }, said));
     if (info.name && type) {
       try {
         const dispose = mountWaymark(name, {
@@ -1780,7 +1792,7 @@ export class MapView implements ModeHost {
     if (board) {
       for (const p of pins) {
         if (p.source !== this.reading.id) continue;
-        const off = button(TAKE_OFF, () => board.takeOut([p.pin]), { class: 'quiet danger take-off' });
+        const off = button(TAKE_OFF, () => board.takeOut([p.pin]), { class: 'danger take-off' });
         off.disabled = board.saving().has(p.pin);
         block.append(h('p', { class: 'take-off-row' }, off, ' ', h('span', { class: 'hint' }, STAYS_LINE)));
       }

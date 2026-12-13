@@ -8,11 +8,12 @@ import { detectKeyKind, ELEMENT_TYPES, OwApiError, type OwAccountWorld, type OwM
 import { mountWaymark } from '@onlyworlds/sdk/waymark';
 import { revokeToken, watchKeyEnd, type SignedIn } from './auth/account';
 import { beginSignIn, canSignIn, resumeFrom, signInCallbackLine, type SignInOutcome } from './auth/signin';
-import { AddressWriter, backPlace, type Address, type EntryState } from './core/address';
+import { AddressWriter, backPlace, fromAddress, type Address, type EntryState } from './core/address';
 import { DEMOS } from './core/demos';
 import { accountOrder, homeOrder, mostMapsOrder, smallPicture, mostMapsWords, nameOrder, roleWords, rungOf, worldCount, type HomeSort, type WorldCount } from './core/home';
 import { encodeHold, flatHold, holdKey, holdsFor, isPublicKey, keepHold, keyHash12, pageHolds, readHold, type HoldRead, type PageHolds, type Who } from './core/hold';
 import { elementMapOrder, partLine, readMap, type MapReading } from './core/kinds';
+import { mapTree, type Ordered } from './core/map-order';
 import {
   AGAIN_BUTTON, CANCEL_BUTTON, ceilingWords3d, EMPTY_LINE, FAILED_LINE, HEAD, KEPT_DEVICE_LINE, KEPT_PAGE_LINE, keptWords, KIND_WORDS, longWords3d, layingWords, LOST_LINE, MADE_UP_MAP,
   type Links3dAnswer, madeUp, NO_PLATE_LINE, OLD_LINE, pictureFrom, NO_STORE_LINE, NOT_KEPT_LINE, OFFER_BUTTON, OFFER_WORDS, PIN_CEILING, readAtWords, readingWords, roundPoints, spaceOf,
@@ -33,11 +34,16 @@ import { revokeAfter, revokeKeysWithoutToken, type Ending } from './work/ending'
 import { sketchesDroppedWords, BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk, NO_MAPS_WRITER_LINE, noLayoutsWriterWords } from './core/board';
 import { Board, type CreateAttempt, type MapResult } from './work/board';
 import { openHolds } from './net/holds';
-import { button, clear, h, isPhone, typeName } from './ui/dom';
+import { backButton, backWords, button, clear, h, isPhone, typeName } from './ui/dom';
 import { initial, worldCard, type WorldCardParts } from './ui/home';
 import { LayoutFailure, layOutOffPage } from './ui/layout-worker';
 import { MapView, type MapStatus } from './ui/mapview';
 import { BoardPanel } from './ui/board';
+
+/** The home's name on a back control: what the home is, a page of worlds. */
+const ALL_WORLDS = 'All worlds';
+/** The layout drawn here, named on a back control (its page's head without its note). */
+const LAYOUT_BACK = 'By links, in 3D';
 
 /** Pin counts per Map are read only when every Pin of the world fits one read. */
 export const ONE_READ = 1000;
@@ -1472,11 +1478,30 @@ export class App {
   }
 
   /**
+   * Where a back press goes, by name: the history's entry before this one (the home, a world's page,
+   * a map, an element, the layout drawn here), read from the address that press left; with no entry
+   * of the page's before it, the world's page, where Back then goes. Null where it cannot be named
+   * (another world, a row not held): the press then says only "Back".
+   */
+  private backName(ws: WorldState): string | null {
+    const worldName = ws.meta.name || 'The world';
+    if (this.writer.depth() === 0) return worldName;
+    const f = fromAddress(this.writer.state());
+    if (!f) return null;
+    if (!f.world) return ALL_WORLDS;
+    if (f.world !== ws.id) return null;
+    if (f.layout) return LAYOUT_BACK;
+    if (f.element) return str(ws.store.get(f.element), 'name');
+    if (f.map) return str(ws.store.get(f.map), 'name');
+    return worldName;
+  }
+
+  /**
    * A map's row. With `thumb` (a world's Maps), a picture map's row starts with its small copy, the
    * home's path and rules: decoration, read lazily, and on any failure the quiet box stays, nothing
    * said; a plan keeps the box empty, so the rows stay level.
    */
-  private mapRow(ws: WorldState, r: MapReading, pressTo: Address, current = false, thumb = false, leaving?: (row: HTMLElement) => EntryState['back'], kindSaid = false): HTMLElement {
+  private mapRow(ws: WorldState, r: MapReading, pressTo: Address, current = false, thumb = false, leaving?: (row: HTMLElement) => EntryState['back'], kindSaid = false, depth = 0): HTMLElement {
     const count = ws.pinCounts ? ws.pinCounts.get(r.id) ?? 0 : null;
     const b: HTMLElement = button('', () => {
       this.go(pressTo, pressTo.map, leaving?.(b));
@@ -1499,7 +1524,11 @@ export class App {
       }
       b.append(box, h('span', { class: 'row-text' }, ...text));
     }
-    return h('li', {}, b);
+    // A map inside another stands one step in per level (the world's own order, `mapTree`); set through
+    // the CSSOM, as the page's policy refuses a style attribute.
+    const li = h('li', depth ? { class: 'nested', 'data-depth': String(depth) } : {}, b);
+    if (depth) li.style.setProperty('--depth', String(depth));
+    return li;
   }
 
   private async mapsPage(ws: WorldState, gen: number): Promise<void> {
@@ -1516,8 +1545,8 @@ export class App {
     // Each part's own line (`partLine`): what its rows are; when it names their one kind, the rows drop it.
     const mapsWords = h('p', { class: 'hint part-words' }, partLine('maps', []).line);
     const layoutsWords = h('p', { class: 'hint part-words' }, partLine('layouts', []).line);
-    // A long part folds after its first rows, so the part below it is in reach (Sikelia: 214 maps above its
-    // Layouts); its "All N" press opens the rest in place and stays open through the redraws that follow.
+    // A long part folds after its first rows (Sikelia: 214 maps), so the page stays short; its "All N"
+    // press opens the rest in place and stays open through the redraws that follow.
     const open = new Set<HTMLElement>();
     // Back from a map pressed here: the parts open as they were, the pressed row where it stood. The
     // place depends on where the person came from: it rides on the entry a press here opened, and is
@@ -1535,7 +1564,8 @@ export class App {
       top: row ? row.getBoundingClientRect().top : null,
       draw: !row,
     } });
-    const crumb = h('p', { class: 'crumb' }, this.link('OnlyWorlds mapper', { ...HOME, sort: this.homeSort === 'maps' ? 'maps' : null }));
+    // The way home, in the house's back control: an arrow and the name of where it goes.
+    const crumb = h('p', { class: 'crumb' }, this.linkTo({ ...HOME, sort: this.homeSort === 'maps' ? 'maps' : null }, 'back-to', ...backWords(ALL_WORLDS)));
     const section = h('section', { class: 'intro world-page column' },
       this.session ? h('div', { class: 'world-head' }, crumb, this.accountBox()) : crumb,
       this.worldHeading(ws),
@@ -1543,11 +1573,12 @@ export class App {
       this.keyNote && ws.reader === 'key' ? h('p', { class: 'note' }, this.keyNote) : null,
       this.droppedNote(ws),
       status, countLine,
-      h('section', { class: 'maps-part', 'aria-labelledby': 'maps-h' },
-        h('h2', { id: 'maps-h' }, 'Maps', mapsCount), ws.board && !ws.board.off ? this.newMap(ws, gen) : null, mapsWords, list),
-      // The saved layouts first, under the count; then, a line of its own, the press that draws one now.
+      // The Layouts first, so they are never under a long Maps part: the saved layouts under the count,
+      // then, a line of its own, the press that draws one now.
       h('section', { class: 'layouts-part', 'aria-labelledby': 'layouts-h' },
-        h('h2', { id: 'layouts-h' }, 'Layouts', layoutsCount), layoutsWords, layoutList, this.layoutOffer(ws, () => keep(null))));
+        h('h2', { id: 'layouts-h' }, 'Layouts', layoutsCount), layoutsWords, layoutList, this.layoutOffer(ws, () => keep(null))),
+      h('section', { class: 'maps-part', 'aria-labelledby': 'maps-h' },
+        h('h2', { id: 'maps-h' }, 'Maps', mapsCount), ws.board && !ws.board.off ? this.newMap(ws, gen) : null, mapsWords, list));
     this.page.append(section);
     ws.onWait = (l) => {
       clear(status);
@@ -1587,16 +1618,18 @@ export class App {
       const readings = maps.map((m) => readMap(m, maps));
       readings.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
       const isLayout = (r: MapReading) => r.kind === 'layout' || r.kind === 'layout3d';
-      const parts: [HTMLElement, HTMLElement, MapReading[], string, HTMLElement, 'maps' | 'layouts'][] = [
+      // The Maps in the world's own order (`mapTree`: parent_map, then hierarchy, then name); the
+      // layouts by name. Layouts come first on the page, above the Maps.
+      const parts: [HTMLElement, HTMLElement, Ordered<MapReading>[], string, HTMLElement, 'maps' | 'layouts'][] = [
         // What this reader is served, never the world's whole: the empty lines say so.
-        [list, mapsCount, readings.filter((r) => !isLayout(r)), 'No maps you can see in this world.', mapsWords, 'maps'],
-        [layoutList, layoutsCount, readings.filter(isLayout), 'No layouts you can see.', layoutsWords, 'layouts'],
+        [layoutList, layoutsCount, readings.filter(isLayout).map((map) => ({ map, depth: 0 })), 'No layouts you can see.', layoutsWords, 'layouts'],
+        [list, mapsCount, mapTree(readings.filter((r) => !isLayout(r))), 'No maps you can see in this world.', mapsWords, 'maps'],
       ];
       for (const [ul, count, rs, none, words, part] of parts) {
-        const said = partLine(part, rs);
+        const said = partLine(part, rs.map((o) => o.map));
         words.textContent = said.line;
         const shown = rs.length > PART_FOLD + 2 && !open.has(ul) ? rs.slice(0, PART_FOLD) : rs;
-        for (const r of shown) ul.append(this.mapRow(ws, r, { world: ws.id, map: r.id, element: null, type: null, at: null, measure: false }, false, ul === list, keep, said.kindSaid));
+        for (const { map: r, depth } of shown) ul.append(this.mapRow(ws, r, { world: ws.id, map: r.id, element: null, type: null, at: null, measure: false }, false, ul === list, keep, said.kindSaid, depth));
         if (shown.length < rs.length) {
           const what = ul === list ? 'maps' : 'layouts';
           ul.append(h('li', { class: 'part-more' }, button(`All ${rs.length.toLocaleString('en-US')} ${what}`, () => { open.add(ul); draw(ul); }, { class: 'more' })));
@@ -1902,7 +1935,7 @@ export class App {
       const box = h('div', { class: 'status-page', 'aria-live': 'polite' });
       // The world page's column, so the press keeps its left edge; its way back is the map views' Back.
       this.page.append(h('section', { class: 'intro world-page column links3d' },
-        h('p', { class: 'way-back' }, button('Back', back, { class: 'back' })),
+        h('p', { class: 'way-back' }, backButton(this.backName(ws), back)),
         h('h1', {}, HEAD),
         this.readerNote(ws),
         h('p', { class: 'note' }, UNSAVED_LINE),
@@ -2137,6 +2170,7 @@ export class App {
         if (this.writer.depth() > 0) history.back();
         else this.go({ ...HOME, world: ws.id });
       },
+      backName: this.backName(ws),
     };
     const mv = new MapView(host, this.page, reading, null, { at: null, element: null, flat: this.writer.current().view === 'flat', unsaved: true });
     this.map = mv;
@@ -2213,7 +2247,7 @@ export class App {
       const list = h('ul', { class: 'rows maps element-maps' });
       for (const r of all) list.append(this.mapRow(ws, r, { ...HOME, world: ws.id, map: r.id }));
       this.page.append(h('section', { class: 'intro wide' },
-        h('p', { class: 'crumb' }, this.link(ws.meta.name || 'The world', { ...HOME, world: ws.id })),
+        h('p', { class: 'crumb' }, this.linkTo({ ...HOME, world: ws.id }, 'back-to', ...backWords(ws.meta.name || 'The world'))),
         h('h1', {}, name), h('p', { class: 'type' }, typeName(type)),
         h('p', {}, 'No pin places this element on any map this reader can see.'),
         h('p', { class: 'note' }, all.length ? `The world’s ${plural(all.length, 'map')}, one press into any:` : 'This world has no maps this reader can see.'),
@@ -2331,6 +2365,7 @@ export class App {
         if (this.writer.depth() > 0) history.back();
         else this.go({ world: ws.id, map: null, element: null, type: null, at: null, measure: false });
       },
+      backName: this.backName(ws),
     };
     const mv = new MapView(host, this.page, reading, ground, { at: a.at, element, flat: a.view === 'flat' });
     this.map = mv;

@@ -79,6 +79,11 @@ Object.defineProperty(window, '__mapper', {
       const s = app.map?.scene;
       return s ? s.items.flatMap((i) => (i.kind === 'line' ? [{ a: i.a, b: i.b, edges: i.edges.map((e) => ({ ...e })), phrase: i.phrase ? { ...i.phrase } : null }] : [])) : [];
     },
+    /** The open Map's Zone items: their element, shape, tone and words, and their outline's first two points. */
+    zones() {
+      const s = app.map?.scene;
+      return s ? s.items.flatMap((i) => (i.kind === 'zone' ? [{ id: i.id, element: i.element, shape: i.shape, tone: i.tone ?? null, said: i.said ?? null, points: i.points.slice(0, 2).map((p) => [...p]) }] : [])) : [];
+    },
     /** The open Map's picture items: where each sits in the Map's frame. */
     pictures() {
       const s = app.map?.scene;

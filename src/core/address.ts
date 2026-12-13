@@ -106,6 +106,14 @@ export interface EntryState {
    * Forward) returns to the same place; an entry reached from anywhere else carries none.
    */
   back?: { world: string; place: Place };
+  /** The address of the entry this one was pushed from (its search string): the back control names where it goes. */
+  from?: string;
+}
+
+/** The address a press left for this entry, or null: read from the entry's state, never trusted beyond parsing. */
+export function fromAddress(state: EntryState | null): Address | null {
+  const f = state?.from;
+  return typeof f === 'string' ? parseAddress(f) : null;
 }
 
 /** Where a person was on a world's page when they pressed into a map: Back brings them there again. */
@@ -206,7 +214,7 @@ export class AddressWriter {
   push(next: Address, shows: string | null = next.map, back?: EntryState['back']): void {
     this.cancelPending();
     const url = formatAddress({ ...next, at: next.at ?? null });
-    const state: EntryState = { mapper: 1, map: shows, depth: this.depth() + 1, ...(back ? { back } : {}) };
+    const state: EntryState = { mapper: 1, map: shows, depth: this.depth() + 1, from: this.search(), ...(back ? { back } : {}) };
     this.hist.pushState(state, '', url);
     this.log.push({ how: 'push', url });
   }

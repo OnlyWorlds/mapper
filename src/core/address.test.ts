@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AddressWriter, backPlace, formatAddress, parseAddress, type HistoryLike, type Timers } from './address';
+import { AddressWriter, backPlace, formatAddress, fromAddress, parseAddress, type HistoryLike, type Timers } from './address';
 
 class FakeHistory implements HistoryLike {
   entries: { state: unknown; url: string }[];
@@ -158,6 +158,26 @@ describe('a world page’s place, carried on the entry its press opens', () => {
     expect(backPlace({ mapper: 1, map: null, depth: 1, back: { world: W, place: { open: 'maps', row: 3, y: 'x' } } }, W)).toBeNull();
     expect(backPlace({ mapper: 1, map: null, depth: 1, back: { world: W, place: { open: ['maps', 7], row: 3, y: 10 } } }, W)).toEqual({ open: ['maps'], row: null, y: 10, top: null, draw: false });
     expect(backPlace(null, W)).toBeNull();
+  });
+});
+
+describe('the address a press left, for the back control to name', () => {
+  it('rides on the pushed entry, kept through its own replaces, and parsed as an address', () => {
+    const h = new FakeHistory(`?world=${W}`);
+    const w = new AddressWriter(h, () => h.url);
+    expect(fromAddress(w.state())).toBeNull();
+    w.push({ ...w.current(), map: M1 }, M1);
+    expect(fromAddress(w.state())).toMatchObject({ world: W, map: null, element: null });
+    w.setView(M1, true);
+    w.markShown(M1);
+    expect(fromAddress(w.state())).toMatchObject({ world: W, map: null });
+    w.push({ ...w.current(), map: null, world: null });
+    expect(fromAddress(w.state())).toMatchObject({ world: W, map: M1 });
+  });
+
+  it('reads a state that is not a string as none', () => {
+    expect(fromAddress({ mapper: 1, map: null, depth: 1, from: 7 as unknown as string })).toBeNull();
+    expect(fromAddress(null)).toBeNull();
   });
 });
 

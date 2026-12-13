@@ -7,8 +7,9 @@ import { BOARD_SIZE } from './board';
 import { Grid } from './hit';
 import { linePhrase, type End } from './link';
 import type { MapReading } from './kinds';
-import { cp, byName, str } from './rows';
+import { cp, byName, linkId, str } from './rows';
 import type { Slice } from './slice';
+import { kindWords, toneOf, type Tone } from './tones';
 import { placedOn } from './unplaced';
 import type { Item, LabelItem, LineEdge, LineItem, PictureItem, PinItem, Row, ZoneItem } from './types';
 
@@ -144,7 +145,18 @@ export function pinItem(p: OwMapSpace['pins'][number], type: string | null): Pin
 }
 
 /** A Zone's outline on one Map, placed at that Map's offset in the opened frame. */
-export function zoneItem(o: OwMapSpace['zones'][number], offset: [number, number]): ZoneItem {
+/**
+ * What a Zone's outline is, by its words: the Zone's supertype and subtype; where the Zone says none,
+ * the first of the outline's Markers (by id) that says one. The tone reads the same words.
+ */
+export function zoneWords(zone: Row | undefined, markers: readonly Row[]): { tone: Tone | null; said: string | null } {
+  const own = { tone: toneOf(zone?.supertype, zone?.subtype), said: kindWords(zone?.supertype, zone?.subtype) };
+  if (own.said) return own;
+  const m = [...markers].sort((a, b) => cp(a.id, b.id)).find((k) => kindWords(k.supertype, k.subtype));
+  return m ? { tone: toneOf(m.supertype, m.subtype), said: kindWords(m.supertype, m.subtype) } : own;
+}
+
+export function zoneItem(o: OwMapSpace['zones'][number], offset: [number, number], words: { tone: Tone | null; said: string | null } = { tone: null, said: null }): ZoneItem {
   const [ox, oy] = offset;
   const points = o.points.map(([x, y]) => [x + ox, y + oy] as [number, number]);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -170,6 +182,8 @@ export function zoneItem(o: OwMapSpace['zones'][number], offset: [number, number
     points,
     bbox: [x0, y0, x1, y1],
     area,
+    tone: words.tone,
+    said: words.said,
   };
 }
 
@@ -270,9 +284,18 @@ export function build(input: BuildInput, cache: GraphCache): Scene {
   }
 
   const zones: ZoneItem[] = [];
+  const zoneRows = new Map(slice.zones.map((z) => [z.id, z]));
+  const markersOf = new Map<string, Row[]>();
+  for (const k of slice.markers) {
+    const key = `${linkId(k.zone)}@${linkId(k.map)}`;
+    const l = markersOf.get(key);
+    if (l) l.push(k);
+    else markersOf.set(key, [k]);
+  }
+  const wordsOf = (o: OwMapSpace['zones'][number]) => zoneWords(zoneRows.get(o.zone), markersOf.get(`${o.zone}@${o.map}`) ?? []);
   for (const o of ms.zones) {
-    if (o.map === slice.mapId) zones.push(zoneItem(o, [0, 0]));
-    else if (slice.groundId && o.map === slice.groundId) zones.push(zoneItem(o, reading.groundOffset));
+    if (o.map === slice.mapId) zones.push(zoneItem(o, [0, 0], wordsOf(o)));
+    else if (slice.groundId && o.map === slice.groundId) zones.push(zoneItem(o, reading.groundOffset, wordsOf(o)));
   }
   items.push(...zones);
 

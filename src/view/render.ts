@@ -8,6 +8,7 @@ import type { Placed } from '../core/labels';
 import type { Scene } from '../core/scene';
 import type { Item, ItemKind, PinItem, ZoneItem } from '../core/types';
 import { levelFor, type Picture } from './picture';
+import { toneLook } from '../core/tones';
 
 export interface Theme {
   mode: 'light' | 'dark';
@@ -191,21 +192,29 @@ export class Renderer {
     if (!v.hidden.has('zone')) {
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
-      ctx.fillStyle = theme.zoneFill;
-      ctx.strokeStyle = theme.zone;
-      ctx.lineWidth = 1.25 * px;
+      // Each Zone in its tone (`tones.ts`: water, road, forest, a border dashed), else today's colour:
+      // an area in the zone grey-blue, a line in the road brown.
       for (const z of this.polys) {
         const p = this.pathOf(z);
         if (!p) continue;
+        const look = z.tone ? toneLook(z.tone) : null;
+        ctx.fillStyle = look ? `${look.colour}1f` : theme.zoneFill;
+        ctx.strokeStyle = look ? look.colour : theme.zone;
+        ctx.lineWidth = (look ? 1.75 : 1.25) * px;
+        ctx.setLineDash(look?.dashed ? [6 * px, 4 * px] : []);
         ctx.fill(p);
         ctx.stroke(p);
       }
-      ctx.strokeStyle = theme.road;
-      ctx.lineWidth = 1.5 * px;
       for (const z of this.roads) {
         const p = this.pathOf(z);
-        if (p) ctx.stroke(p);
+        if (!p) continue;
+        const look = z.tone ? toneLook(z.tone) : null;
+        ctx.strokeStyle = look ? look.colour : theme.road;
+        ctx.lineWidth = (look ? 2 : 1.5) * px;
+        ctx.setLineDash(look?.dashed ? [6 * px, 4 * px] : []);
+        ctx.stroke(p);
       }
+      ctx.setLineDash([]);
     }
     if (this.linesPath && !v.hidden.has('line')) {
       if (this.drewPicture) {

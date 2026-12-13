@@ -13,7 +13,7 @@ import { mkdirSync } from 'node:fs';
 import { playedKeel, routeKeel } from './keel.mjs';
 import { serve } from './serve.mjs';
 
-const SKETCH_NOTE = 'Sketches are kept until you leave this world. Make one an element to keep it.';
+const SKETCH_NOTE = 'Sketch elements are kept until you leave this world. Make one an element to keep it.';
 const id = (n) => `0196c0a3-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const WORLD = id(1);
 const PLAN = id(10);
@@ -131,6 +131,25 @@ export async function boardLinkWalk({ browser, which, vp, opts, check, base, onl
     await page.mouse.up();
   }
   const sketchOf = async (page, name) => (await board(page))?.sketches.find((k) => k.name === name) ?? null;
+  /** Right after a sketch is made: its card, its head, where the keyboard is, and whether the sketch is drawn clear of the card. */
+  const openAtOnce = async (page, name) => {
+    await until(page, () => !!document.querySelector('.sketch-card'), null, 3000);
+    const k = await sketchOf(page, name);
+    const p = k ? await screenOf(page, k.x, k.y) : null;
+    return page.evaluate(([pt]) => {
+      const card = document.querySelector('.sketch-card');
+      const panel = document.querySelector('.panel');
+      const pr = panel && !panel.hidden ? panel.getBoundingClientRect() : null;
+      const under = pt ? document.elementFromPoint(pt.x, pt.y) : null;
+      return {
+        card: !!card && card.checkVisibility(),
+        name: card?.querySelector('h2')?.textContent ?? null,
+        head: card?.querySelector('.type')?.textContent ?? null,
+        focus: document.activeElement?.classList.contains('surface') ?? false,
+        inSight: !!pt && under?.tagName === 'CANVAS' && (!pr || !(pt.x >= pr.left && pt.x <= pr.right && pt.y >= pr.top && pt.y <= pr.bottom)),
+      };
+    }, [p]);
+  };
   async function newSketch(page, name) {
     await page.click('.new-sketch');
     await page.waitForSelector('#sketch-name', { state: 'visible', timeout: 5000 });
@@ -185,6 +204,8 @@ export async function boardLinkWalk({ browser, which, vp, opts, check, base, onl
       await until(page, () => window.__mapper.board.sketches.length === 1, null, 5000);
       const w = await sketchOf(page, 'Wren');
       check(L('a double-click on empty map asks a name there, and Enter makes the sketch'), asked && near(w, 200, 1000, 8), JSON.stringify(w));
+      const wOpen = await openAtOnce(page, 'Wren');
+      check(L('notes6: a sketch element made by a double-click opens its card at once, the keyboard on the map'), wOpen.card && wOpen.name === 'Wren' && wOpen.focus, JSON.stringify(wOpen));
       const q = await screenOf(page, 200, 700);
       await page.mouse.dblclick(q.x, q.y);
       await page.waitForSelector('#sketch-name', { state: 'visible', timeout: 5000 });
@@ -202,6 +223,26 @@ export async function boardLinkWalk({ browser, which, vp, opts, check, base, onl
     }
     const f = await newSketch(page, 'Finch');
     check(L('New sketch asks a name at the middle of the map, clear of what stands there'), !!f && f.x >= 0 && f.x <= 2000 && f.y >= 0 && f.y <= 2000, JSON.stringify(f));
+    // notes6: a placed sketch element opens its card at once, as a press on it does, and is kept in
+    // sight beside it; the press that made it says "sketch element", and so does the card's head.
+    const fOpen = await openAtOnce(page, 'Finch');
+    check(L('notes6: a sketch element made by New sketch element opens its card at once ("Sketch element, not saved"), the keyboard on the map, the sketch in sight'), fOpen.card && fOpen.name === 'Finch' && fOpen.head === 'Sketch element, not saved' && fOpen.focus && fOpen.inSight, JSON.stringify(fOpen));
+    check(L('notes6: the press says New sketch element'), (await text(page, '.board-bar .new-sketch')) === 'New sketch element');
+    await snap('sketch-at-once');
+    // notes6: each type in Make it an element carries its icon beside its name, drawing only.
+    const icons = await page.evaluate(() => [...document.querySelectorAll('.sketch-card .type-row')].map((b) => {
+      const svg = b.querySelector('svg.type-icon');
+      const word = b.querySelector('.type-word');
+      const ir = svg?.getBoundingClientRect();
+      const wr = word?.getBoundingClientRect();
+      return { type: b.getAttribute('data-type'), text: b.textContent, hidden: svg?.getAttribute('aria-hidden') ?? null, path: !!svg?.querySelector('path')?.getAttribute('d'), h: ir ? Math.round(ir.height) : 0, mid: ir && wr ? Math.abs((ir.top + ir.bottom) / 2 - (wr.top + wr.bottom) / 2) : 99, before: !!svg && !!word && !!(svg.compareDocumentPosition(word) & Node.DOCUMENT_POSITION_FOLLOWING) };
+    }));
+    const iconBad = icons.filter((r) => r.hidden !== 'true' || !r.path || r.h < 14 || r.h > 24 || r.mid > 1 || !r.before || r.text.toLowerCase() !== r.type);
+    check(L('notes6: each of the 19 types shows its icon before its name, sized to the line, hidden from a screen reader (the name alone is said)'), icons.length === 19 && iconBad.length === 0, JSON.stringify(iconBad.slice(0, 3)));
+    await page.click('.card .card-bar .close');
+    // The card kept the new sketch in sight by moving the map: Fit puts the whole plan back, as the steps below read it.
+    await page.click('button[aria-label="Fit the map"]');
+    await sleep(200);
     check(L('the board says once, beside the first sketch, that sketches are kept until the world is left'), (await text(page, '.sketch-note')) === SKETCH_NOTE);
     await drag(page, f, { x: f.x + 150, y: f.y - 200 });
     await sleep(150);

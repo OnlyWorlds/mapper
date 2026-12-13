@@ -565,7 +565,7 @@ for (const [vp, opts] of [
       };
       return { maps: part('.maps-part'), layouts: part('.layouts-part') };
     });
-    check(`${vp} a world's page lists its Maps and its Layouts as two parts, each with its heading`, parts.maps?.head.startsWith('Maps') && parts.maps.words === 'Each is a picture someone made.' && parts.maps.rows.join('|') === 'Moppetopia Space Map|MoppetopiaMap'
+    check(`${vp} a world's page lists its Maps and its Layouts as two parts, each with its heading`, parts.maps?.head.startsWith('Maps') && parts.maps.words === 'Each map is drawn on a picture.' && parts.maps.rows.join('|') === 'Moppetopia Space Map|MoppetopiaMap'
       && parts.layouts?.head.startsWith('Layouts') && parts.layouts.words === 'Each is laid out in 3D from the world’s links.' && parts.layouts.rows.join('|') === 'Moppetopia: layout', JSON.stringify(parts));
     const press3d = await page.evaluate(() => {
       const b = document.querySelector('button.links3d-press');
@@ -1259,9 +1259,10 @@ for (const [vp, opts] of [
   await section('9', async () => {
     await page.goto(`${site.url}/?world=${S}`);
     await page.waitForSelector('.map-row');
-    // A long part folds after twelve, so Layouts is in reach (some 200 maps above it otherwise); All N maps opens the rest in place.
-    const folded = await page.evaluate(() => ({ maps: document.querySelectorAll('.maps-part .map-row').length, layouts: document.querySelectorAll('.layouts-part .map-row').length, more: document.querySelector('.maps-part .part-more button')?.textContent ?? null, layoutsTop: Math.round(document.querySelector('.layouts-part')?.getBoundingClientRect().top ?? -1) }));
-    check(`${vp} Sikelia's Maps fold after twelve, with All ${S_MAPS} maps, and Layouts is in reach`, folded.maps === 12 && folded.layouts === 1 && folded.more === `All ${S_MAPS} maps` && folded.layoutsTop > 0 && folded.layoutsTop < 1600, JSON.stringify(folded));
+    // notes6: the Layouts part stands above the Maps part; a long part folds after twelve; All N maps opens the rest in place.
+    const folded = await page.evaluate(() => ({ maps: document.querySelectorAll('.maps-part .map-row').length, layouts: document.querySelectorAll('.layouts-part .map-row').length, more: document.querySelector('.maps-part .part-more button')?.textContent ?? null, layoutsTop: Math.round(document.querySelector('.layouts-part')?.getBoundingClientRect().top ?? -1), mapsTop: Math.round(document.querySelector('.maps-part')?.getBoundingClientRect().top ?? -1) }));
+    check(`${vp} notes6: Sikelia's Layouts stand above its Maps, in the first window, and its Maps fold after twelve, with All ${S_MAPS} maps`, folded.maps === 12 && folded.layouts === 1 && folded.more === `All ${S_MAPS} maps` && folded.layoutsTop > 0 && folded.layoutsTop < folded.mapsTop && folded.layoutsTop < (phone ? 844 : 900), JSON.stringify(folded));
+    await snap('sikelia-world-top');
     await page.click('.maps-part .part-more button');
     const opened = await page.evaluate(() => ({ rows: document.querySelectorAll('.map-row').length, more: document.querySelectorAll('.part-more').length, focus: document.activeElement?.closest('li') === document.querySelectorAll('.maps-part .rows > li')[12] }));
     check(`${vp} All ${S_MAPS} maps opens the rest in place, the focus on the thirteenth`, opened.rows === S_MAPS + 1 && opened.more === 0 && opened.focus, JSON.stringify(opened));
@@ -1272,20 +1273,101 @@ for (const [vp, opts] of [
       mapMetas: [...new Set([...document.querySelectorAll('.maps-part .map-row .row-meta')].map((m) => m.textContent))],
       layoutMetas: [...document.querySelectorAll('.layouts-part .map-row .row-meta')].map((m) => m.textContent),
     }));
-    check(`${vp} Sikelia's parts say what their rows are in one line with no hedge ("Each is a picture someone made.", "Each is laid out in 3D from the world’s links.") and no row repeats it`, kinds9.maps === 'Each is a picture someone made.' && kinds9.mapMetas.every((m) => !m.includes('a picture')) && kinds9.layouts === 'Each is laid out in 3D from the world’s links.' && kinds9.layoutMetas.every((m) => !m.includes('a layout')), JSON.stringify(kinds9));
+    check(`${vp} Sikelia's parts say what their rows are in one line with no hedge ("Each map is drawn on a picture.", "Each is laid out in 3D from the world’s links.") and no row repeats it`, kinds9.maps === 'Each map is drawn on a picture.' && kinds9.mapMetas.every((m) => !m.includes('a picture')) && kinds9.layouts === 'Each is laid out in 3D from the world’s links.' && kinds9.layoutMetas.every((m) => !m.includes('a layout')), JSON.stringify(kinds9));
     check(`${vp} Sikelia's list leaves the pin counts out and says so in a person's words`, (await page.locator('.map-row').count()) === S_MAPS + 1 && (await page.textContent('main')).includes('Pin counts are left out for a world this large.'));
     const long9 = await page.evaluate(() => document.querySelector('.links3d-offer .long3d')?.textContent ?? null);
     check(`${vp} Sikelia's press says before it is pressed that drawing its ${S_SEEN.toLocaleString('en-US')} elements takes a while`, long9 === `This world has ${S_SEEN.toLocaleString('en-US')} elements you can see: drawing them can take a while.`, String(long9));
-    const farRow = page.locator('.maps-part .map-row:has(.row-name:text-is("Sikelia"))');
-    await farRow.scrollIntoViewIfNeeded();
-    const leftAt = await farRow.evaluate((b) => ({ id: b.dataset.map, index: [...document.querySelectorAll('.maps-part .map-row')].indexOf(b), top: Math.round(b.getBoundingClientRect().top), y: Math.round(scrollY) }));
-    await farRow.click();
+    // notes6: the Maps in the world's own order, read from the recording here on its own: the maps in
+    // no other first, each map's children under it one step in, siblings by hierarchy (absent last),
+    // then name. Sikelia's island map stands on top.
+    const shown9 = await page.evaluate(() => [...document.querySelectorAll('.maps-part .rows > li')].filter((li) => li.querySelector('.map-row')).map((li) => ({ id: li.querySelector('.map-row').dataset.map, depth: Number(li.dataset.depth ?? 0), left: Math.round(li.getBoundingClientRect().left) })));
+    const want9 = (() => {
+      const rows = JSON.parse(fx.api[keyOf(`https://www.onlyworlds.com/api/v2/map/?limit=1000&world=${S}`)].body).data.filter((m) => !(m.x_layout && typeof m.x_layout === 'object' && m.x_layout.method));
+      const ids = new Set(rows.map((m) => m.id));
+      const kids = (p) => rows.filter((m) => (ids.has(m.parent_map) ? m.parent_map : null) === p).sort((a, b) => ((a.hierarchy ?? Infinity) - (b.hierarchy ?? Infinity)) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
+      const out = [];
+      const walk = (p, d) => { for (const m of kids(p)) { out.push({ id: m.id, depth: d }); walk(m.id, d + 1); } };
+      walk(null, 0);
+      return out;
+    })();
+    const steps = [...new Set(shown9.map((r) => `${r.depth}:${r.left}`))].sort();
+    check(`${vp} notes6: Sikelia's ${S_MAPS} maps in the world's own order (parent_map, then hierarchy, then name), the island map Sikelia on top`, shown9.length === S_MAPS && shown9[0]?.id === S_BIG && JSON.stringify(shown9.map((r) => [r.id, r.depth])) === JSON.stringify(want9.map((r) => [r.id, r.depth])), JSON.stringify({ n: shown9.length, first: shown9.slice(0, 3), diff: shown9.findIndex((r, i) => r.id !== want9[i]?.id || r.depth !== want9[i]?.depth) }));
+    const lefts = new Map(shown9.map((r) => [r.depth, r.left]));
+    check(`${vp} notes6: each level stands one step further in (depths ${[...lefts.keys()].join(', ')})`, lefts.size >= 3 && [...lefts.keys()].sort().every((d, i, a) => i === 0 || lefts.get(d) > lefts.get(a[i - 1])) && steps.length === lefts.size, JSON.stringify(steps));
+    const top9 = page.locator(`.maps-part .map-row[data-map="${S_BIG}"]`);
+    await top9.scrollIntoViewIfNeeded();
+    await top9.click();
     await complete();
     await page.waitForFunction(() => !document.querySelector('.status')?.textContent.includes('is being'), null, { timeout: 60_000 });
     const big = await mapper(() => window.__mapper.scene);
     check(`${vp} Sikelia's map Sikelia`, big.counts.pins === 225 && big.counts.zones === 344 && big.counts.lines === 406, JSON.stringify(big.counts));
+    // notes6: Zones coloured by what they are. Sikelia's Zones say "line" or "polygon" as their
+    // supertype and the kind as their subtype: River and Sea lane are water, Route and Path road.
+    const zones9 = await mapper(() => window.__mapper.zones());
+    const zoneRows9 = new Map(Object.entries(fx.api).filter(([k]) => k.startsWith('/api/v2/zone/') && k.includes(S)).flatMap(([, v]) => JSON.parse(v.body).data ?? []).map((z) => [z.id, z]));
+    const toneWant = (z) => { const st = (z?.subtype ?? '').toLowerCase(); return /\b(river|sea)\b/.test(st) ? 'water' : /\b(route|path)\b/.test(st) ? 'road' : null; };
+    const toneBad = zones9.filter((z) => z.tone !== toneWant(zoneRows9.get(z.element)) || z.said !== [zoneRows9.get(z.element)?.supertype, zoneRows9.get(z.element)?.subtype].filter((x) => x && x.trim()).join(' · '));
+    const tally9 = zones9.reduce((a, z) => ((a[z.tone ?? 'none'] = (a[z.tone ?? 'none'] ?? 0) + 1), a), {});
+    check(`${vp} notes6: each of Sikelia's 344 Zones takes its tone from its words (water ${tally9.water}, road ${tally9.road}, today's colour ${tally9.none})`, zones9.length === 344 && toneBad.length === 0 && tally9.water === 128 && tally9.road === 201, JSON.stringify({ tally9, bad: toneBad.slice(0, 2) }));
+    // A river pressed: its card names it a river, and it is drawn in the water's blue.
+    // A river pressed, on a page of its own opened near it (a finger at the whole island's fit
+    // reaches too much): its card names it, and it is drawn in the water's blue.
+    let river = null;
+    let riverCard = null;
+    const rp = await page.context().newPage();
+    for (const z of zones9.filter((x) => x.tone === 'water' && zoneRows9.get(x.element)?.subtype === 'River').slice(0, 12)) {
+      const [[ax, ay], [bx, by]] = z.points;
+      const [mx, my] = [Math.round((ax + bx) / 2), Math.round((ay + by) / 2)];
+      await rp.goto(`${site.url}/?world=${S}&map=${S_BIG}&at=${mx},${my},500`);
+      await rp.waitForFunction(() => window.__mapper?.scene?.complete === true, null, { timeout: 60_000 }).catch(() => {});
+      await rp.waitForTimeout(400);
+      const pt = await rp.evaluate(([x, y]) => window.__mapper.pointOf(x, y, 0), [mx, my]);
+      if (!pt) continue;
+      if (phone) await rp.touchscreen.tap(pt.x, pt.y);
+      else await rp.mouse.click(pt.x, pt.y);
+      await rp.waitForTimeout(300);
+      let sel = await rp.evaluate(() => window.__mapper.selection);
+      if (sel.length > 1 && sel.includes(z.id)) {
+        // The card lists what is under a wide press, in the selection's order: the river is chosen there.
+        const row = rp.locator('.card .many + ul.rows > li > button').nth(sel.indexOf(z.id));
+        if (await row.count()) {
+          await row.click();
+          await rp.waitForTimeout(250);
+          sel = await rp.evaluate(() => window.__mapper.selection);
+        }
+      }
+      if (sel.length === 1 && sel[0] === z.id) {
+        river = z;
+        break;
+      }
+    }
+    if (river) {
+      if (phone && (await rp.locator('.card .details').count())) await rp.click('.card .details');
+      await rp.waitForTimeout(300);
+      riverCard = await rp.evaluate(() => ({ type: document.querySelector('.card .block .type')?.textContent ?? null, said: document.querySelector('.card .block .kind-said')?.textContent ?? null }));
+      await rp.screenshot({ path: `.scratch/shots/played-${which}-${vp}-${String(++shot).padStart(2, '0')}-sikelia-river.png` });
+    }
+    await rp.close();
+    check(`${vp} notes6: a river pressed: its card says Zone, then "line · River"`, !!river && riverCard?.type === 'Zone' && riverCard?.said === 'line · River', JSON.stringify({ river: river?.id ?? null, riverCard }));
+    // notes6: the way back is the house's back control: an arrow and the name of where it goes (the
+    // world's page, Sikelia), said to a screen reader as "Back to Sikelia".
+    const back9 = await page.evaluate(() => { const b = document.querySelector('.mapview button.back'); return b ? { seen: b.innerText.replace(/\s+/g, ' ').trim(), name: b.querySelector('.back-name')?.textContent ?? null, arrowHidden: b.querySelector('.back-arrow')?.getAttribute('aria-hidden') ?? null, said: b.textContent.replace('←', '').replace(/\s+/g, ' ').trim(), h: Math.round(b.getBoundingClientRect().height) } : null; });
+    check(`${vp} notes6: the map's way back says "← Sikelia" (heard as "Back to Sikelia"), ${phone ? 44 : 36} px tall or more`, !!back9 && back9.name === 'Sikelia' && back9.arrowHidden === 'true' && back9.said === 'Back to Sikelia' && back9.h >= (phone ? 44 : 36), JSON.stringify(back9));
+    await page.click('button.back');
+    await page.waitForSelector('.map-row');
+    await page.waitForTimeout(400);
+    const crumb9 = await page.evaluate(() => { const a = document.querySelector('.world-page .crumb a'); return a ? { name: a.querySelector('.back-name')?.textContent ?? null, said: a.textContent.replace('←', '').replace(/\s+/g, ' ').trim(), cls: a.className, h: Math.round(a.getBoundingClientRect().height) } : null; });
+    check(`${vp} notes6: the world page's way home says "← All worlds" in the same control, ${phone ? 44 : 36} px tall or more`, !!crumb9 && crumb9.name === 'All worlds' && crumb9.said === 'Back to All worlds' && crumb9.cls.includes('back-to') && crumb9.h >= (phone ? 44 : 36), JSON.stringify(crumb9));
+    // The place a Back puts a row again, read on the island map's row of the unfolded list. Since
+    // notes6 it stands first (the world's own order), so this no longer reads a row far down: the
+    // maps under it are not in the recording, and every request here is played.
+    const farRow = page.locator(`.maps-part .map-row[data-map="${S_BIG}"]`);
+    await farRow.scrollIntoViewIfNeeded();
+    const leftAt = await farRow.evaluate((b) => ({ id: b.dataset.map, index: [...document.querySelectorAll('.maps-part .map-row')].indexOf(b), top: Math.round(b.getBoundingClientRect().top), y: Math.round(scrollY) }));
+    await farRow.click();
+    await page.waitForSelector('.mapview button.back');
     await page.waitForTimeout(500);
-    await snap('sikelia');
+    await snap('sikelia-far');
     await page.click('button.back');
     await page.waitForSelector('.map-row');
     await page.waitForTimeout(400);
@@ -1298,7 +1380,7 @@ for (const [vp, opts] of [
     await page.waitForTimeout(500);
     const againAt = await page.evaluate((id) => { const b = [...document.querySelectorAll('.maps-part .map-row')].find((x) => x.dataset.map === id); return { rows: document.querySelectorAll('.maps-part .map-row').length, top: b ? Math.round(b.getBoundingClientRect().top) : null, focus: !!b && document.activeElement === b }; }, leftAt.id);
     check(`${vp} Back, Forward, Back again: the list unfolded, the row where it stood and focused`, againAt.rows === S_MAPS && againAt.top !== null && Math.abs(againAt.top - leftAt.top) <= 4 && againAt.focus, JSON.stringify({ leftAt, againAt }));
-    check(`${vp} Back from a map pressed far down the unfolded list (row ${leftAt.index + 1}) returns to the list unfolded, the row where it stood and focused`, backAt.rows === S_MAPS && backAt.more === 0 && backAt.top !== null && Math.abs(backAt.top - leftAt.top) <= 4 && backAt.focus, JSON.stringify({ leftAt, backAt }));
+    check(`${vp} Back from a map pressed on the unfolded list (row ${leftAt.index + 1}) returns to the list unfolded, the row where it stood and focused`, backAt.rows === S_MAPS && backAt.more === 0 && backAt.top !== null && Math.abs(backAt.top - leftAt.top) <= 4 && backAt.focus, JSON.stringify({ leftAt, backAt }));
     // The place is used once. Put back, then the page scrolled to its top and reloaded: the browser's
     // place, never the kept row. Put back again, then left by the way home and Back: the page as it
     // first stands (the part folded), no focus on a row out of sight.

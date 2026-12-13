@@ -520,14 +520,14 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     const asked = await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 3000 }).then(() => true, () => false);
     const words = asked ? await text(page, '#leave-words') : null;
     const press = asked ? await text(page, 'dialog.leave-dialog .leave-go') : null;
-    check(L('Sign out with a sketch and nothing waiting asks first, saying the sketch goes'), asked && words === 'A sketch is not kept: it goes when you sign out.' && press === 'Sign out', JSON.stringify({ asked, words, press }));
+    check(L('Sign out with a sketch and nothing waiting asks first, saying the sketch goes'), asked && words === 'A sketch element is not kept: it goes when you sign out.' && press === 'Sign out', JSON.stringify({ asked, words, press }));
     if (asked) await page.click('dialog.leave-dialog .leave-stay');
     await sleep(200);
     const stayed = await page.evaluate(() => window.__mapper.signedIn);
     check(L('Stay keeps the sign-in'), stayed === true);
     await page.click('button.signout');
     if (await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 3000 }).then(() => true, () => false)) await page.click('dialog.leave-dialog .leave-go');
-    const out = await until(page, (t) => (document.querySelector('.home .said')?.textContent ?? '').includes(t), '1 sketch was dropped: you signed out.', 15_000);
+    const out = await until(page, (t) => (document.querySelector('.home .said')?.textContent ?? '').includes(t), '1 sketch element was dropped: you signed out.', 15_000);
     check(L('a sign-out then says the sketch was dropped'), out && (await text(page, '.home .said'))?.startsWith(SIGNED_OUT) === true, await text(page, '.home .said'));
     check(L('no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close();

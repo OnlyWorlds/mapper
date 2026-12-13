@@ -6,7 +6,7 @@
 // A plain Map with a depth is drawn flat, with one line naming its depth. Whether a Map is a layout
 // map, and its ground, are `layoutOf`'s answer, never read here.
 import { layoutOf } from '@onlyworlds/sdk';
-import { httpsUrl, str, whole } from './rows';
+import { httpsUrl, linkId, str, whole } from './rows';
 import type { Row } from './types';
 
 export type MapKind = 'picture' | 'plan' | 'layout' | 'layout3d';
@@ -37,6 +37,10 @@ export interface MapReading {
   groundZ: number;
   /** True when the height was read from `settings.ground_z`. */
   groundZRead: boolean;
+  /** The Map it stands in (`parent_map`), as served: an id, or null. Whether that Map is served is the order's to read. */
+  parent: string | null;
+  /** Its place among the maps beside it (`hierarchy`), a whole number, else null. */
+  hierarchy: number | null;
 }
 
 export const KIND_WORDS: Record<MapKind, string> = {
@@ -61,9 +65,9 @@ export function oneKind(rs: readonly Pick<MapReading, 'kind'>[]): MapKind | null
 export function partLine(part: 'maps' | 'layouts', rs: readonly Pick<MapReading, 'kind'>[]): { line: string; kindSaid: boolean } {
   const k = oneKind(rs);
   if (part === 'maps') {
-    if (k === 'picture') return { line: 'Each is a picture someone made.', kindSaid: true };
-    if (k === 'plan') return { line: 'Each is a plan someone drew, with no picture.', kindSaid: true };
-    return { line: 'Drawn or pictured by someone.', kindSaid: false };
+    if (k === 'picture') return { line: 'Each map is drawn on a picture.', kindSaid: true };
+    if (k === 'plan') return { line: 'Each map is a plan, with no picture under it.', kindSaid: true };
+    return { line: 'Maps drawn on a picture, and plans with none.', kindSaid: false };
   }
   if (!rs.length) return { line: 'Worked out from the world’s links.', kindSaid: false };
   if (k === 'layout3d') return { line: 'Each is laid out in 3D from the world’s links.', kindSaid: true };
@@ -101,6 +105,8 @@ export function readMap(map: Row, maps: readonly Row[], pins: readonly Row[] = [
     marginRead: margin !== null,
     groundZ: groundZ ?? 0,
     groundZRead: groundZ !== null,
+    parent: linkId(map.parent_map),
+    hierarchy: whole(map.hierarchy),
   };
 }
 

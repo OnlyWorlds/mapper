@@ -12,7 +12,7 @@ import { linkTargets, offerSheet, PROPOSED_WORDS, relationName, type End, type O
 import { str } from '../core/rows';
 import type { Row } from '../core/types';
 import type { Board } from '../work/board';
-import { button, clear, h, isPhone, typeName } from './dom';
+import { button, clear, h, isPhone, typeIcon, typeName } from './dom';
 import type { BoardHooks, MapView } from './mapview';
 import { SLOP } from './modes';
 
@@ -142,7 +142,7 @@ export class BoardPanel implements BoardHooks {
     this.sketchBtn = button(NEW_SKETCH, () => this.newSketch(), { class: 'new-sketch' });
     this.sketchNote = h('p', { class: 'sketch-note note' }, SKETCH_NOTE);
     this.madeBox = h('p', { class: 'board-made failure', role: 'alert' });
-    // New sketch stands on the saves line, beside Undo: the bar keeps its height, so the board's camera fits as before.
+    // New sketch element stands on the saves line, beside Undo: the bar keeps its height, so the board's camera fits as before.
     this.savesLine.append(' ', this.sketchBtn);
     this.bar = h('div', { class: 'board-bar' }, this.savesLine, this.sketchNote, this.emptyLine, this.ask, this.statusLine, this.madeBox);
     this.rowsBox.addEventListener('keydown', (e) => this.rowKeys(e));
@@ -198,8 +198,8 @@ export class BoardPanel implements BoardHooks {
     return this.o.board.sketchesOn(this.o.mapId);
   }
 
-  makeSketch(name: string, x: number, y: number): void {
-    this.o.board.addSketch(this.o.mapId, name, x, y);
+  makeSketch(name: string, x: number, y: number): string | null {
+    return this.o.board.addSketch(this.o.mapId, name, x, y)?.id ?? null;
   }
 
   moveSketch(id: string, x: number, y: number): void {
@@ -227,7 +227,7 @@ export class BoardPanel implements BoardHooks {
     const k = this.sketches().find((x) => x.id === id);
     if (!k) return null;
     const b = this.o.board;
-    const block = h('div', { class: 'block sketch-card' }, h('h2', {}, k.name), h('p', { class: 'type' }, 'Sketch, not saved'));
+    const block = h('div', { class: 'block sketch-card' }, h('h2', {}, k.name), h('p', { class: 'type' }, 'Sketch element, not saved'));
     const filter = h('input', { type: 'search', class: 'type-filter', autocomplete: 'off', spellcheck: 'false', placeholder: 'Filter types', 'aria-label': 'Filter types', 'data-keep': 'type-filter' });
     filter.value = this.typeFilter;
     filter.addEventListener('input', () => {
@@ -238,7 +238,7 @@ export class BoardPanel implements BoardHooks {
     const types = PROMOTABLE.filter((t) => !want || typeName(t).toLowerCase().includes(want));
     const ul = h('ul', { class: 'rows type-rows', 'aria-label': MAKE_ELEMENT });
     for (const t of types) {
-      const press = button(typeName(t), () => {
+      const press = button('', () => {
         const s = this.view?.scene;
         if (!s) return;
         this.view?.boardActed();
@@ -247,6 +247,8 @@ export class BoardPanel implements BoardHooks {
           this.view?.selectSketch(null);
         }
       }, { class: 'row type-row', 'data-type': t, 'data-keep': `type-${t}` });
+      // The type's icon beside its name (drawing only: the name is what a screen reader reads).
+      press.append(...[typeIcon(t), h('span', { class: 'type-word' }, typeName(t))].filter((n): n is SVGSVGElement | HTMLSpanElement => !!n));
       press.disabled = !b.takesActs;
       ul.append(h('li', {}, press));
     }
@@ -257,7 +259,7 @@ export class BoardPanel implements BoardHooks {
     const del = button(DELETE_SKETCH, () => {
       this.view?.selectSketch(null);
       this.deleteSketch(id);
-    }, { class: 'quiet danger delete-sketch' });
+    }, { class: 'danger delete-sketch' });
     block.append(h('p', { class: 'take-off-row' }, del, ' ', h('span', { class: 'hint' }, 'Nothing was saved, so nothing is taken out of the world.')));
     return block;
   }

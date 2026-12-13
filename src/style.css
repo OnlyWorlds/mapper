@@ -337,10 +337,21 @@ button.signin { background: var(--accent); color: var(--on-accent); border-color
 .board-list-line:empty { display: none; }
 .place-row { margin: 0.4rem 0 0.2rem; }
 .drag-ghost { position: fixed; z-index: 10; pointer-events: none; background: var(--surface); border: 1px solid var(--accent); border-radius: 6px; padding: 0.15rem 0.5rem; font-size: 0.85rem; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); }
-button.quiet.danger:focus-visible { color: var(--error); }
-@media (hover: hover) { button.quiet.danger:hover { color: var(--error); } }
-.take-off-row { margin: 0.4rem 0; }
-.take-off-row .hint { margin-left: 0.2rem; }
+/* A press that takes something out (Take off this map, Delete sketch element): the Standard shape, an
+   edge and a wash, in the danger colour (house rule 8), with what it costs beside it. */
+button.danger { color: var(--error); }
+@media (hover: hover) { button.danger:hover { border-color: var(--error); } }
+.take-off-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; margin: 0.5rem 0; }
+.take-off-row .hint { flex: 1 1 10rem; min-width: 0; }
+/* Make it an element's types: each type's icon beside its name, sized to the line. */
+.rows .row.type-row { flex-direction: row; align-items: center; gap: 0.55rem; }
+.type-icon { flex: none; width: 1.2em; height: 1.2em; fill: currentColor; }
+/* The card's name and its Waymark on one line, their middles level: the mark is a press the page
+   sizes, so it is centred on the name rather than hung from the line's top. */
+.block h2.el-name { display: flex; align-items: center; }
+.block h2.el-name .ow-waymark { flex: none; }
+.block h2.el-name .ow-waymark__mark { align-items: center; }
+.kind-said { margin-top: 0; }
 /* Sketches (page memory only) and a line between two elements. */
 .board-bar .saves button.new-sketch { min-height: 1.9rem; }
 .sketch-ask { position: absolute; z-index: 6; }
@@ -366,6 +377,24 @@ button.quiet.danger:focus-visible { color: var(--error); }
   .mapview.board button.quiet { min-height: 44px; padding-top: 0.5rem; padding-bottom: 0.5rem; }
   .board-bar .saves button.undo, .board-bar .saves button.new-sketch { min-height: 44px; }
 }
+/* A map inside another, one step in per level of the world's own order (drawn up to eight steps). */
+.rows li.nested { margin-left: calc(min(var(--depth), 8) * 1.5rem); }
+@media (max-width: 640px) { .rows li.nested { margin-left: calc(min(var(--depth), 8) * 0.9rem); } }
+
+/* The way back, the house's back control (the dashboard's): an arrow, then the name of where it goes,
+   in the Quiet outline (an edge, no fill). A long name is cut short with its whole in the title. */
+.back-to { display: inline-flex; align-items: center; gap: 0.45rem; max-width: 100%; min-height: 2.25rem; padding: 0 0.75rem 0 0.55rem; border: 1px solid var(--border); border-radius: 6px; background: none; color: var(--text); font-weight: 600; font-size: 0.9rem; line-height: 1.2; text-decoration: none; vertical-align: middle; }
+a.back-to { color: var(--text); text-decoration: none; }
+@media (hover: hover) { .back-to:hover, a.back-to:hover { border-color: var(--muted); color: var(--text); } }
+.back-to .back-arrow { flex: none; font-size: 1.05em; }
+.back-to .back-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crumb .back-to { margin: 0.1rem 0 0.4rem; }
+.bar .back-to { flex: 0 1 auto; max-width: 14rem; }
+@media (max-width: 640px) {
+  .back-to { min-height: 44px; }
+  .bar .back-to { max-width: 9rem; }
+}
+
 /* A plan's row on a world page: the home's ring where a picture's small copy stands. */
 .row-thumb .wring { position: absolute; inset: 0; margin: auto; width: 34px; height: 34px; font-size: 15px; }
 /* A world page signed in: the way home at the left, who is signed in and Sign out at the right. */

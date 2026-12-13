@@ -418,19 +418,19 @@ export interface Sketch {
   y: number;
 }
 
-export const NEW_SKETCH = 'New sketch';
-export const DELETE_SKETCH = 'Delete sketch';
+export const NEW_SKETCH = 'New sketch element';
+export const DELETE_SKETCH = 'Delete sketch element';
 export const MAKE_ELEMENT = 'Make it an element';
 export const LINK_TO = 'Link to…';
 export const SWAP = 'Swap';
 export const MAKE_RELATION = 'Make a Relation';
 export const PLACE_IT = 'Place it';
 /** Said once, beside the first sketch on a board. */
-export const SKETCH_NOTE = 'Sketches are kept until you leave this world. Make one an element to keep it.';
+export const SKETCH_NOTE = 'Sketch elements are kept until you leave this world. Make one an element to keep it.';
 /** The name field of a sketch being made. */
-export const SKETCH_NAME_LABEL = 'Name the sketch';
+export const SKETCH_NAME_LABEL = 'Name the sketch element';
 
-const sketchesWere = (n: number) => (n === 1 ? '1 sketch was dropped' : `${n} sketches were dropped`);
+const sketchesWere = (n: number) => (n === 1 ? '1 sketch element was dropped' : `${n} sketch elements were dropped`);
 
 /** Sketches dropped, said once: the Map is no longer a board, it is gone, or the person no longer builds this world. */
 export function sketchesDroppedWords(n: number, why: 'board' | 'gone' | 'writer' | 'signed-out' | 'ended'): string {
@@ -450,14 +450,14 @@ export function sketchesDroppedWords(n: number, why: 'board' | 'gone' | 'writer'
 
 /** The leave dialog's line for sketches. */
 export function sketchesLeaveWords(n: number, act: 'leave' | 'sign out' = 'leave'): string {
-  return n === 1 ? `A sketch is not kept: it goes when you ${act}.` : `${n} sketches are not kept: they go when you ${act}.`;
+  return n === 1 ? `A sketch element is not kept: it goes when you ${act}.` : `${n} sketch elements are not kept: they go when you ${act}.`;
 }
 
 // ---- a promote's words (a sketch made an element, then placed)
 
 /** Step 1 refused (a 4xx): nothing was made, the sketch stays. */
 export function notMadeWords(name: string): string {
-  return `${name} was not made: OnlyWorlds did not accept it. It stays a sketch.`;
+  return `${name} was not made: OnlyWorlds did not accept it. It stays a sketch element.`;
 }
 
 /** Step 2 refused or dropped after step 1 landed: the element is in the world, not on this map. */

@@ -40,6 +40,7 @@ import type { View } from '../core/camera';
 import { focusOf } from '../core/focus';
 import { clipToNear, type Projector } from '../core/hit3d';
 import { drawn, ICON_AT, NEAR_SCALE, OPEN_SCALE, type Drawn, type Lit } from '../core/look3d';
+import { toneLook } from '../core/tones';
 import type { Scene } from '../core/scene';
 import type { ItemKind, LineItem, PinItem, ZoneItem } from '../core/types';
 import { MAX_SIDE, type Picture } from './picture';
@@ -428,13 +429,15 @@ export class Surface3D implements Projector {
     box.userData.kind = 'frame';
     objects.push(box);
 
-    // Zones: their outlines on the ground's plane; polygons in the zone colour, lines as roads.
-    const polys: number[] = [];
-    const roads: number[] = [];
+    // Zones: their outlines on the ground's plane, each in its tone (`tones.ts`; a border's dash is the
+    // flat view's alone), else polygons in the zone colour and lines as roads.
+    const byColour = new Map<string, number[]>();
     for (const it of scene.items) {
       if (it.kind !== 'zone') continue;
       const z = it as ZoneItem;
-      const out = z.shape === 'polygon' ? polys : roads;
+      const colour = z.tone ? toneLook(z.tone).colour : z.shape === 'polygon' ? theme.zone : theme.road;
+      let out = byColour.get(colour);
+      if (!out) byColour.set(colour, (out = []));
       const n = z.points.length;
       const last = z.shape === 'polygon' ? n : n - 1;
       for (let i = 0; i < last; i++) {
@@ -443,8 +446,7 @@ export class Surface3D implements Projector {
         out.push(ax, ay, gz, bx, by, gz);
       }
     }
-    if (polys.length) objects.push(Object.assign(new LineSegments(segmentsGeometry(polys), new LineBasicMaterial({ color: css(theme.zone).color })), { userData: { kind: 'zone' } }));
-    if (roads.length) objects.push(Object.assign(new LineSegments(segmentsGeometry(roads), new LineBasicMaterial({ color: css(theme.road).color })), { userData: { kind: 'zone' } }));
+    for (const [colour, segs] of byColour) if (segs.length) objects.push(Object.assign(new LineSegments(segmentsGeometry(segs), new LineBasicMaterial({ color: css(colour).color })), { userData: { kind: 'zone' } }));
 
     // Link lines between the Pins' points.
     const segs: number[] = [];

@@ -73,7 +73,7 @@ describe('sketches', () => {
     board.addSketch(MAP, 'B', 2, 2);
     expect(board.dropSketches(MAP, 'board')).toBe(2);
     expect(board.status).toBe(sketchesDroppedWords(2, 'board'));
-    expect(sketchesDroppedWords(1, 'gone')).toBe('1 sketch was dropped: this map is no longer in the world.');
+    expect(sketchesDroppedWords(1, 'gone')).toBe('1 sketch element was dropped: this map is no longer in the world.');
     board.addSketch(MAP, 'C', 3, 3);
     board.abandon();
     expect(board.sketchCount()).toBe(0);

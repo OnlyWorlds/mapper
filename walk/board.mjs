@@ -17,6 +17,21 @@ const PIN_WRONG = 'That PIN is not right. Type it again.';
 const PIN_PERSON = 'Your OnlyWorlds PIN';
 const PIN_OWNER = 'The OnlyWorlds PIN of the world’s owner, if one is set';
 const STAYS = 'The element stays in the world. This cannot be undone.';
+
+/** The card's name and its Waymark glyph: the middle of each box, in CSS pixels from the top of the window. */
+export function waymarkLevel(page, sel = '.card .block h2.el-name') {
+  return page.evaluate((s) => {
+    const h2 = document.querySelector(s);
+    const g = h2?.querySelector('.ow-waymark__glyph');
+    const t = h2 && [...h2.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
+    if (!g || !t) return null;
+    const r = document.createRange();
+    r.selectNodeContents(t);
+    const tr = r.getBoundingClientRect();
+    const gr = g.getBoundingClientRect();
+    return { text: Math.round(((tr.top + tr.bottom) / 2) * 100) / 100, mark: Math.round(((gr.top + gr.bottom) / 2) * 100) / 100, textBox: [Math.round(tr.top), Math.round(tr.bottom)], markBox: [Math.round(gr.top), Math.round(gr.bottom)] };
+  }, sel);
+}
 const NOT_CONFIRMED = 'The save was not confirmed. The map shows what OnlyWorlds has now.';
 const WRITE_NOTE = 'This is a write key. On a plan map, your changes save to the world. Keep the key and the PIN private.';
 const NOT_WRITER_NOTE = 'This write key cannot place pins in this world: only its owner and its co-builders can. The maps here are read only.';
@@ -380,6 +395,21 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       const sel = await page.evaluate(() => window.__mapper.selection);
       check(L('a press on a Pin selects it and writes nothing'), sel.length === 1 && sel[0] === `pin:${ben.id}` && keel.log.filter((r) => r.m === 'PATCH').length === 3, JSON.stringify(sel));
       check(L('its card offers Take off this map, beside "The element stays in the world."'), (await text(page, '.card .take-off')) === 'Take off this map' && (await text(page, '.card .take-off-row .hint')) === STAYS);
+      // notes6: Take off reads as a button (the Standard shape: an edge and a wash, in the danger
+      // colour), a finger's height on a phone; and the Waymark's mark sits level with the name.
+      const off = await page.evaluate(() => {
+        const b = document.querySelector('.card .take-off');
+        const cs = getComputedStyle(b);
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--error)';
+        document.body.append(probe);
+        const error = getComputedStyle(probe).color;
+        probe.remove();
+        return { border: parseFloat(cs.borderTopWidth), edge: cs.borderTopColor, fill: cs.backgroundColor, colour: cs.color, error, h: b.getBoundingClientRect().height };
+      });
+      check(L('notes6: Take off this map is a button: an edge, a wash, the danger colour, 36 px tall at a desk and 44 on a phone'), off.border >= 1 && !/rgba\(0, 0, 0, 0\)|transparent/.test(off.edge) && !/rgba\(0, 0, 0, 0\)|transparent/.test(off.fill) && off.colour === off.error && off.h >= (phone ? 44 : 36) - 0.5, JSON.stringify(off));
+      const level = await waymarkLevel(page);
+      check(L('notes6: the Waymark mark sits level with the name (centres within 1 px)'), !!level && Math.abs(level.mark - level.text) <= 1, JSON.stringify(level));
       // Undo of a move.
       const undoWords = await text(page, '.board-bar .undo');
       check(L('Undo names what it undoes, and where a move goes back to'), undoWords === `Undo moving Cy back to ${cyAt?.x}, ${cyAt?.y}`, undoWords);
@@ -799,7 +829,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await until(page, () => !!window.__mapper.board?.ask);
       await page.goBack();
       await page.waitForSelector('.world-page .map-row', { timeout: 10_000 });
-      await page.click('.crumb a:has-text("OnlyWorlds mapper")');
+      await page.click('.crumb a:has-text("All worlds")');
       await page.waitForSelector('#world-key', { timeout: 10_000 });
     }
 

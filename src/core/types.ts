@@ -1,5 +1,6 @@
 // The shapes the scene list is made of. Every pixel the map draws comes from a Scene's items
 // (the list) or from the view pass (labels placed, hover, selection, marks), never anywhere else.
+import type { Tone } from './tones';
 
 /** A served body, as the API serves it: an object with a string id. */
 export type Row = { id: string; [k: string]: unknown };
@@ -37,6 +38,10 @@ export interface ZoneItem extends ItemBase {
   bbox: [number, number, number, number];
   /** A polygon's area in Map units (0 for a line). */
   area: number;
+  /** What its supertype (then subtype) says it is, as a colour's tone (`tones.ts`); null keeps today's colour. */
+  tone?: Tone | null;
+  /** Its supertype and subtype in the card's words ("line · River"), or null. */
+  said?: string | null;
 }
 
 export interface PinItem extends ItemBase {

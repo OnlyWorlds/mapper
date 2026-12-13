@@ -18,14 +18,23 @@ describe('the kinds of Map', () => {
     expect(oneKind([])).toBeNull();
     expect(oneKind([r.p])).toBe('picture');
     expect(oneKind([r.p, r.n])).toBeNull();
-    expect(partLine('maps', [r.p, r.p])).toEqual({ line: 'Each is a picture someone made.', kindSaid: true });
-    expect(partLine('maps', [r.n, r.d])).toEqual({ line: 'Each is a plan someone drew, with no picture.', kindSaid: true });
-    expect(partLine('maps', [r.p, r.n])).toEqual({ line: 'Drawn or pictured by someone.', kindSaid: false });
-    expect(partLine('maps', [])).toEqual({ line: 'Drawn or pictured by someone.', kindSaid: false });
+    expect(partLine('maps', [r.p, r.p])).toEqual({ line: 'Each map is drawn on a picture.', kindSaid: true });
+    expect(partLine('maps', [r.n, r.d])).toEqual({ line: 'Each map is a plan, with no picture under it.', kindSaid: true });
+    expect(partLine('maps', [r.p, r.n])).toEqual({ line: 'Maps drawn on a picture, and plans with none.', kindSaid: false });
+    expect(partLine('maps', [])).toEqual({ line: 'Maps drawn on a picture, and plans with none.', kindSaid: false });
     expect(partLine('layouts', [r.l3, r.m])).toEqual({ line: 'Each is laid out in 3D from the world’s links.', kindSaid: true });
     expect(partLine('layouts', [r.l3])).toEqual({ line: 'Each is laid out in 3D from the world’s links.', kindSaid: true });
     expect(partLine('layouts', [r.l])).toEqual({ line: 'Each is laid out from the world’s links.', kindSaid: true });
     expect(partLine('layouts', [r.l, r.l3])).toEqual({ line: 'Each is laid out from the world’s links.', kindSaid: false });
+  });
+  it('reads where a Map stands (parent_map, an id or an expanded link) and its place beside its siblings (hierarchy, whole only)', () => {
+    const rows: Row[] = [
+      { id: 'a', name: 'A', parent_map: 'p', hierarchy: 2 },
+      { id: 'b', name: 'B', parent_map: { id: 'p', name: 'Pictured' }, hierarchy: 1.5 },
+      { id: 'c', name: 'C', parent_map: null, hierarchy: '3' },
+      { id: 'd', name: 'D', hierarchy: -1 },
+    ];
+    expect(rows.map((m) => { const r = readMap(m, rows); return [r.parent, r.hierarchy]; })).toEqual([['p', 2], ['p', null], [null, null], [null, -1]]);
   });
   it('words each kind', () => {
     const w = Object.fromEntries(maps.map((m) => [m.id, readMap(m, maps).words]));
