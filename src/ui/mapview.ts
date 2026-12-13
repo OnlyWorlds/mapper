@@ -14,7 +14,8 @@ import { focusOf } from '../core/focus';
 import { pick } from '../core/hit';
 import { LAYOUT_METHOD } from '../core/links3d';
 import { pick3d } from '../core/hit3d';
-import { linesAlwaysOn, type MapReading } from '../core/kinds';
+import { kindWordsNow, linesAlwaysOn, type MapReading } from '../core/kinds';
+import { linkWords } from '../core/link';
 import { ICON_AT } from '../core/look3d';
 import { placeLabels, type Placed } from '../core/labels';
 import { byName } from '../core/rows';
@@ -26,7 +27,7 @@ import { readTheme, Renderer, type Theme } from '../view/render';
 import type { Surface3D } from '../view/three3d';
 import { backButton, button, clear, h, isPhone, typeName } from './dom';
 import { makeModes, SLOP, type ModeHost, type ModeName } from './modes';
-import { clampDrop, clampMove, ELEMENTS_TOGGLE, endsSketchHold, namesSketch, SKETCH_NAME_LABEL, STAYS_LINE, TAKE_OFF, TOUCH_GAP_PX, visibleMiddle, type Sketch } from '../core/board';
+import { clampDrop, clampMove, ELEMENTS_TOGGLE, endsSketchHold, namesSketch, offAskWords, SKETCH_NAME_LABEL, SKETCH_ROW_WORDS, STAYS_LINE, TAKE_OFF, TAKE_OFF_YES, TOUCH_GAP_PX, visibleMiddle, type Sketch } from '../core/board';
 import { PIN_R } from '../view/render';
 
 /**
@@ -204,6 +205,14 @@ export class MapView implements ModeHost {
   private lastMove = 0;
   private lastFrameAt = 0;
   private listOpen = false;
+  /** The subtitle under the map's name (its kind, and for a 3D layout how it is drawn now). */
+  private kindEl!: HTMLElement;
+  /** Take off this map asked about: the Pins its confirm names, until it is answered or the selection changes. */
+  private offAsk: string[] | null = null;
+  /** A Pin item to select once the scene draws it (a sketch just made an element). */
+  private selectOnDraw: string | null = null;
+  /** The sketch rows the List drew last, so a sketch's change draws the List again only when its rows change. */
+  private listSketchKey = '';
   /** The board on this Map, for a writer; null for every other reader and kind. */
   private board: BoardHooks | null = null;
   private boardBtn: HTMLButtonElement | null = null;
@@ -308,8 +317,10 @@ export class MapView implements ModeHost {
     const back = backButton(host.backName ?? null, () => this.host.back());
     const title = h('h1', { class: 'map-name', title: reading.name }, reading.name);
     const kind = h('span', { class: 'kind' }, reading.words);
-    const listBtn = button('List', () => this.toggleList(), { 'aria-expanded': 'false', 'aria-controls': 'panel' });
-    const linesBtn = this.linesOn ? null : button('Show links', () => this.toggleLines(), { 'aria-pressed': 'false' });
+    this.kindEl = kind;
+    // The toolbar's toggles say their state (aria-pressed, and the pressed look): their words stay the same.
+    const listBtn = button('List', () => this.toggleList(), { class: 'toggle list-toggle', 'aria-pressed': 'false', 'aria-controls': 'panel' });
+    const linesBtn = this.linesOn ? null : button('Show links', () => this.toggleLines(), { class: 'toggle lines-toggle', 'aria-pressed': 'false' });
     this.viewBtn = reading.kind === 'layout3d' ? button('Flat', () => this.toggleView(), { class: 'view-toggle' }) : null;
     const extra = h('div', { class: 'extra' });
     const lines = h('div', { class: 'status', 'aria-live': 'polite' });
@@ -475,6 +486,8 @@ export class MapView implements ModeHost {
     const flatNext = this.state3d === 'on' || this.state3d === 'loading';
     b.textContent = flatNext ? 'Flat' : '3D';
     b.setAttribute('aria-label', flatNext ? 'Draw this map flat' : 'Draw this map in 3D');
+    // The subtitle says how the map is drawn now: "a layout · 3D", or "a layout · flat".
+    this.kindEl.textContent = kindWordsNow(this.reading.words, flatNext);
   }
 
   /**
@@ -611,7 +624,7 @@ export class MapView implements ModeHost {
   setBoard(hooks: BoardHooks): void {
     this.board = hooks;
     this.root.classList.add('board');
-    this.boardBtn = button(ELEMENTS_TOGGLE, () => this.toggleBoardList(), { class: 'board-toggle', 'aria-expanded': 'false', 'aria-controls': 'board-list' });
+    this.boardBtn = button(ELEMENTS_TOGGLE, () => this.toggleBoardList(), { class: 'toggle board-toggle', 'aria-pressed': 'false', 'aria-controls': 'board-list' });
     this.els.tools.prepend(this.boardBtn);
     hooks.list.id = 'board-list';
     hooks.list.hidden = true;
@@ -731,18 +744,27 @@ export class MapView implements ModeHost {
   selectSketch(id: string | null): void {
     this.sketchSelected = id;
     this.sketchJustMade = null;
+    this.offAsk = null;
     if (id) {
       this.selection.clear();
       this.many = [];
+      this.selectOnDraw = null;
     }
     this.renderCard();
+    if (id) this.els.panel.scrollTop = 0;
     this.invalidate();
+  }
+
+  /** Select a Pin item once the scene draws it (now, if it already does): a sketch just made an element. */
+  selectWhenDrawn(item: string): void {
+    if (this.scene?.byId.has(item)) return this.select([item]);
+    this.selectOnDraw = item;
   }
 
   toggleBoardList(open = !this.boardOpen): void {
     if (!this.board) return;
     this.boardOpen = open;
-    this.boardBtn?.setAttribute('aria-expanded', String(open));
+    this.boardBtn?.setAttribute('aria-pressed', String(open));
     this.board.list.hidden = !open;
     this.board.listShown?.(open);
     this.showPanel();
@@ -814,7 +836,13 @@ export class MapView implements ModeHost {
   /** The board's state changed (a write queued or answered): the card and the drawing follow. */
   boardChanged(): void {
     this.renderCard();
+    if (this.listOpen && this.listSketchKey !== this.sketchRowsKey()) this.renderList();
     this.invalidate();
+  }
+
+  /** The sketch rows the List would draw now, as one string (their ids, names and places). */
+  private sketchRowsKey(): string {
+    return this.sketchList().map((k) => `${k.id}|${k.name}|${k.x},${k.y}`).join('\n');
   }
 
   grab(cx: number, cy: number, touch: boolean): string | null {
@@ -933,6 +961,18 @@ export class MapView implements ModeHost {
     }
     // Keep only selected items the list still holds.
     for (const id of [...this.selection]) if (!scene.byId.has(id)) this.selection.delete(id);
+    // A sketch just made an element: its Pin selected, its card open, as soon as the scene draws it.
+    const want = this.selectOnDraw;
+    if (want && scene.byId.has(want) && !this.sketchSelected) {
+      this.selectOnDraw = null;
+      this.selection = new Set([want]);
+      this.many = [];
+      this.peek = false;
+      this.fromPeek = false;
+      this.offAsk = null;
+      this.clearPending = true;
+      this.els.panel.scrollTop = 0;
+    }
     this.placeCamera();
     this.applyFocus();
     this.centre3d();
@@ -1252,7 +1292,9 @@ export class MapView implements ModeHost {
         const pins = this.selectedPins();
         if (!pins.length) return;
         e.preventDefault();
-        this.board.takeOut(pins);
+        // Take off has no undo: Delete asks as the card's press does (once: pressed again, the ask stands).
+        if (this.offAsk) return this.els.card.querySelector<HTMLElement>('.take-off-yes')?.focus({ preventScroll: true });
+        this.askOff(pins);
       }
     });
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -1589,6 +1631,8 @@ export class MapView implements ModeHost {
   clearSelection(): void {
     const hadFocus = this.els.panel.contains(document.activeElement);
     this.selection.clear();
+    this.offAsk = null;
+    this.selectOnDraw = null;
     this.sketchSelected = null;
     this.many = [];
     this.peek = false;
@@ -1612,6 +1656,8 @@ export class MapView implements ModeHost {
 
   select(ids: string[], centre = false): void {
     this.selection = new Set(ids);
+    this.offAsk = null;
+    this.selectOnDraw = null;
     this.many = [];
     this.peek = false;
     this.focusHeld = false;
@@ -1634,6 +1680,8 @@ export class MapView implements ModeHost {
       }
     }
     this.renderCard();
+    // The card stands at the panel's top: a selection made from a scrolled List starts the sheet there.
+    this.els.panel.scrollTop = 0;
     this.invalidate();
   }
 
@@ -1717,6 +1765,8 @@ export class MapView implements ModeHost {
     const keep = card.contains(document.activeElement) ? (document.activeElement as HTMLElement).getAttribute('data-keep') : null;
     clear(card);
     const s = this.scene;
+    // An ask about Pins no longer selected and drawn here is over.
+    if (this.offAsk && !this.offAsk.every((pin) => this.selection.has(`pin:${pin}`) && s?.byId.has(`pin:${pin}`))) this.offAsk = null;
     const sketchCard = this.sketchSelected ? this.board?.sketchCard?.(this.sketchSelected) ?? null : null;
     if (this.sketchSelected && !sketchCard) this.sketchSelected = null;
     if (sketchCard) {
@@ -1769,6 +1819,8 @@ export class MapView implements ModeHost {
       return;
     }
     const items = [...this.selection].map((id) => s.byId.get(id)).filter((x): x is Item => !!x);
+    // Delete over several selected Pins asks once for them all, at the card's top.
+    if (this.offAsk && this.offAsk.length > 1) card.append(this.offConfirm(this.offAsk));
     const elements = [...new Set(items.filter((i) => i.kind === 'pin' || i.kind === 'zone').map((i) => i.element ?? `none:${i.id}`))];
     for (const el of elements) card.append(this.elementBlock(el, items));
     for (const line of items.filter((i): i is LineItem => i.kind === 'line')) card.append(this.lineBlock(line));
@@ -1810,7 +1862,12 @@ export class MapView implements ModeHost {
     if (board) {
       for (const p of pins) {
         if (p.source !== this.reading.id) continue;
-        const off = button(TAKE_OFF, () => board.takeOut([p.pin]), { class: 'danger take-off' });
+        // Take off has no undo: its press asks once, in place of the press.
+        if (this.offAsk?.length === 1 && this.offAsk[0] === p.pin) {
+          block.append(this.offConfirm(this.offAsk));
+          continue;
+        }
+        const off = button(TAKE_OFF, () => this.askOff([p.pin]), { class: 'danger take-off', 'data-keep': `take-off-${p.pin}` });
         off.disabled = board.saving().has(p.pin);
         block.append(h('p', { class: 'take-off-row' }, off, ' ', h('span', { class: 'hint' }, STAYS_LINE)));
       }
@@ -1842,9 +1899,46 @@ export class MapView implements ModeHost {
     return block;
   }
 
-  /** One link as a sentence: "Drip Plaza names Puddleton as its parent location". */
+  /**
+   * Take off this map asked about (its card's press, or Delete): the card says what goes and that it
+   * cannot be undone, with Take off in the danger colour and Cancel; the keyboard's focus on Take off.
+   */
+  private askOff(pins: string[]): void {
+    if (!this.board || !pins.length) return;
+    this.offAsk = pins;
+    this.renderCard();
+    this.els.card.querySelector<HTMLElement>('.take-off-yes')?.focus({ preventScroll: true });
+  }
+
+  private offConfirm(pins: string[]): HTMLElement {
+    const board = this.board!;
+    const q = h('p', { class: 'take-off-q', id: 'take-off-q' }, offAskWords([...new Set(pins.map((pin) => this.itemWords(`pin:${pin}`)))]));
+    const yes = button(TAKE_OFF_YES, () => {
+      this.offAsk = null;
+      board.takeOut(pins);
+      // Refused before sending (a write on it began meanwhile): the card stands as it was.
+      if (this.selection.size) this.renderCard();
+    }, { class: 'danger take-off-yes', 'data-keep': 'take-off-yes', 'aria-describedby': 'take-off-q' });
+    yes.disabled = pins.some((pin) => board.saving().has(pin));
+    const no = button('Cancel', () => {
+      this.offAsk = null;
+      this.renderCard();
+      this.els.card.querySelector<HTMLElement>(`[data-keep="${CSS.escape(`take-off-${pins[0]}`)}"]`)?.focus({ preventScroll: true });
+    }, { class: 'quiet take-off-no', 'data-keep': 'take-off-no' });
+    return h('div', { class: 'take-off-ask', role: 'group', 'aria-labelledby': 'take-off-q' }, q, h('p', { class: 'take-off-row' }, yes, ' ', no));
+  }
+
+  /** One link in the words Link to offers, read from the end that holds it: "Drip Plaza: part of Puddleton". */
   private edgeWords(e: { source: string; field: string; target: string }): string {
-    return `${this.nameOf(e.source)} names ${this.nameOf(e.target)} as its ${fieldLabel(e.field).toLowerCase()}`;
+    return linkWords(this.nameOf(e.source), this.typeOfEnd(e.source), e.field, this.nameOf(e.target));
+  }
+
+  /** The holder's type as the scene reads it (a Pin's element type), else the element's own, else null. */
+  private typeOfEnd(el: string): string | null {
+    const s = this.scene;
+    const first = s ? (s.byElement.get(el) ?? []).map((id) => s.byId.get(id)).find((it) => it?.kind === 'pin') : undefined;
+    const t = first?.kind === 'pin' ? first.elementType : this.host.infoOf(el).type;
+    return t ? t.toLowerCase() : null;
   }
 
   private lineBlock(l: LineItem): HTMLElement {
@@ -1863,7 +1957,7 @@ export class MapView implements ModeHost {
 
   private toggleList(): void {
     this.listOpen = !this.listOpen;
-    this.els.listBtn.setAttribute('aria-expanded', String(this.listOpen));
+    this.els.listBtn.setAttribute('aria-pressed', String(this.listOpen));
     this.els.list.hidden = !this.listOpen;
     if (this.listOpen) this.renderList();
     this.showPanel();
@@ -1894,6 +1988,19 @@ export class MapView implements ModeHost {
       ul.append(h('li', {}, b));
     }
     box.append(ul);
+    // The board's sketch elements, after the placed ones, marked as sketches (not saved, so not counted above).
+    const sketches = [...this.sketchList()].sort((a, b) => byName(a.name, b.name));
+    this.listSketchKey = this.sketchRowsKey();
+    if (sketches.length) {
+      box.append(h('h3', { class: 'sketch-rows-h' }, `Sketch elements (${sketches.length})`));
+      const sl = h('ul', { class: 'rows sketch-rows' });
+      for (const k of sketches) {
+        const b = button('', () => this.selectSketch(k.id), { class: 'row sketch-row', 'data-sketch': k.id });
+        b.append(h('span', { class: 'row-name' }, k.name), h('span', { class: 'row-meta' }, `${SKETCH_ROW_WORDS} · ${Math.round(k.x)}, ${Math.round(k.y)}`));
+        sl.append(h('li', {}, b));
+      }
+      box.append(sl);
+    }
     this.renderAbout();
   }
 
@@ -1912,7 +2019,6 @@ export class MapView implements ModeHost {
     if (this.linesOn) this.hidden.delete('line');
     else this.hidden.add('line');
     const b = this.els.linesBtn!;
-    b.textContent = this.linesOn ? 'Hide links' : 'Show links';
     b.setAttribute('aria-pressed', String(this.linesOn));
     for (const id of [...this.selection]) if (this.scene?.byId.get(id)?.kind === 'line' && !this.linesOn) this.selection.delete(id);
     this.renderCard();

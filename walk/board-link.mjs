@@ -166,7 +166,7 @@ export async function boardLinkWalk({ browser, which, vp, opts, check, base, onl
       // On a phone the sheet and the bar cover much of the map: the element is chosen from the List,
       // which centres its Pin and opens its card, as a person on a phone does.
       const name = NAME_AT.get(at);
-      if ((await page.getAttribute('button[aria-controls="panel"]', 'aria-expanded')) !== 'true') await page.click('button[aria-controls="panel"]');
+      if ((await page.getAttribute('button[aria-controls="panel"]', 'aria-pressed')) !== 'true') await page.click('button[aria-controls="panel"]');
       await page.locator('.maplist .list-rows button.row', { has: page.locator('.row-name', { hasText: new RegExp(`^${name}$`) }) }).first().click();
     } else await pressAt(page, at.x, at.y);
     // A touch over more than one thing lists them: the Pin's row is chosen.
@@ -308,12 +308,36 @@ export async function boardLinkWalk({ browser, which, vp, opts, check, base, onl
     const { ctx, page, keel, errors, snap } = await session();
     await open(page);
     const k = await newSketch(page, 'Wren');
+    // the sketch is in the List's On this map, after the placed elements, marked as a sketch.
+    if (await page.locator('.card .card-bar .close').isVisible().catch(() => false)) await page.click('.card .card-bar .close');
+    await page.click('button.list-toggle');
+    await page.waitForSelector('.maplist .sketch-row', { timeout: 3000 }).catch(() => {});
+    const listed = await page.evaluate(() => {
+      const all = [...document.querySelectorAll('.maplist button.row')];
+      const sk = document.querySelector('.maplist .sketch-row');
+      return { head: document.querySelector('.maplist .sketch-rows-h')?.textContent ?? null, name: sk?.querySelector('.row-name')?.textContent ?? null, meta: sk?.querySelector('.row-meta')?.textContent ?? null, last: !!sk && all.indexOf(sk) === all.length - 1, placed: all.length - 1, onMap: document.querySelector('.maplist h2:last-of-type')?.textContent ?? null };
+    });
+    check(L('a sketch element is listed after the placed ones, marked as a sketch, not counted with them'), listed.head === 'Sketch elements (1)' && listed.name === 'Wren' && /^Sketch element, not saved · \d+, \d+$/.test(listed.meta ?? '') && listed.last && listed.placed > 0, JSON.stringify(listed));
+    await page.click('.maplist .sketch-row');
+    const fromList = await page.evaluate(() => document.querySelector('.sketch-card h2')?.textContent ?? null);
+    check(L('its row selects it, its card open'), fromList === 'Wren', fromList);
+    await snap('sketch-in-list');
+    await page.click('button.list-toggle');
+    if (await page.locator('.card .card-bar .close').isVisible().catch(() => false)) await page.click('.card .card-bar .close');
     keel.fault({ on: (r) => r.m === 'POST' && r.path === '/character/', then: null, delayMs: 700 });
     await pressAt(page, k.x, k.y);
     await page.click('.sketch-card .type-row[data-type="character"]');
     await sleep(150);
     const saving = (await board(page)).saving.length;
     await idle(page);
+    // the new element stays selected, its card open, Link to one press away.
+    await sleep(150);
+    const kept = await page.evaluate(() => ({ sel: window.__mapper.selection, name: document.querySelector('.card .block h2.el-name')?.textContent ?? null, linkTo: !!document.querySelector('.card .link-to') && !document.querySelector('.card .link-to').disabled }));
+    const wrenEl = keel.rows(WORLD, 'character').find((r) => r.name === 'Wren');
+    const wrenPin = wrenEl ? keel.rows(WORLD, 'pin').find((r) => r.element_id === wrenEl.id) : null;
+    check(L('after Make it an element the new element stays selected, its card open with Link to'), !!wrenPin && kept.sel.length === 1 && kept.sel[0] === `pin:${wrenPin.id}` && (kept.name ?? '').startsWith('Wren') && kept.linkTo, JSON.stringify(kept));
+    await snap('promoted-card');
+    if (await page.locator('.card .card-bar .close').isVisible().catch(() => false)) await page.click('.card .card-bar .close');
     const el = keel.rows(WORLD, 'character').find((r) => r.name === 'Wren');
     const pin = el ? keel.rows(WORLD, 'pin').find((r) => r.element_id === el.id) : null;
     const posts = keel.log.filter((r) => r.m === 'POST').map((r) => r.path);
@@ -378,6 +402,16 @@ export async function boardLinkWalk({ browser, which, vp, opts, check, base, onl
     const lines = await page.evaluate(() => window.__mapper.lines());
     const line = lines.find((l) => [l.a, l.b].includes(ADA) && [l.a, l.b].includes(HARBOUR));
     check(L('the line is drawn, with its phrase'), !!line && line.phrase?.text === 'born at', JSON.stringify(line?.phrase));
+    // Ada's card says the link as Link to offered it, from the end that holds it.
+    if (await page.locator('.card .card-bar .close').isVisible().catch(() => false)) await page.click('.card .card-bar .close');
+    if (phone) {
+      if ((await page.getAttribute('button[aria-controls="panel"]', 'aria-pressed')) !== 'true') await page.click('button[aria-controls="panel"]');
+      await page.locator('.maplist .list-rows button.row', { has: page.locator('.row-name', { hasText: /^Ada$/ }) }).first().click();
+    } else await pressAt(page, AT.ada.x, AT.ada.y);
+    await page.waitForSelector('.card .block ul.rows li button', { timeout: 5000 }).catch(() => {});
+    const cardLinks = await page.evaluate(() => [...document.querySelectorAll('.card .block ul.rows li button')].map((b) => b.textContent));
+    check(L('the card says "Ada: born at the Harbour", in Link to’s words'), cardLinks.includes('Ada: born at the Harbour') && cardLinks.every((t) => !/ names .* as its /.test(t)), JSON.stringify(cardLinks));
+    await snap('card-link-line');
     r = await linkFrom(page, AT.ada, MILL);
     const birth = r.offers.find((o) => o.field === 'birthplace');
     check(L('a single link naming another says it replaces'), birth?.marks.includes('Ada’s birthplace is the Harbour now: choosing this replaces it.'), JSON.stringify(birth?.marks));
@@ -403,8 +437,11 @@ export async function boardLinkWalk({ browser, which, vp, opts, check, base, onl
     check(L('undo of a list’s add removes only that id'), !(keel.row(WORLD, 'location', HARBOUR)?.founders ?? []).includes(ADA) && rm?.body === JSON.stringify({ remove: [ADA] }), rm?.body);
     r = await linkFrom(page, AT.harbour, MILL);
     check(L('Location to Location offers five, on the start'), r.offers.length === 5 && r.offers.every((o) => o.holder === HARBOUR) && r.heads.join('|') === 'On the Harbour', JSON.stringify(r.offers.map((o) => o.field)));
+    const dirBefore = await text(page, '.card .swap-dir');
     await page.click('.card .swap');
     await sleep(100);
+    const dirAfter = await text(page, '.card .swap-dir');
+    check(L('Swap shows the direction, from the element that holds the field'), dirBefore === 'the Harbour → the Mill' && dirAfter === 'the Mill → the Harbour', JSON.stringify({ dirBefore, dirAfter }));
     const sw = await page.evaluate(() => ({ heads: [...document.querySelectorAll('.card .offer-head')].map((h) => h.textContent), holders: [...document.querySelectorAll('.card .offer')].map((b) => b.getAttribute('data-holder')) }));
     check(L('Swap writes them on the other end'), sw.heads.join('|') === 'On the Mill' && sw.holders.length === 5 && sw.holders.every((h) => h === MILL), JSON.stringify(sw));
     await page.click(`.card .offer[data-field="parent_location"]`);

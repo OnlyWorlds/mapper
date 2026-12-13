@@ -28,6 +28,25 @@ export function isWriter(me: KeyWho | null | undefined): boolean {
   return me.kind === 'person' && me.role === 'co_builder';
 }
 
+/**
+ * The head of a world opened by a pasted key, in one line that agrees with the note under it: a write
+ * key that may place pins says it opened the world, with its PIN when one was given, as the owner or by
+ * the co-builder's role; any other key (a read key, a write key that cannot place pins, or one not
+ * checked) says it reads.
+ */
+export function keyHeadWords(me: KeyWho | null, pin: boolean, rung: string): string {
+  if (isWriter(me)) {
+    const by = pin ? 'your key and PIN' : 'your key';
+    return me!.kind === 'owner' ? `Opened with ${by}, as the world’s owner.` : `Opened with ${by}, as a co-builder.`;
+  }
+  return rung === 'owner' ? 'Read with your key, as the world’s owner.' : 'Read with your key, as this key reads it.';
+}
+
+/** What New map makes, under its name: a plan, a map with no picture. */
+export function newMapWords(size: number): string {
+  return `A plan ${size} by ${size}, with no picture.`;
+}
+
 /** A world on a signed-in account's list, as far as the board reads it. */
 export interface AccountWho {
   role?: unknown;
@@ -151,6 +170,11 @@ export class UndoStack {
     this.list = this.list.filter((e) => e.pin !== pin);
   }
 
+  /** Every link entry that names this element, at either end (its Pin taken off the map). */
+  dropLinksOf(el: string): void {
+    this.list = this.list.filter((e) => !(e.act === 'link' && (e.pin === el || e.link?.other === el)));
+  }
+
   clear(): void {
     this.list = [];
   }
@@ -213,6 +237,19 @@ export const NAME_MAP_LINE = 'Name the map.';
 export const TAKE_OFF = 'Take off this map';
 /** Beside Take off this map: what it costs, before the press (a take off is not undone). */
 export const STAYS_LINE = 'The element stays in the world. This cannot be undone.';
+/** Take off this map has no undo: its press asks once, with this press in the danger colour and Cancel. */
+export const TAKE_OFF_YES = 'Take off';
+/** The ask, naming what goes: "Take Ada off this map? This cannot be undone." */
+export function offAskWords(names: readonly string[]): string {
+  const who = names.length <= 1 ? names[0] ?? 'this pin' : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return `Take ${who} off this map? This cannot be undone.`;
+}
+/** Link to…'s direction for one type twice, beside Swap: "Ada → Bea", written on Ada. */
+export function swapWords(from: string, to: string): string {
+  return `${from} → ${to}`;
+}
+/** A sketch element's row in the List, after the placed elements. */
+export const SKETCH_ROW_WORDS = 'Sketch element, not saved';
 export const PLACE = 'Place';
 export const ON_THIS_MAP = 'On this map';
 /** The list's toggle in the bar: one name for the list, its heading and its action agree with it. */

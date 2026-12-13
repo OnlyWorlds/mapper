@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  keyHeadWords, newMapWords, offAskWords, SKETCH_ROW_WORDS, swapWords, TAKE_OFF_YES,
   droppedWords, endsSketchHold, namesSketch, isSignedInWriter, KEY_REFUSED_LINE, keyWords, PIN_REQUIRED_LINE, signedInPerson,
   clampDrop, clampMove, elementGoneWords, elsewhereWords, goneWords, isWriter, mapGoneWords, needsOwnPin, pinWallWords, refusalWords, leaveWords, stayDelta, formAsk, leftWords, placeSpot, roundXY, undoAllowed, UndoStack, UNDO_MAX, undoWords, withDrafts, mapNeedsPinWords, pinCancelledWords, PIN_ASK_LINE, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_WRONG_LINE, STAYS_LINE, visibleMiddle, noLayoutsWriterWords,
 } from './board';
@@ -263,6 +264,37 @@ describe('the Pins being saved, drawn over the slice', () => {
   });
   it('no drafts: the slice as it was', () => {
     expect(withDrafts(base, new WorldStore(), new Map())).toBe(base);
+  });
+});
+
+describe('the board’s words from a reader’s close walk', () => {
+  it('(2) a write key’s head agrees with the note under it; a read key still reads', () => {
+    expect(keyHeadWords({ scope: 'write', kind: 'owner', role: 'owner' }, true, 'owner')).toBe('Opened with your key and PIN, as the world’s owner.');
+    expect(keyHeadWords({ scope: 'write', kind: 'owner', role: 'owner' }, false, 'owner')).toBe('Opened with your key, as the world’s owner.');
+    expect(keyHeadWords({ scope: 'write', kind: 'person', role: 'co_builder' }, true, 'guest')).toBe('Opened with your key and PIN, as a co-builder.');
+    expect(keyHeadWords({ scope: 'read', kind: 'owner', role: 'owner' }, false, 'owner')).toBe('Read with your key, as the world’s owner.');
+    expect(keyHeadWords({ scope: 'write', kind: 'person', role: 'contributor' }, false, 'guest')).toBe('Read with your key, as this key reads it.');
+    expect(keyHeadWords(null, false, 'guest')).toBe('Read with your key, as this key reads it.');
+  });
+  it('(5) Take off asks once, naming what goes', () => {
+    expect(offAskWords(['Ada'])).toBe('Take Ada off this map? This cannot be undone.');
+    expect(offAskWords(['Ada', 'Ben'])).toBe('Take Ada and Ben off this map? This cannot be undone.');
+    expect(offAskWords(['Ada', 'Ben', 'Cy'])).toBe('Take Ada, Ben and Cy off this map? This cannot be undone.');
+    expect(TAKE_OFF_YES).toBe('Take off');
+  });
+  it('(11) New map says it makes a plan; (22) Swap shows the direction; (16) a sketch row says what it is', () => {
+    expect(newMapWords(2000)).toBe('A plan 2000 by 2000, with no picture.');
+    expect(swapWords('West Lighthouse', 'Crumblefields')).toBe('West Lighthouse → Crumblefields');
+    expect(SKETCH_ROW_WORDS).toBe('Sketch element, not saved');
+  });
+  it('(5) UndoStack drops a link entry at either end, and only links', () => {
+    const u = new UndoStack();
+    u.push({ act: 'place', pin: 'p1', name: 'Ada' });
+    u.push({ act: 'link', pin: 'el-ada', name: 'Ada', link: { type: 'character', field: 'birthplace', kind: 'single_link', other: 'el-h', otherName: 'H', old: null } });
+    u.push({ act: 'link', pin: 'el-b', name: 'Ben', link: { type: 'character', field: 'friends', kind: 'multi_link', other: 'el-ada', otherName: 'Ada', old: null } });
+    u.push({ act: 'link', pin: 'el-b', name: 'Ben', link: { type: 'character', field: 'birthplace', kind: 'single_link', other: 'el-h', otherName: 'H', old: null } });
+    u.dropLinksOf('el-ada');
+    expect(u.entries().map((e) => `${e.act}:${e.pin}`)).toEqual(['place:p1', 'link:el-b']);
   });
 });
 

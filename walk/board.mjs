@@ -257,7 +257,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
     // pin. The key form's PIN: an owner's (optional, the world's) and a co-builder's (required, their own).
     await part('pin', async () => {
       {
-        const { ctx, page, keel } = await session();
+        const { ctx, page, keel, snap } = await session();
         await page.goto(`${base}/`);
         await page.fill('#world-key', KEYS.OWN);
         await page.click('.key-form .open-key');
@@ -266,6 +266,8 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
         check(L('the PIN’s press is "Open the world", and the key’s own press waits meanwhile'), (await text(page, '.key-form .open-pin')) === 'Open the world' && (await page.locator('.key-form .open-key').isDisabled()), await text(page, '.key-form .open-pin'));
         const meNoPin = keel.log.filter((r) => r.path === '/me/');
         check(L('/me is asked first without a PIN'), meNoPin.length === 1 && meNoPin[0].pin === null, JSON.stringify(meNoPin.map((r) => r.pin)));
+        const kept = await page.evaluate(() => { const i = document.querySelector('#world-key'); return { v: i.value, type: i.type }; });
+        check(L('the pasted key stays in its field, masked, while the PIN is asked'), kept.v === KEYS.OWN && kept.type === 'password', JSON.stringify({ len: kept.v.length, type: kept.type }));
         await page.fill('#world-pin', '9999');
         await page.click('.key-form .open-pin');
         await until(page, (t) => document.querySelector('.key-form .error')?.textContent === t, PIN_WRONG);
@@ -274,10 +276,30 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
         await page.click('.key-form .open-pin');
         await sleep(300);
         check(L('a PIN refused once is never sent again'), keel.counted === 1 && keel.log.filter((r) => r.path === '/me/' && r.pin === '9999').length === 1, `counted ${keel.counted}`);
+        // The PIN check held a moment: its progress line is the ordinary status, said politely, never an alert.
+        keel.fault({ on: (r) => r.path === '/me/' && r.pin === WORLD_PIN, then: null, delayMs: 1200 });
         await page.fill('#world-pin', WORLD_PIN);
         await page.click('.key-form .open-pin');
+        await until(page, () => /Checking the PIN/.test(document.querySelector('.key-form')?.textContent ?? ''), null, 5000);
+        const progress = await page.evaluate(() => {
+          const p = [...document.querySelectorAll('.key-form p')].find((x) => x.textContent === 'Checking the PIN.');
+          if (!p) return null;
+          const live = p.closest('[aria-live]');
+          const cs = getComputedStyle(p);
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--error)';
+          document.body.append(probe);
+          const error = getComputedStyle(probe).color;
+          probe.remove();
+          return { cls: p.className, alert: !!p.closest('[role="alert"]'), live: live?.getAttribute('aria-live') ?? null, colour: cs.color, error, errorShown: !!document.querySelector('.key-form .error:not([hidden])') };
+        });
+        check(L('"Checking the PIN." is a progress line in a polite live region, not red, not an alert'), !!progress && progress.cls === 'progress' && !progress.alert && progress.live === 'polite' && progress.colour !== progress.error && !progress.errorShown, JSON.stringify(progress));
+        await snap('pin-progress');
         const opened = await page.waitForSelector('.world-page .map-row', { timeout: 10_000 }).then(() => true, () => false);
         check(L('the right PIN opens the world, with the write key’s note and New map'), opened && (await page.locator('.world-page').innerText()).includes(WRITE_NOTE) && (await page.locator('.new-map-open').count()) === 1);
+        const head = await text(page, '.world-page .reader-note');
+        check(L('a write key’s head agrees with its note: "Opened with your key and PIN, as the world’s owner."'), head === 'Opened with your key and PIN, as the world’s owner.' && !/Read with/.test(await page.locator('.world-page').innerText()), head);
+        await snap('write-key-head');
         await ctx.close();
       }
       {
@@ -294,6 +316,8 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
         const opened = await page.waitForSelector('.world-page .map-row', { timeout: 10_000 }).then(() => true, () => false);
         const me = keel.log.filter((r) => r.path === '/me/');
         check(L('their PIN is checked once by /me, and the world opens with New map'), opened && me.length === 2 && me[1].pin === CO_PIN && (await page.locator('.new-map-open').count()) === 1, JSON.stringify(me.map((r) => r.pin)));
+        const coHead = await text(page, '.world-page .reader-note');
+        check(L('a co-builder’s head says so by role'), coHead === 'Opened with your key and PIN, as a co-builder.', coHead);
         await openMap(page, PLAN);
         check(L('a co-builder on a plan gets the board'), (await board(page))?.on === true);
         await ctx.close();
@@ -309,7 +333,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
         for (let i = 0; i < 11; i++) {
           await page.fill('#world-pin', `10${i}0`);
           await page.click('.key-form .open-pin');
-          await until(page, () => !/Checking/.test(document.querySelector('.key-form .error')?.textContent ?? ''), null, 5000);
+          await until(page, () => !/Checking/.test(document.querySelector('.key-form .key-progress')?.textContent ?? ''), null, 5000);
         }
         const said = await text(page, '.key-form .error');
         check(L('the PIN wall is said with its wait (at the key form nothing was being saved)'), said === 'OnlyWorlds is holding PIN checks on this account after too many wrong PINs. Try again in 15 minutes.', said);
@@ -323,6 +347,8 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await openKey(page, KEYS.OWN, WORLD_PIN);
       await page.click('.new-map-open');
       check(L('New map opens in place: a name, Make the map, Cancel'), (await page.locator('#new-map-name').count()) === 1 && (await text(page, '.make-map')) === 'Make the map' && (await text(page, '.cancel-map')) === 'Cancel');
+      const what = await text(page, '.new-map-form .new-map-what');
+      check(L('New map says it makes a plan, a map with no picture, and its field is described by it'), what === 'A plan 2000 by 2000, with no picture.' && (await page.getAttribute('#new-map-name', 'aria-describedby')) === 'new-map-what', what);
       await page.click('.make-map');
       check(L('an empty name says "Name the map." and sends nothing'), (await text(page, '.new-map-form > p.error')) === 'Name the map.' && keel.writes.length === 0, await text(page, '.new-map-form > p.error'));
       await page.fill('#new-map-name', 'Quay');
@@ -337,10 +363,19 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       const frame = await page.evaluate(() => window.__mapper.scene.frame);
       check(L('its frame is its written 2000 by 2000'), frame.w === 2000 && frame.h === 2000 && frame.from === 'written', JSON.stringify(frame));
       await snap('new-map');
+      // Place an element opens on Character in a world where no type was used yet; the type chosen is
+      // the one the next map of the world opens on.
+      const typeNow = () => page.evaluate(() => document.querySelector('#board-type')?.value ?? null);
+      const firstType = await typeNow();
+      await page.evaluate(() => { const s = document.querySelector('#board-type'); s.value = 'location'; s.dispatchEvent(new Event('change')); });
       await page.goBack();
       await page.waitForSelector('.world-page .map-row', { timeout: 10_000 });
       const row = await page.evaluate((id) => document.querySelector(`button.map-row[data-map="${id}"] .row-meta`)?.textContent ?? null, made?.id);
       check(L('back on the world’s page the new Map is listed, a plan of 0 pins'), row === 'a plan · 0 pins', row);
+      await openMap(page, PLAN);
+      await until(page, () => window.__mapper?.board?.on === true);
+      const nextType = await typeNow();
+      check(L('Place an element opens on Character first, then on the type last used in this world'), firstType === 'character' && nextType === 'location', JSON.stringify({ firstType, nextType }));
       check(L('newmap: no console errors'), errors.length === 0, errors.slice(0, 2).join(' | '));
       await ctx.close();
     });
@@ -417,9 +452,19 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await idle(page);
       const cyBack = keelPinOf(keel, PLAN, C(2));
       check(L('Undo of a move moves the Pin back in the world, to where it was'), cyBack && cyAt && cyBack.x === cyAt.x && cyBack.y === cyAt.y, JSON.stringify({ cyBack, cyAt }));
-      // Take out by the card's press.
+      // Take out by the card's press: it asks once, and only Take off sends.
       await pressAt(page, ben.x, ben.y);
+      const deletesBefore = keel.log.filter((r) => r.m === 'DELETE').length;
       await page.click('.card .take-off');
+      await page.waitForSelector('.card .take-off-yes', { timeout: 5000 }).catch(() => {});
+      const ask = await page.evaluate(() => ({ q: document.querySelector('.card .take-off-q')?.textContent ?? null, yes: document.querySelector('.card .take-off-yes')?.textContent ?? null, danger: document.querySelector('.card .take-off-yes')?.classList.contains('danger') ?? false, no: document.querySelector('.card .take-off-no')?.textContent ?? null, focus: document.activeElement?.classList.contains('take-off-yes') ?? false }));
+      check(L('Take off this map asks once: "Take Ben off this map? This cannot be undone.", Take off in the danger colour and Cancel, focus on Take off, nothing sent'), ask.q === 'Take Ben off this map? This cannot be undone.' && ask.yes === 'Take off' && ask.danger && ask.no === 'Cancel' && ask.focus && keel.log.filter((r) => r.m === 'DELETE').length === deletesBefore && keelPinOf(keel, PLAN, C(1)) !== null, JSON.stringify(ask));
+      await snap('take-off-ask');
+      await page.click('.card .take-off-no');
+      const cancelled = await page.evaluate(() => ({ ask: !!document.querySelector('.card .take-off-yes'), off: document.querySelector('.card .take-off')?.textContent ?? null, focus: document.activeElement?.classList.contains('take-off') ?? false }));
+      check(L('Cancel puts the press back, focus on it, nothing sent'), !cancelled.ask && cancelled.off === 'Take off this map' && cancelled.focus && keel.log.filter((r) => r.m === 'DELETE').length === deletesBefore, JSON.stringify(cancelled));
+      await page.click('.card .take-off');
+      await page.click('.card .take-off-yes');
       await idle(page);
       check(L('Take off this map deletes the Pin, and the element stays in the world'), keelPinOf(keel, PLAN, C(1)) === null && keel.row(BW, 'character', C(1)) !== null && keel.log.some((r) => r.m === 'DELETE' && r.ifMatch));
       check(L('the Pin left the drawing and the card closed'), (await pinsDrawn(page)).length === 5 && (await page.evaluate(() => window.__mapper.selection)).length === 0);
@@ -461,6 +506,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       keel.patchDirect(BW, 'pin', ada.id, { x: 1400, y: 300 });
       await pressAt(page, 1500, 300);
       await page.click('.card .take-off');
+      await page.click('.card .take-off-yes');
       await idle(page);
       check(L('a 412 on a take out: "...; it was not taken off."'), (await board(page)).status === elsewhere('Ada', true) && keelPinOf(keel, PLAN, C(0)) !== null, (await board(page)).status);
       // A 410: Gus taken out elsewhere, then moved on the board.
@@ -596,6 +642,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       // A taken-out Pin stays out after its element's page is read again.
       await pressAt(page, 1300, 700);
       await page.click('.card .take-off');
+      await page.click('.card .take-off-yes');
       await idle(page);
       await page.evaluate(([w, el]) => { window.history.pushState(null, '', `/?world=${w}&type=character&element=${el}`); window.dispatchEvent(new PopStateEvent('popstate')); }, [BW, GUS]);
       await page.waitForSelector('.intro', { timeout: 10_000 });
@@ -991,8 +1038,12 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       check(L('Enter on a row "On this map" selects its Pin'), (await page.evaluate(() => window.__mapper.selection)).includes(`pin:${ben?.id}`));
       await page.locator('canvas.surface-flat').focus();
       await page.keyboard.press('Delete');
+      await sleep(200);
+      const delAsk = await page.evaluate(() => ({ q: document.querySelector('.card .take-off-q')?.textContent ?? null, focus: document.activeElement?.classList.contains('take-off-yes') ?? false }));
+      check(L('Delete asks as the card’s press does, its focus on Take off, nothing sent'), delAsk.q === 'Take Ben off this map? This cannot be undone.' && delAsk.focus && keelPinOf(keel, PLAN, C(1)) !== null, JSON.stringify(delAsk));
+      await page.keyboard.press('Enter');
       await idle(page);
-      check(L('Delete takes the selected Pin out'), keelPinOf(keel, PLAN, C(1)) === null);
+      check(L('Delete, then Enter on Take off, takes the selected Pin out'), keelPinOf(keel, PLAN, C(1)) === null);
       await page.locator('.board-row', { hasText: 'Cy' }).first().focus();
       await page.keyboard.press('Enter');
       await idle(page);
@@ -1242,8 +1293,14 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await page.locator('.board-toggle').tap();
       await until(page, () => document.querySelectorAll('.board-row').length >= 20);
       await sleep(200);
-      const edge = await page.evaluate(() => ({ tapped: getComputedStyle(document.querySelector('.board-toggle')).borderTopColor, rest: getComputedStyle([...document.querySelectorAll('.tools button')].find((b) => b.textContent === 'List')).borderTopColor }));
-      check(L('notes2: on a phone a tapped press keeps no hover edge: Elements looks as an untouched press'), edge.tapped === edge.rest, JSON.stringify(edge));
+      // Elements is pressed now (its pressed look is its state, not a hover): tapped shut, it
+      // must look as an untouched press, with no hover edge kept from the tap.
+      await page.locator('.board-toggle').tap();
+      await sleep(200);
+      const edge = await page.evaluate(() => ({ tapped: getComputedStyle(document.querySelector('.board-toggle')).borderTopColor, pressed: document.querySelector('.board-toggle').getAttribute('aria-pressed'), rest: getComputedStyle([...document.querySelectorAll('.tools button')].find((b) => b.textContent === 'List')).borderTopColor }));
+      check(L('notes2: on a phone a tapped press keeps no hover edge: Elements looks as an untouched press'), edge.pressed === 'false' && edge.tapped === edge.rest, JSON.stringify(edge));
+      await page.locator('.board-toggle').tap();
+      await until(page, () => document.querySelectorAll('.board-row').length >= 20);
       for (let i = 0; i < 20; i++) {
         await page.locator('.board-row:not(.on-map)').first().tap();
         await page.locator('.place').tap();

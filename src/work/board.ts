@@ -185,6 +185,10 @@ export class Board {
   readonly sketches = new Map<string, Sketch[]>();
   /** The note beside the first sketch has been said in this world. */
   sketchNoteSaid = false;
+  /** The last promote taken: its Pin's id and its element's (the page selects the Pin once it is drawn). */
+  promoted: { pin: string; el: string } | null = null;
+  /** The type Place an element last showed in this world, while the page is open (none: Character). */
+  lastType: string | null = null;
   /** A promote's element not yet answered, by id: its Pin draws its name meanwhile. */
   readonly draftBodies = new Map<string, Row>();
   /** Links being written, by `holder:field`: drawn hollow between the two until they land. */
@@ -787,6 +791,11 @@ export class Board {
     if (!row || !this.canAct(pinId)) return false;
     const was = seqOf(row);
     const name = this.nameOfPin(pinId);
+    // Undo never names a Pin taken off, from the press on: its own entries go now, and the links made
+    // from or to its element, unless the element keeps another Pin.
+    this.undo.dropPin(pinId);
+    const el = linkId(row.element_id);
+    if (el && !this.w.store.ofType('pin').some((p) => p.id !== pinId && linkId(p.element_id) === el)) this.undo.dropLinksOf(el);
     this.drafts.set(pinId, { ...row });
     this.busy.add(pinId);
     this.say(null);
@@ -1018,6 +1027,7 @@ export class Board {
    * saving look until both landed. Answers whether the act was taken.
    */
   promote(mapId: string, sketchId: string, type: string, frame: { w: number; h: number }): boolean {
+    this.promoted = null;
     if (!this.open_) return false;
     const sketch = this.sketches.get(mapId)?.find((k) => k.id === sketchId);
     if (!sketch) return false;
@@ -1037,6 +1047,7 @@ export class Board {
     this.sketches.set(mapId, (this.sketches.get(mapId) ?? []).filter((k) => k.id !== sketchId));
     this.drafts.set(pinId, { ...a2.body, id: pinId, type: 'pin' });
     this.draftBodies.set(elId, { id: elId, type, name });
+    this.promoted = { pin: pinId, el: elId };
     this.busy.add(elId);
     this.busy.add(pinId);
     this.say(null);

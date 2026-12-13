@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { elementMapOrder, linesAlwaysOn, oneKind, partLine, readMap } from './kinds';
+import { elementMapOrder, KIND_WORDS, kindWordsNow, linesAlwaysOn, oneKind, partLine, readMap } from './kinds';
 import type { Row } from './types';
 
 const maps: Row[] = [
@@ -68,5 +68,13 @@ describe('the kinds of Map', () => {
     const counts: Record<string, number> = { n: 3, d: 5 };
     const order = elementMapOrder(r, (id) => counts[id] ?? null).map((m) => m.id);
     expect(order).toEqual(['p', 'd', 'n', 'h', 'l', 'l3', 'm']);
+  });
+});
+
+describe('a 3D layout’s subtitle follows Flat and 3D', () => {
+  it('says 3D while drawn in 3D, flat while drawn flat; other kinds never change', () => {
+    expect(kindWordsNow(KIND_WORDS.layout3d, true)).toBe('a layout · 3D');
+    expect(kindWordsNow(KIND_WORDS.layout3d, false)).toBe('a layout · flat');
+    expect(kindWordsNow(KIND_WORDS.plan, false)).toBe('a plan');
   });
 });

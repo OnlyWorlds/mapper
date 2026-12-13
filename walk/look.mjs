@@ -10,7 +10,7 @@
 import { chromium, firefox } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { serve } from './serve.mjs';
-import { MOPPETOPIA as M, SIKELIA as S, M_ELEMENT, M_LAYOUT, S_BIG } from './worlds.mjs';
+import { MOPPETOPIA as M, SIKELIA as S, M_ELEMENT, M_LAYOUT, M_MAP, M_SPACE, S_BIG } from './worlds.mjs';
 
 const which = process.argv[2] === 'firefox' ? 'firefox' : 'chromium';
 const engine = which === 'firefox' ? firefox : chromium;
@@ -46,8 +46,10 @@ for (const [vp, opts] of process.env.LOOK === 'screens' ? [] : [
   await page.waitForSelector('.map-row');
   await page.waitForTimeout(1500);
   await snap('moppetopia-maps');
-  for (const name of ['MoppetopiaMap', 'Moppetopia Space Map', 'Moppetopia: layout']) {
-    await page.click(`.map-row:has(.row-name:text-is("${name}"))`);
+  // By id: a map's name is the world's to change (MoppetopiaMap was renamed on the live world).
+  for (const id of [M_MAP, M_SPACE, M_LAYOUT]) {
+    const name = (await page.textContent(`button.map-row[data-map="${id}"] .row-name`))?.trim() ?? id;
+    await page.click(`button.map-row[data-map="${id}"]`);
     await complete();
     await page.waitForTimeout(600);
     await line(name);

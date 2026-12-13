@@ -31,7 +31,7 @@ import { Api, asFailure, ENDED_LINE, failureWords, ReadFailure, ReadQueue } from
 import { LostAnswer, WriteClient } from './net/write';
 import { Minter } from './work/mint';
 import { revokeAfter, revokeKeysWithoutToken, type Ending } from './work/ending';
-import { sketchesDroppedWords, BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk, NO_MAPS_WRITER_LINE, noLayoutsWriterWords } from './core/board';
+import { keyHeadWords, newMapWords, sketchesDroppedWords, BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk, NO_MAPS_WRITER_LINE, noLayoutsWriterWords } from './core/board';
 import { Board, type CreateAttempt, type MapResult } from './work/board';
 import { openHolds } from './net/holds';
 import { backButton, backWords, button, clear, h, isPhone, typeName } from './ui/dom';
@@ -732,7 +732,7 @@ export class App {
     const az = button('A to Z', () => this.setSort('az'), { class: 'sort-az' });
     const most = button('Most maps', () => this.setSort('maps'), { class: 'sort-maps' });
     this.sortPresses = { az, most };
-    return h('div', { class: 'sort' }, h('span', { class: 'sort-label', id: 'sort-label' }, 'Sort all worlds'), h('div', { class: 'seg', role: 'group', 'aria-labelledby': 'sort-label' }, az, most));
+    return h('div', { class: 'sort' }, h('span', { class: 'sort-label', id: 'sort-label' }, this.session ? 'Sort all worlds' : 'Sort the public worlds'), h('div', { class: 'seg', role: 'group', 'aria-labelledby': 'sort-label' }, az, most));
   }
 
   /** A press on the sort: every section alike, kept in the address by replace. */
@@ -1081,6 +1081,9 @@ export class App {
     const input = h('input', { id: 'world-key', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true', placeholder: 'ow_r_… or ow_w_…' });
     const msg = h('p', { class: 'error', role: 'alert' });
     msg.hidden = true;
+    // What the form is doing (reading the key, checking the PIN): the ordinary status style, in a polite
+    // live region that stays in the page, so the line is read when it changes and never looks like a refusal.
+    const progress = h('div', { class: 'key-progress', 'aria-live': 'polite' });
     const show = button('Show', () => {
       const shown = input.type === 'password';
       input.type = shown ? 'text' : 'password';
@@ -1100,8 +1103,11 @@ export class App {
       h('div', { class: 'field' }, input, show, open),
       h('p', { class: 'hint' }, KEY_HINT),
       pinBox,
+      progress,
       msg);
+    /** A refusal (an alert), or nothing. Any line said ends the progress line. */
     const say = (text: string | null, extra?: Node) => {
+      clear(progress);
       clear(msg);
       msg.hidden = !text;
       if (pending) reveal();
@@ -1109,6 +1115,13 @@ export class App {
       msg.append(text);
       if (extra) msg.append(' ', extra);
       if (pending) reveal();
+    };
+    /** A progress line: the status style, said politely; it ends any refusal said before it. */
+    const working = (text: string) => {
+      clear(msg);
+      msg.hidden = true;
+      clear(progress);
+      progress.append(h('p', { class: 'progress' }, text));
     };
     /**
      * The PIN step in view: its field, its press and the line under it (an error included) inside the
@@ -1152,6 +1165,7 @@ export class App {
     };
     const finish = async (key: string, meta: OwWorldMeta, me: OwMe | null, kind: string, pin: string | null) => {
       closePin();
+      if (input.value.trim() === key) input.value = '';
       // A key pasted (another, or the same again) releases the world drawn now: anything unconfirmed is asked first.
       if (!(await this.askLeave())) return say(null);
       const want = addressWorld ?? this.writer.current().world;
@@ -1167,14 +1181,19 @@ export class App {
     };
     const submit = async () => {
       const key = input.value.trim();
-      input.value = '';
+      // The key stays in its field, masked, while it is read and while its PIN is asked (so it is
+      // never seen as lost); every other outcome clears it.
       if (input.type !== 'password') show.click();
       closePin();
+      const refuse = (text: string) => {
+        input.value = '';
+        say(text);
+      };
       const kind = detectKeyKind(key);
-      if (kind === 'legacy') return say('Keys of ten digits are not taken here. Make a world key on onlyworlds.com (it starts with ow_r_ or ow_w_) and paste that.');
-      if (kind === 'account') return say('This is an account token, not a world key. Paste a world key (it starts with ow_r_ or ow_w_).');
-      if (kind !== 'read' && kind !== 'write') return say('This does not look like a world key. A world key starts with ow_r_ or ow_w_.');
-      say('Reading the world with this key.');
+      if (kind === 'legacy') return refuse('Keys of ten digits are not taken here. Make a world key on onlyworlds.com (it starts with ow_r_ or ow_w_) and paste that.');
+      if (kind === 'account') return refuse('This is an account token, not a world key. Paste a world key (it starts with ow_r_ or ow_w_).');
+      if (kind !== 'read' && kind !== 'write') return refuse('This does not look like a world key. A world key starts with ow_r_ or ow_w_.');
+      working('Reading the world with this key.');
       const api = new Api({ world: null, key });
       let meta: OwWorldMeta;
       let me: OwMe | null = null;
@@ -1188,6 +1207,8 @@ export class App {
         }
       } catch (err) {
         const f = asFailure(err);
+        // A key typed over it meanwhile is the person's own: only the key read is cleared.
+        if (input.value.trim() === key) input.value = '';
         return say(f.status === 401 || f.status === 403 ? 'OnlyWorlds did not take this key.' : failureWords(f, 'world'));
       } finally {
         api.close();
@@ -1218,7 +1239,7 @@ export class App {
       const refused = this.refusedFor(p.key);
       if (refused.has(pin)) return say(PIN_WRONG_LINE);
       checking = true;
-      say('Checking the PIN.');
+      working('Checking the PIN.');
       try {
         await new WriteClient({ key: p.key, pin: null, queue: new ReadQueue() }).checkPin(pin);
       } catch (err) {
@@ -1244,6 +1265,8 @@ export class App {
     input.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
       e.preventDefault();
+      // While its PIN is asked, the key's press waits (Enter as much as the button).
+      if (open.disabled) return;
       void submit();
     });
     pinGo.addEventListener('click', () => void submitPin());
@@ -1416,7 +1439,7 @@ export class App {
   }
 
   private readerNote(ws: WorldState): HTMLElement | null {
-    if (ws.reader === 'key') return h('p', { class: 'note' }, ws.rung === 'owner' ? 'Read with your key, as the world’s owner.' : 'Read with your key, as this key reads it.');
+    if (ws.reader === 'key') return h('p', { class: 'note reader-note' }, keyHeadWords(this.keyMe, !!this.keyPin, ws.rung));
     if (ws.reader === 'account' && ws.account) return h('p', { class: 'note' }, ws.account.role === 'owner' ? 'Read with your sign-in, as the world’s owner.' : `Read with your sign-in, as ${roleWords(ws.account)}.`);
     return null;
   }
@@ -1466,15 +1489,18 @@ export class App {
 
   private worldHeading(ws: WorldState): HTMLElement {
     const name = h('h1', { class: 'world-name' }, ws.meta.name || 'A world with no name');
+    // Open with stands beside the heading, never inside it: the heading holds only the world's name.
+    const mark = h('div', { class: 'world-mark' });
+    const head = h('div', { class: 'world-title' }, name, mark);
     try {
-      mountWaymark(name, { world: { id: ws.id, name: ws.meta.name || 'World' }, reader: waymarkReader(ws), tool: 'mapper', phone: isPhone() });
+      mountWaymark(mark, { world: { id: ws.id, name: ws.meta.name || 'World' }, reader: waymarkReader(ws), tool: 'mapper', phone: isPhone() });
       // The globe alone says nothing to a person who does not know it: its name, "Open with", stands
       // beside it as text (the press's accessible name already, so it is not read twice).
-      name.querySelector('.ow-waymark__mark')?.append(h('span', { class: 'waymark-word', 'aria-hidden': 'true' }, 'Open with'));
+      mark.querySelector('.ow-waymark__mark')?.append(h('span', { class: 'waymark-word', 'aria-hidden': 'true' }, 'Open with'));
     } catch {
-      /* the name stands alone */
+      mark.remove();
     }
-    return name;
+    return head;
   }
 
   /**
@@ -1738,7 +1764,9 @@ export class App {
       });
       const ask = h('div', { class: 'pin-ask' }, askLabel, h('div', { class: 'field' }, askInput, askSave, askCancel), askError);
       ask.hidden = true;
-      const form = h('form', { class: 'new-map-form' }, h('label', { for: 'new-map-name' }, 'Name'), h('div', { class: 'field' }, input, make, cancel), msg, ask);
+      const what = h('p', { class: 'hint new-map-what', id: 'new-map-what' }, newMapWords(BOARD_SIZE));
+      input.setAttribute('aria-describedby', 'new-map-what');
+      const form = h('form', { class: 'new-map-form' }, h('label', { for: 'new-map-name' }, 'Name'), h('div', { class: 'field' }, input, make, cancel), what, msg, ask);
       let busy = false;
       /** Whose PIN is asked: this form's own create (nothing written yet), or the board's held act. */
       let asking: { own: true; attempt: CreateAttempt; name: string } | { own: false } | null = null;

@@ -280,6 +280,56 @@ describe('a promote cut short', () => {
   });
 });
 
+describe('Undo never names a Pin taken off', () => {
+  it('from the press on: its own place, and the links made from or to its element, leave Undo', async () => {
+    const { board, store, end, idle } = setup();
+    const pa = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    await idle();
+    const ph = board.place(MAP, { id: HARBOUR, type: 'location', name: 'the Harbour' }, 300, 300);
+    await idle();
+    const offer = offerSheet({ start: end(ADA), other: end(HARBOUR), rowOf: (id) => store.get(id), nameOf: () => null, busy: () => false }).groups[0].offers.find((o) => o.field === 'birthplace')!;
+    board.link(offer);
+    await idle();
+    expect(undoWords(board.undoTop!)).toBe('Undo linking Ada and the Harbour');
+    expect(board.takeOut(pa)).toBe(true);
+    // At the press, before the delete has landed: nothing on Undo names Ada.
+    expect(board.unconfirmed).toBe(true);
+    expect(board.undo.entries().map((e) => undoWords(e))).toEqual(['Undo placing the Harbour']);
+    await idle();
+    expect(store.has(pa)).toBe(false);
+    expect(undoWords(board.undoTop!)).toBe('Undo placing the Harbour');
+    expect(board.undoTop!.pin).toBe(ph);
+  });
+  it('a link to the other end goes too (the element taken off is the one the link names)', async () => {
+    const { board, store, end, idle } = setup();
+    board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    await idle();
+    const ph = board.place(MAP, { id: HARBOUR, type: 'location', name: 'the Harbour' }, 300, 300);
+    await idle();
+    const offer = offerSheet({ start: end(ADA), other: end(HARBOUR), rowOf: (id) => store.get(id), nameOf: () => null, busy: () => false }).groups[0].offers.find((o) => o.field === 'birthplace')!;
+    board.link(offer);
+    await idle();
+    board.takeOut(ph);
+    expect(board.undo.entries().map((e) => undoWords(e))).toEqual(['Undo placing Ada']);
+  });
+});
+
+describe('what the page keeps of a promote and of the type', () => {
+  it('a promote names its Pin and element for the page to select; a refused one names none', () => {
+    const { board } = setup();
+    const k = board.addSketch(MAP, 'Wren', 10, 10)!;
+    expect(board.promote(MAP, k.id, 'character', FRAME)).toBe(true);
+    expect(board.promoted?.pin).toBeTruthy();
+    expect(board.drafts.has(board.promoted!.pin)).toBe(true);
+    expect(board.promote(MAP, 'no-such-sketch', 'character', FRAME)).toBe(false);
+    expect(board.promoted).toBeNull();
+  });
+  it('the type last used is the world board’s, none at first', () => {
+    const { board } = setup();
+    expect(board.lastType).toBeNull();
+  });
+});
+
 describe('a line between two elements', () => {
   it('a single link set under If-Match on the seq at the choice, read back, then undone back to its old value', async () => {
     const { board, keel, store, end, idle } = setup();

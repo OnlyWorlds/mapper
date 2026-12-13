@@ -50,6 +50,11 @@ export const KIND_WORDS: Record<MapKind, string> = {
   layout3d: 'a layout · 3D',
 };
 
+/** A 3D layout's subtitle as it is drawn now: its words in 3D, "· flat" in place of "· 3D" when drawn flat. */
+export function kindWordsNow(words: string, threeD: boolean): string {
+  return threeD ? words : words.replace(/ · 3D$/, ' · flat');
+}
+
 /** The one kind every row of a part is, else null (no rows, or rows of more than one kind). */
 export function oneKind(rs: readonly Pick<MapReading, 'kind'>[]): MapKind | null {
   if (!rs.length) return null;

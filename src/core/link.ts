@@ -91,10 +91,21 @@ export function possessive(name: string): string {
   return `${name}’s`;
 }
 
-/** How an offer reads from the end that holds it: the phrase where phrases.json has one, else the label. */
-export function offerText(on: string, field: string): string {
-  const p = linkPhrase(on, field);
-  return p && p.from === 'phrases' ? p.out : fieldLabel(field);
+/**
+ * How an offer reads from the end that holds it: the phrase where phrases.json has one, else the
+ * field's label lowercased, so the phrases and the labels never mix cases in one list.
+ */
+export function offerText(on: string | null, field: string): string {
+  const p = on ? linkPhrase(on, field) : undefined;
+  return p && p.from === 'phrases' ? p.out : fieldLabel(field).toLowerCase();
+}
+
+/**
+ * One link as the Selected card says it, in the words Link to offers, read from the end that holds the
+ * field: "Drip Plaza: part of Puddleton", "Ada: rivals Ben".
+ */
+export function linkWords(holder: string, holderType: string | null, field: string, other: string): string {
+  return `${holder}: ${offerText(holderType, field)} ${other}`;
 }
 
 export interface SheetInput {

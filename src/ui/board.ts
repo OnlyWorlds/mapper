@@ -6,7 +6,7 @@
 // page's queue; an element already on this map says "On this map" and its press selects its Pin.
 import { ELEMENT_TYPES } from '@onlyworlds/sdk';
 import {
-  clampDrop, DELETE_SKETCH, EMPTY_BOARD_LINE, EMPTY_BOARD_TOUCH_LINE, LINK_TO, MAKE_ELEMENT, MAKE_RELATION, NEW_SKETCH, NO_NAME, ON_THIS_MAP, PLACE, PLACE_IT, placeSpot, SAVES_LINE, SKETCH_NOTE, SWAP, undoWords, type Sketch,
+  clampDrop, swapWords, DELETE_SKETCH, EMPTY_BOARD_LINE, EMPTY_BOARD_TOUCH_LINE, LINK_TO, MAKE_ELEMENT, MAKE_RELATION, NEW_SKETCH, NO_NAME, ON_THIS_MAP, PLACE, PLACE_IT, placeSpot, SAVES_LINE, SKETCH_NOTE, SWAP, undoWords, type Sketch,
 } from '../core/board';
 import { linkTargets, offerSheet, PROPOSED_WORDS, relationName, type End, type Offer } from '../core/link';
 import { str } from '../core/rows';
@@ -85,12 +85,13 @@ export class BoardPanel implements BoardHooks {
   private linking: { el: string; other: string | null; filter: string; offerFilter: string; swapped: boolean; relation: string | null } | null = null;
 
   constructor(private readonly o: BoardPanelOptions) {
-    // The first type with elements in it, else Character.
     const counted = (t: string) => {
       const n = o.counts?.[t];
       return typeof n === 'number' ? n : null;
     };
-    this.type = PLACEABLE.find((t) => (counted(t) ?? 0) > 0) ?? 'character';
+    // The type last used in this world (kept by the world's board while the page is open), else Character.
+    const last = o.board.lastType;
+    this.type = last && PLACEABLE.includes(last) ? last : 'character';
     this.typeSelect = h('select', { id: 'board-type', class: 'board-type' });
     // Types with elements first, then the ones keel counts at 0, each group in the standard's order.
     const order = [...PLACEABLE.filter((t) => counted(t) !== 0), ...PLACEABLE.filter((t) => counted(t) === 0)];
@@ -102,6 +103,7 @@ export class BoardPanel implements BoardHooks {
     }
     this.typeSelect.addEventListener('change', () => {
       this.type = this.typeSelect.value;
+      this.o.board.lastType = this.type;
       this.chosen = null;
       void this.load();
     });
@@ -245,6 +247,9 @@ export class BoardPanel implements BoardHooks {
         if (b.promote(this.o.mapId, id, t, s.frame)) {
           this.typeFilter = '';
           this.view?.selectSketch(null);
+          // The new element stays selected, its card open, so Link to is one press away.
+          const made = b.promoted;
+          if (made) this.view?.selectWhenDrawn(`pin:${made.pin}`);
         }
       }, { class: 'row type-row', 'data-type': t, 'data-keep': `type-${t}` });
       // The type's icon beside its name (drawing only: the name is what a screen reader reads).
@@ -364,7 +369,9 @@ export class BoardPanel implements BoardHooks {
       return box;
     }
     if (sheet.swap) {
-      box.append(h('p', {}, button(SWAP, () => {
+      // Which way the link runs: from the element that holds the field to the one it names.
+      const [from, to] = l.swapped ? [other, start] : [start, other];
+      box.append(h('p', { class: 'swap-row' }, h('span', { class: 'swap-dir' }, swapWords(from.name, to.name)), ' ', button(SWAP, () => {
         l.swapped = !l.swapped;
         this.view?.boardChanged();
       }, { class: 'quiet swap', 'data-keep': 'swap' })));

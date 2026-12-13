@@ -160,9 +160,13 @@ label { font-weight: 600; font-size: 0.95rem; }
 .tip { position: absolute; pointer-events: none; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 0.2rem 0.5rem; font-size: 0.85rem; max-width: 18rem; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15); }
 .lost { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--overlay); padding: 0.6rem 0.9rem; border-radius: 8px; border: 1px solid var(--border); }
 .readout { position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 80px); background: var(--overlay); border: 1px solid var(--border); border-radius: 6px; padding: 0.25rem 0.5rem; font: 12px/1.35 var(--mono); }
+/* A world's name and Open with beside it, in one row: the heading holds only the name. */
+.world-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.8rem; margin: 0.2rem 0 0.6rem; }
+.world-title .world-name { margin: 0; min-width: 0; }
+.world-mark { flex: none; display: flex; align-items: center; }
 .world-name { overflow-wrap: anywhere; }
 /* The globe after a world's name says what it does, in one word beside it, in the globe's own ink. */
-.world-name .ow-waymark__mark { align-items: center; gap: 0.3rem; }
+.world-mark .ow-waymark__mark { align-items: center; gap: 0.3rem; }
 .waymark-word { font-size: 0.85rem; font-weight: 400; line-height: 1.2; white-space: nowrap; }
 /* In light the brand's cyan is too faint on the ground (1.88:1): a darker cyan, and light tiles under it.
    Every globe takes it, the element card's too (which has no word beside it): its contrast matters more
@@ -240,7 +244,9 @@ button.quiet:focus-visible { border-color: transparent; color: var(--text); text
 .wc-maps.failure { color: var(--error); }
 .wc-fail:not(:has(.retry)) { margin: 0; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-.home .ways { margin: 2rem 0 0; padding: 1rem 0 0; max-width: 42rem; border-top: 1px solid var(--border); }
+/* The divider spans the card grid's width; the ways under it keep their reading width. */
+.home .ways { margin: 2rem 0 0; padding: 1rem 0 0; max-width: none; border-top: 1px solid var(--border); }
+.home .ways > * { max-width: 42rem; }
 .ways .field input, .key-form .field input { flex: 1 1 12rem; }
 .ways h2 { margin-top: 1.2rem; font-size: 1.05rem; }
 .ways h2:first-child { margin-top: 0; }
@@ -410,3 +416,30 @@ a.back-to { color: var(--text); text-decoration: none; }
 .leave-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
 .leave-presses { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.8rem; }
 .board-status .board-retry[hidden] { display: none; }
+
+/* The map's toggles (List, Elements, Show links) say when they are on: the sort's pressed look, the
+   house's one look for a chosen press, so the toolbar and the home's sort agree. */
+.tools button.toggle[aria-pressed="true"] { background: var(--surface-2); border-color: var(--muted); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); }
+
+/* Take off this map asked about: the question, then Take off in the danger colour and Cancel. */
+.take-off-ask { margin: 0.5rem 0; }
+.take-off-ask .take-off-q { margin: 0 0 0.3rem; }
+.take-off-ask .take-off-row { margin: 0; }
+
+/* Link to… for one type twice: which way the link runs, beside Swap. */
+.swap-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.6rem; }
+.swap-dir { overflow-wrap: anywhere; min-width: 0; }
+
+/* The List's sketch elements, after the placed ones. */
+.maplist h3.sketch-rows-h { font-size: 0.95rem; margin: 0.8rem 0 0.2rem; }
+
+/* The key form's progress line sits where its refusal would. */
+.key-progress .progress { margin: 0.4rem 0 0; }
+
+/* A phone: every press is sized for a finger, 44 px, on every page (the board already was). */
+@media (max-width: 640px) {
+  button, .ow-waymark__mark { min-height: 44px; }
+  button.quiet { min-height: 44px; padding-top: 0.5rem; padding-bottom: 0.5rem; }
+  .seg button { min-height: 44px; }
+  .zoom button { min-width: 44px; }
+}

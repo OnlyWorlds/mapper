@@ -471,7 +471,7 @@ for (const [vp, opts] of [
     check(`${vp} "How sign-in works" has a turn sign in its own ink that turns when it opens in place, and back when it shuts`, !!shut && shut.content !== 'none' && shut.w > 0 && shut.h > 0 && shut.colour === shut.ink && !shut.open && shut.turn === 'none' && opened.open && opened.turn !== 'none' && !shutAgain.open && shutAgain.turn === 'none', JSON.stringify({ shut, opened, shutAgain }));
     // The globe beside a world's name: its word, and its ink at 3:1 or more on the ground in both schemes.
     const globe = async () => page.evaluate(() => {
-      const m = document.querySelector('.world-name .ow-waymark__mark');
+      const m = document.querySelector('.world-title .ow-waymark__mark');
       if (!m) return null;
       const rgb = (t) => t.match(/[\d.]+/g).slice(0, 3).map(Number);
       const lum = (c) => { const v = c.map((x) => x / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
@@ -481,7 +481,7 @@ for (const [vp, opts] of [
       return { word: word && word.getClientRects().length ? word.textContent : null, name: m.getAttribute('aria-label'), colour: getComputedStyle(m).color, ratio: Math.round((100 * (Math.max(a, b) + 0.05)) / (Math.min(a, b) + 0.05)) / 100 };
     });
     await page.goto(`${site.url}/?world=${M}`);
-    await page.waitForSelector('.world-name .ow-waymark__mark');
+    await page.waitForSelector('.world-title .ow-waymark__mark');
     const light = await globe();
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.waitForTimeout(100);
@@ -493,7 +493,7 @@ for (const [vp, opts] of [
       let onGlobe = false;
       for (let i = 0; i < 8 && !onGlobe; i++) {
         await page.keyboard.press('Tab');
-        onGlobe = await page.evaluate(() => document.activeElement?.matches('.world-name .ow-waymark__mark') ?? false);
+        onGlobe = await page.evaluate(() => document.activeElement?.matches('.world-title .ow-waymark__mark') ?? false);
       }
       const ring = await page.evaluate(() => { const c = getComputedStyle(document.activeElement); return `${c.outlineStyle} ${c.outlineWidth} ${c.outlineColor}`; });
       check(`${vp} the globe takes the same 2 px teal focus outline as every press`, onGlobe && ring === 'solid 2px rgb(14, 116, 144)', ring);
@@ -616,7 +616,7 @@ for (const [vp, opts] of [
 
     // The lines button.
     await page.click('button:has-text("Show links")');
-    check(`${vp} the lines button shows the links`, (await mapper(() => window.__mapper.linesShown)) === true && (await page.textContent('.tools')).includes('Hide links'));
+    check(`${vp} the lines button shows the links, and says it is pressed`, (await mapper(() => window.__mapper.linesShown)) === true && (await page.getAttribute('button.lines-toggle', 'aria-pressed')) === 'true' && (await page.textContent('button.lines-toggle')) === 'Show links');
     await page.waitForTimeout(200);
     await snap('links-on');
 
@@ -1655,6 +1655,101 @@ for (const [vp, opts] of [
       await page.click('.map-row:has(.row-name:text-is("Sikelia"))');
       await complete();
     }
+  });
+
+  // closewalk. An outside reader's close walk: the home's sort and divider, a world's heading,
+  // the toolbar's pressed state, the card's link line, a phone's presses and the List's sheet, and a 3D
+  // layout's subtitle under Flat and 3D.
+  await section('closewalk', async () => {
+    await page.goto(`${site.url}/`);
+    await page.waitForSelector('.demos .world-card');
+    const sortLabel = await page.textContent('.sort-label');
+    check(`${vp} signed out, the sort says what it sorts`, sortLabel === 'Sort the public worlds', sortLabel);
+    if (!phone) {
+      const span = await mapper(() => {
+        const grid = document.querySelector('.demos ul.wgrid')?.getBoundingClientRect();
+        const ways = document.querySelector('.home .ways');
+        const r = ways?.getBoundingClientRect();
+        return grid && r ? { grid: [Math.round(grid.left), Math.round(grid.right)], ways: [Math.round(r.left), Math.round(r.right)], border: getComputedStyle(ways).borderTopWidth } : null;
+      });
+      check(`${vp} the divider above the ways in spans the card grid's width`, !!span && span.border === '1px' && Math.abs(span.ways[0] - span.grid[0]) <= 1 && Math.abs(span.ways[1] - span.grid[1]) <= 1, JSON.stringify(span));
+    }
+    // A phone: every press on the home and a read-only map is 44 px tall (the zoom presses 44 wide too).
+    const small = () => mapper(() => [...document.querySelectorAll('button, .ow-waymark__mark')]
+      .filter((b) => b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden')
+      .map((b) => ({ t: (b.textContent || b.getAttribute('aria-label') || '').trim().slice(0, 24), h: Math.round(b.getBoundingClientRect().height * 10) / 10, w: Math.round(b.getBoundingClientRect().width * 10) / 10, zoom: !!b.closest('.zoom') }))
+      .filter((b) => b.h < 43.5 || (b.zoom && b.w < 43.5)));
+    if (phone) {
+      const home = await small();
+      check(`${vp} every press on the home is 44 px tall on a phone`, home.length === 0, JSON.stringify(home.slice(0, 6)));
+    }
+    // A world's heading holds only its name; Open with stands beside it.
+    await page.goto(`${site.url}/?world=${M}`);
+    await page.waitForSelector('.map-row');
+    const heading = await mapper(() => {
+      const h1 = document.querySelector('h1.world-name');
+      const mark = document.querySelector('.world-title .ow-waymark__mark');
+      return { name: h1?.textContent ?? null, inside: !!h1?.querySelector('button, .ow-waymark'), beside: !!mark && !h1?.contains(mark) && h1?.parentElement === mark.closest('.world-title'), top: h1 && mark ? Math.round(Math.abs((h1.getBoundingClientRect().top + h1.getBoundingClientRect().bottom) / 2 - (mark.getBoundingClientRect().top + mark.getBoundingClientRect().bottom) / 2)) : null };
+    });
+    check(`${vp} the world's heading holds only its name, Open with beside it`, heading.name === 'Moppetopia' && !heading.inside && heading.beside, JSON.stringify(heading));
+    if (phone) {
+      const world = await small();
+      check(`${vp} every press on a world's page is 44 px tall on a phone`, world.length === 0, JSON.stringify(world.slice(0, 6)));
+    }
+    // A read-only picture map (Sikelia's island, many rows and links): the toolbar's toggles, the phone's
+    // presses, the List's sheet, the card's link line.
+    await page.goto(`${site.url}/?world=${S}&map=${S_BIG}`);
+    await complete();
+    if (phone) {
+      const map = await small();
+      check(`${vp} every press on a read-only map is 44 px tall on a phone (Back, List, Show links, +, -, Fit)`, map.length === 0, JSON.stringify(map.slice(0, 8)));
+    }
+    const look = (sel) => mapper((q) => { const b = document.querySelector(q); if (!b) return null; const c = getComputedStyle(b); return { pressed: b.getAttribute('aria-pressed'), bg: c.backgroundColor, edge: c.borderTopColor, shadow: c.boxShadow, text: b.textContent }; }, sel);
+    const listOff = await look('button.list-toggle');
+    await page.click('button.list-toggle');
+    const listOn = await look('button.list-toggle');
+    check(`${vp} List says it is pressed, and looks it (its fill and a line under), its word the same`, listOff?.pressed === 'false' && listOn?.pressed === 'true' && listOn.bg !== listOff.bg && listOff.shadow === 'none' && listOn.shadow !== 'none' && listOn.text === 'List', JSON.stringify({ listOff, listOn }));
+    const linesOff = await look('button.lines-toggle');
+    await page.click('button.lines-toggle');
+    const linesOn = await look('button.lines-toggle');
+    check(`${vp} Show links says it is pressed, and looks it, its word the same`, linesOff?.pressed === 'false' && linesOn?.pressed === 'true' && linesOn.bg !== linesOff.bg && linesOn.shadow !== 'none' && linesOn.text === 'Show links', JSON.stringify({ linesOff, linesOn }));
+    await snap('closewalk-toolbar-pressed');
+    // The List scrolled to its foot, then a row pressed: the Selected card starts at the sheet's top.
+    await mapper(() => { const p = document.querySelector('.panel'); p.scrollTop = p.scrollHeight; });
+    const before = await mapper(() => document.querySelector('.panel').scrollTop);
+    const rows = page.locator('.maplist .list-rows .row');
+    await rows.nth((await rows.count()) - 1).click();
+    await page.waitForSelector('.card:not([hidden]) .card-bar .close');
+    await page.waitForTimeout(150);
+    const sheet = await mapper(() => { const p = document.querySelector('.panel'); const c = document.querySelector('.card .card-bar .close').getBoundingClientRect(); const pr = p.getBoundingClientRect(); return { top: p.scrollTop, closeIn: c.top >= pr.top - 1 && c.bottom <= pr.bottom + 1 && c.top >= 0 }; });
+    check(`${vp} a row pressed in a scrolled List opens Selected at the sheet's top, Close in view`, before > 0 && sheet.top === 0 && sheet.closeIn, JSON.stringify({ before, ...sheet }));
+    await snap('closewalk-selected-from-scrolled-list');
+    // The card's link line: the words Link to offers, from the end that holds the field.
+    const said = await mapper(() => [...document.querySelectorAll('.card .block ul.rows li button')].map((b) => b.textContent));
+    let lines = said;
+    if (!lines.length) {
+      // The last row named no link: the first element in the List that has one.
+      const n = await rows.count();
+      for (let i = 0; i < n && !lines.length; i++) {
+        await page.locator('.maplist .list-rows .row').nth(i).click();
+        await page.waitForTimeout(60);
+        lines = await mapper(() => [...document.querySelectorAll('.card .block ul.rows li button')].map((b) => b.textContent));
+      }
+    }
+    check(`${vp} the card says each link as "Holder: phrase Other", never "names B as its"`, lines.length > 0 && lines.every((t) => /^[^:]+: [a-z]/.test(t) && !/ names .* as its /.test(t)), JSON.stringify(lines.slice(0, 4)));
+    await snap('closewalk-card-link-line');
+    // A 3D layout's subtitle follows Flat and 3D.
+    await page.goto(`${site.url}/?world=${M}&map=${M_LAYOUT}`);
+    await complete();
+    await page.waitForFunction(() => window.__mapper.view3d?.state === 'on', null, { timeout: 30_000 });
+    const k3 = await page.textContent('.bar .kind');
+    await page.click('button.view-toggle');
+    await page.waitForFunction(() => window.__mapper.view3d?.state !== 'on', null, { timeout: 10_000 });
+    const kFlat = await page.textContent('.bar .kind');
+    await page.click('button.view-toggle');
+    await page.waitForFunction(() => window.__mapper.view3d?.state === 'on', null, { timeout: 30_000 });
+    const kBack = await page.textContent('.bar .kind');
+    check(`${vp} a 3D layout's subtitle follows Flat and 3D`, k3 === 'a layout · 3D' && kFlat === 'a layout · flat' && kBack === 'a layout · 3D', JSON.stringify({ k3, kFlat, kBack }));
   });
 
   // 1, read last. The stalled body is said after its time limit, with Try again, and Try again reads.

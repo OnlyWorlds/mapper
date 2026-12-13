@@ -1,6 +1,6 @@
 import { linkFields } from '@onlyworlds/sdk';
 import { describe, expect, it } from 'vitest';
-import { busyWords, holdsLink, linePhrase, linkTargets, noneFor, offerSheet, relationListFor, relationPlan, type End, type SheetInput } from './link';
+import { busyWords, holdsLink, linePhrase, linkTargets, linkWords, noneFor, offerSheet, offerText, relationListFor, relationPlan, type End, type SheetInput } from './link';
 import type { Row } from './types';
 
 const ada: End = { id: 'a-ada', type: 'character', name: 'Ada' };
@@ -42,14 +42,38 @@ describe('the offer is linkFields exactly', () => {
     expect(s.groups.flatMap((g) => g.offers)).toHaveLength(9);
     expect(s.filter).toBe(true);
   });
-  it('each offer reads its phrase from its holder’s end, else its label, with the standard’s description', () => {
+  it('each offer reads its phrase from its holder’s end, else its label lowercased, with the standard’s description', () => {
     const s = offerSheet(input(ada, harbour));
     const birth = s.groups[0].offers.find((o) => o.field === 'birthplace')!;
     expect(birth.text).toBe('born at');
     expect(birth.description).toBeTruthy();
     const founders = s.groups[1].offers.find((o) => o.field === 'founders')!;
-    expect(founders.text).toBe('Founders');
+    expect(founders.text).toBe('founders');
     expect(founders.kind).toBe('multi_link');
+  });
+  it('one list never mixes cases: Location with Location reads all lowercase', () => {
+    const s = offerSheet(input(harbour, mill));
+    const texts = s.groups[0].offers.map((o) => o.text);
+    expect(texts).toEqual(['part of', 'rival', 'partner', 'extraction markets', 'industry markets']);
+    expect(texts.every((t) => t === t.toLowerCase())).toBe(true);
+  });
+});
+
+describe('the Selected card says a link as Link to offers it', () => {
+  it('from the end that holds the field: the phrase, else the label lowercased', () => {
+    expect(linkWords('Drip Plaza', 'location', 'parent_location', 'Puddleton')).toBe('Drip Plaza: part of Puddleton');
+    expect(linkWords('Ada', 'character', 'rivals', 'Ben')).toBe('Ada: rivals Ben');
+    expect(linkWords('Ada', 'character', 'birthplace', 'the Harbour')).toBe('Ada: born at the Harbour');
+  });
+  it('the same words as the offer for the same holder and field, never "names B as its"', () => {
+    for (const [type, field] of [['location', 'extraction_markets'], ['character', 'friends'], ['location', 'parent_location']]) {
+      const said = linkWords('A', type, field, 'B');
+      expect(said).toBe(`A: ${offerText(type, field)} B`);
+      expect(said).not.toMatch(/names|as its/);
+    }
+  });
+  it('a holder of no known type reads the label lowercased', () => {
+    expect(linkWords('A', null, 'parent_location', 'B')).toBe('A: parent location B');
   });
 });
 
