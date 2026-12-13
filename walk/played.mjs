@@ -24,7 +24,7 @@ import { boardLinkWalk } from './board-link.mjs';
 import { links3dWalk } from './links3d.mjs';
 import { look3dWalk } from './look3d.mjs';
 import { signinWalk } from './signin.mjs';
-import { keyOf, MOPPETOPIA as M, SIKELIA as S, M_MAP, M_SPACE, M_LAYOUT, S_BIG, S_LAYOUT, S_ELEMENT, M_ELEMENT, AT } from './worlds.mjs';
+import { keyOf, MOPPETOPIA as M, SIKELIA as S, M_MAP, M_MAP_NAMES, isMMapName, M_SPACE, M_LAYOUT, S_BIG, S_LAYOUT, S_ELEMENT, M_ELEMENT, AT } from './worlds.mjs';
 
 const which = process.argv[2] === 'firefox' ? 'firefox' : 'chromium';
 const engine = which === 'firefox' ? firefox : chromium;
@@ -550,13 +550,13 @@ for (const [vp, opts] of [
     await page.goto(`${site.url}/?world=${M}`);
     await page.waitForSelector('.map-row');
     const before = await page.evaluate(() => document.querySelectorAll('.map-row .row-meta')[0]?.textContent ?? '');
-    await page.locator('.map-row:has(.row-name:text-is("MoppetopiaMap"))').focus();
+    await page.locator(`button.map-row[data-map="${M_MAP}"]`).focus();
     await page.waitForFunction(() => document.querySelectorAll('.map-row .row-meta')[0]?.textContent.toLowerCase().includes(' pin'));
     slowMs = 0;
     const kept = await page.evaluate(() => ({ tag: document.activeElement?.tagName ?? null, name: document.activeElement?.querySelector('.row-name')?.textContent ?? null }));
-    check(`${vp} the list drawn again when the pin counts land keeps the keyboard on its row`, !before.toLowerCase().includes(' pin') && kept.tag === 'BUTTON' && kept.name === 'MoppetopiaMap', `${before} / ${JSON.stringify(kept)}`);
+    check(`${vp} the list drawn again when the pin counts land keeps the keyboard on its row`, !before.toLowerCase().includes(' pin') && kept.tag === 'BUTTON' && isMMapName(kept.name), `${before} / ${JSON.stringify(kept)}`);
     const rows = await page.$$eval('.map-row', (els) => els.map((e) => e.textContent));
-    check(`${vp} the Maps list`, rows.length === 3 && rows.some((r) => r.includes('MoppetopiaMap5 pins')) && !rows.some((r) => r.includes('a picture')) && rows.some((r) => r.includes('Moppetopia: layout170 pins')) && !rows.some((r) => r.includes('a layout')), JSON.stringify(rows));
+    check(`${vp} the Maps list`, rows.length === 3 && rows.some((r) => M_MAP_NAMES.some((n) => r.includes(`${n}5 pins`))) && !rows.some((r) => r.includes('a picture')) && rows.some((r) => r.includes('Moppetopia: layout170 pins')) && !rows.some((r) => r.includes('a layout')), JSON.stringify(rows));
     // Two parts, said apart: maps someone drew or pictured, layouts worked out from the links.
     const parts = await page.evaluate(() => {
       const part = (sel) => {
@@ -565,7 +565,7 @@ for (const [vp, opts] of [
       };
       return { maps: part('.maps-part'), layouts: part('.layouts-part') };
     });
-    check(`${vp} a world's page lists its Maps and its Layouts as two parts, each with its heading`, parts.maps?.head.startsWith('Maps') && parts.maps.words === 'Each map is drawn on a picture.' && parts.maps.rows.join('|') === 'Moppetopia Space Map|MoppetopiaMap'
+    check(`${vp} a world's page lists its Maps and its Layouts as two parts, each with its heading`, parts.maps?.head.startsWith('Maps') && parts.maps.words === 'Each map is drawn on a picture.' && parts.maps.rows.length === 2 && parts.maps.rows.includes('Moppetopia Space Map') && parts.maps.rows.some(isMMapName)
       && parts.layouts?.head.startsWith('Layouts') && parts.layouts.words === 'Each is laid out in 3D from the world’s links.' && parts.layouts.rows.join('|') === 'Moppetopia: layout', JSON.stringify(parts));
     const press3d = await page.evaluate(() => {
       const b = document.querySelector('button.links3d-press');
@@ -587,7 +587,7 @@ for (const [vp, opts] of [
   // 4. A pictured map, pressed: the address gains its map by a push.
   await section('4', async () => {
     const histBefore = await mapper(() => history.length);
-    await page.click('.map-row:has(.row-name:text-is("MoppetopiaMap"))');
+    await page.click(`button.map-row[data-map="${M_MAP}"]`);
     await complete();
     check(`${vp} pressing a map pushes &map`, (await where()).includes(`map=${M_MAP}`) && (await mapper(() => history.length)) === histBefore + 1);
     const sc = await mapper(() => window.__mapper.scene);
@@ -1064,7 +1064,7 @@ for (const [vp, opts] of [
     check(`${vp} another of its Maps is a press away`, (await where()).includes(`map=${M_LAYOUT}`));
     await page.goBack();
     await complete();
-    check(`${vp} Back returns to the element's first Map`, !(await where()).includes('map=') && (await page.textContent('.map-name')) === 'MoppetopiaMap');
+    check(`${vp} Back returns to the element's first Map`, !(await where()).includes('map=') && isMMapName(await page.textContent('.map-name')));
     // A camera gesture on the element view's first Map names that Map with its at, so a reload opens
     // the same Map whatever the tab held.
     {
@@ -1090,7 +1090,7 @@ for (const [vp, opts] of [
       await page.reload();
       await complete();
       const cam2 = await mapper(() => window.__mapper.camera);
-      check(`${vp} a gesture on the element view writes its Map with its at, and a reload keeps both`, ea.includes(`map=${M_MAP}`) && ea.includes('at=') && (await page.textContent('.map-name')) === 'MoppetopiaMap' && Math.abs(cam1.cx - cam2.cx) < 2 && Math.abs(cam1.cy - cam2.cy) < 2, `${ea} ${JSON.stringify([cam1, cam2])}`);
+      check(`${vp} a gesture on the element view writes its Map with its at, and a reload keeps both`, ea.includes(`map=${M_MAP}`) && ea.includes('at=') && isMMapName(await page.textContent('.map-name')) && Math.abs(cam1.cx - cam2.cx) < 2 && Math.abs(cam1.cy - cam2.cy) < 2, `${ea} ${JSON.stringify([cam1, cam2])}`);
     }
     // Without a type, the long way, said.
     await page.goto(`${site.url}/?world=${M}&element=${M_ELEMENT}`);

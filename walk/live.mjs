@@ -7,7 +7,7 @@
 // Screenshots go to .scratch/live/. Exits 1 on any failed check.
 import { chromium, firefox } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
-import { MOPPETOPIA as M, SIKELIA as S, M_MAP, S_BIG, M_ELEMENT } from './worlds.mjs';
+import { MOPPETOPIA as M, SIKELIA as S, M_MAP, M_MAP_NAMES, S_BIG, M_ELEMENT } from './worlds.mjs';
 
 const HOST = 'maps.onlyworlds.com';
 const BASE = `https://${HOST}`;
@@ -98,9 +98,9 @@ for (const [vp, opts] of [
     await page.waitForSelector('.map-row', { timeout: 120_000 });
     await page.waitForFunction(() => document.querySelectorAll('.map-row .row-meta')[0]?.textContent.includes(' pin'), null, { timeout: 120_000 });
     const rows = await page.$$eval('.map-row', (els) => els.map((e) => e.textContent));
-    check(`${tag} 2 Moppetopia's Maps list`, rows.length >= 3 && rows.some((r) => r.startsWith('MoppetopiaMap')), JSON.stringify(rows));
+    check(`${tag} 2 Moppetopia's Maps list`, rows.length >= 3 && rows.some((r) => M_MAP_NAMES.some((n) => r.startsWith(n))), JSON.stringify(rows));
     await snap('moppetopia-maps');
-    await page.click('.map-row:has(.row-name:text-is("MoppetopiaMap"))');
+    await page.click(`button.map-row[data-map="${M_MAP}"]`);
     await complete();
     await page.waitForFunction(() => window.__mapper.labels.length > 0, null, { timeout: 30_000 }).catch(() => {});
     await page.waitForTimeout(800);

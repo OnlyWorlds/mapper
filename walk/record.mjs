@@ -53,7 +53,7 @@ await step('Moppetopia list and its maps', async () => {
   await page.goto(`${site.url}/?world=${M}`);
   await page.waitForSelector('.map-row');
   await page.waitForFunction(() => !document.body.textContent.includes('Counting each map'));
-  await page.click(`text=MoppetopiaMap`);
+  await page.click(`button.map-row[data-map="${M_MAP}"]`);
   await complete();
   await page.click('button.back');
   await page.click(`text=Moppetopia: layout`);

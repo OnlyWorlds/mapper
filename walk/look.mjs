@@ -46,7 +46,7 @@ for (const [vp, opts] of process.env.LOOK === 'screens' ? [] : [
   await page.waitForSelector('.map-row');
   await page.waitForTimeout(1500);
   await snap('moppetopia-maps');
-  // By id: a map's name is the world's to change (MoppetopiaMap was renamed on the live world).
+  // By id: a map's name is the world's to change (Moppetopia's second map was renamed).
   for (const id of [M_MAP, M_SPACE, M_LAYOUT]) {
     const name = (await page.textContent(`button.map-row[data-map="${id}"] .row-name`))?.trim() ?? id;
     await page.click(`button.map-row[data-map="${id}"]`);
