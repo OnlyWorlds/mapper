@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  droppedWords, isSignedInWriter, KEY_REFUSED_LINE, keyWords, PIN_REQUIRED_LINE, signedInPerson,
+  droppedWords, endsSketchHold, namesSketch, isSignedInWriter, KEY_REFUSED_LINE, keyWords, PIN_REQUIRED_LINE, signedInPerson,
   clampDrop, clampMove, elementGoneWords, elsewhereWords, goneWords, isWriter, mapGoneWords, needsOwnPin, pinWallWords, refusalWords, leaveWords, stayDelta, formAsk, leftWords, placeSpot, roundXY, undoAllowed, UndoStack, UNDO_MAX, undoWords, withDrafts, mapNeedsPinWords, pinCancelledWords, PIN_ASK_LINE, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_WRONG_LINE, STAYS_LINE, visibleMiddle, noLayoutsWriterWords,
 } from './board';
 import type { Slice } from './slice';
@@ -263,5 +263,21 @@ describe('the Pins being saved, drawn over the slice', () => {
   });
   it('no drafts: the slice as it was', () => {
     expect(withDrafts(base, new WorldStore(), new Map())).toBe(base);
+  });
+});
+
+describe('a sketch element’s keys', () => {
+  it('Enter names it, but never the Enter that ends an input method’s composition', () => {
+    expect(namesSketch({ key: 'Enter' })).toBe(true);
+    expect(namesSketch({ key: 'Enter', isComposing: true })).toBe(false);
+    expect(namesSketch({ key: 'Enter', keyCode: 229 })).toBe(false);
+    expect(namesSketch({ key: 'a' })).toBe(false);
+  });
+  it('a just-made sketch’s hold on Backspace ends at any other press, not at a repeat or a modifier alone', () => {
+    expect(endsSketchHold({ key: 'a' })).toBe(true);
+    expect(endsSketchHold({ key: 'ArrowLeft' })).toBe(true);
+    expect(endsSketchHold({ key: 'Backspace' })).toBe(false);
+    expect(endsSketchHold({ key: 'a', repeat: true })).toBe(false);
+    for (const key of ['Shift', 'Control', 'Alt', 'Meta']) expect(endsSketchHold({ key })).toBe(false);
   });
 });

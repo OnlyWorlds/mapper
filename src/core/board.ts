@@ -430,6 +430,32 @@ export const SKETCH_NOTE = 'Sketch elements are kept until you leave this world.
 /** The name field of a sketch being made. */
 export const SKETCH_NAME_LABEL = 'Name the sketch element';
 
+/** A key as the board reads it (a KeyboardEvent's part). */
+export interface KeyRead {
+  key: string;
+  repeat?: boolean;
+  isComposing?: boolean;
+  keyCode?: number;
+}
+
+/**
+ * The name field's Enter makes the sketch, but never the Enter that ends an input method's
+ * composition (its text is half made): `isComposing`, or the 229 Safari sends for it.
+ */
+export function namesSketch(e: KeyRead): boolean {
+  return e.key === 'Enter' && !e.isComposing && e.keyCode !== 229;
+}
+
+const MODIFIERS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock']);
+
+/**
+ * A key that ends a just-made sketch's hold on Backspace: any other press, but not Backspace itself,
+ * a held key repeating, or a modifier pressed alone.
+ */
+export function endsSketchHold(e: KeyRead): boolean {
+  return e.key !== 'Backspace' && !e.repeat && !MODIFIERS.has(e.key);
+}
+
 const sketchesWere = (n: number) => (n === 1 ? '1 sketch element was dropped' : `${n} sketch elements were dropped`);
 
 /** Sketches dropped, said once: the Map is no longer a board, it is gone, or the person no longer builds this world. */

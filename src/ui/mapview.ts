@@ -26,7 +26,7 @@ import { readTheme, Renderer, type Theme } from '../view/render';
 import type { Surface3D } from '../view/three3d';
 import { backButton, button, clear, h, isPhone, typeName } from './dom';
 import { makeModes, SLOP, type ModeHost, type ModeName } from './modes';
-import { clampDrop, clampMove, ELEMENTS_TOGGLE, SKETCH_NAME_LABEL, STAYS_LINE, TAKE_OFF, TOUCH_GAP_PX, visibleMiddle, type Sketch } from '../core/board';
+import { clampDrop, clampMove, ELEMENTS_TOGGLE, endsSketchHold, namesSketch, SKETCH_NAME_LABEL, STAYS_LINE, TAKE_OFF, TOUCH_GAP_PX, visibleMiddle, type Sketch } from '../core/board';
 import { PIN_R } from '../view/render';
 
 /**
@@ -706,7 +706,7 @@ export class MapView implements ModeHost {
       this.canvas.focus({ preventScroll: true });
     };
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
+      if (namesSketch(e)) {
         e.preventDefault();
         finish(true);
       } else if (e.key === 'Escape') {
@@ -1229,7 +1229,7 @@ export class MapView implements ModeHost {
     on(window, 'keydown', (e: KeyboardEvent) => {
       const justMade = this.sketchJustMade;
       // (The Enter that made it reaches here too, from its name field: that one is not another press.)
-      if (e.key !== 'Backspace' && (e.target as HTMLElement | null)?.id !== 'sketch-name') this.sketchJustMade = null;
+      if (endsSketchHold(e) && (e.target as HTMLElement | null)?.id !== 'sketch-name') this.sketchJustMade = null;
       if (e.key === 'Escape' && !this.els.panel.hidden && document.activeElement !== this.canvas) this.clearSelection();
       if (!this.board || inTextField(document.activeElement)) return;
       if ((e.key === 'z' || e.key === 'Z') && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
