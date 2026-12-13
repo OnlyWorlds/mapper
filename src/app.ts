@@ -544,12 +544,16 @@ export class App {
 
   /**
    * The page is shown again. Back from the back/forward cache it holds a token it revoked, so it signs
-   * out, and, alive again, takes Sign out's road: the token's revoke once more (covering a hide that
-   * lost its own), then each key by its id (work/ending.ts).
+   * out: its token's revoke at once (covering a hide that lost its own, never waiting behind the
+   * waits), then, alive again, Sign out's road: the token once more, then each key by its id
+   * (work/ending.ts).
    */
   pageShown(persisted: boolean): void {
     this.leaving = false;
-    if (persisted && this.session) this.endSession(LEFT_LINE, true);
+    if (persisted && this.session) {
+      void revokeToken(this.session);
+      this.endSession(LEFT_LINE, true);
+    }
   }
 
   /**

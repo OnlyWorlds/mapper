@@ -455,8 +455,8 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
   // leave. A page that leaves sends its token's revoke alone: every key the sign-in made is bound to
   // the token, so keel takes it with it, even while another tab of the mapper is signed in as the same
   // person (an unbound key would pass to that tab's token). Played by a synthetic pagehide (the page
-  // stays, so every request is seen), then a pageshow from the back/forward cache, which signs out
-  // as Sign out does: the token's revoke once more, then the key by its id.
+  // stays, so every request is seen), then a pageshow from the back/forward cache, which revokes the
+  // token at once, then signs out as Sign out does: the token once more after its waits, then the key.
   if (!phone) await part('leave', async () => {
     const { keel, ctx, page, errors, asked } = await session({ account: 'own' });
     await signInTo(page, OWN_W);
@@ -479,9 +479,9 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
     await until(page, () => !window.__mapper?.signedIn, null, 10_000);
     await sleep(300);
-    for (let i = 0; i < 50 && keel.log.slice(t1).filter((e) => e.m === 'DELETE').length < 2; i++) await sleep(50);
+    for (let i = 0; i < 50 && keel.log.slice(t1).filter((e) => e.m === 'DELETE').length < 3; i++) await sleep(50);
     const shown = keel.log.slice(t1).filter((e) => e.m !== 'OPTIONS' && e.m !== 'GET').map((e) => `${e.m} ${e.path}`);
-    check(L('leave: back from the cache, the page signs out as Sign out does: its token once more, then the key by its id'), shown.join() === [`DELETE /account/tokens/${tid}`, `DELETE /account/worlds/${OWN_W}/keys/${key?.id}`].join() && (await page.evaluate(() => window.__mapper.signedIn)) === false, shown.join(', ') || 'nothing');
+    check(L('leave: back from the cache, the token’s revoke at once, then Sign out’s road: the token once more, then the key by its id'), shown.join() === [`DELETE /account/tokens/${tid}`, `DELETE /account/tokens/${tid}`, `DELETE /account/worlds/${OWN_W}/keys/${key?.id}`].join() && (await page.evaluate(() => window.__mapper.signedIn)) === false, shown.join(', ') || 'nothing');
     check(L('leave: no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close();
   });
