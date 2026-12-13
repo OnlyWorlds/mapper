@@ -131,9 +131,9 @@ const browser = await engine.launch().catch((e) => {
   process.exit(2);
 });
 const watchdog = setTimeout(() => {
-  console.error('played: watchdog, 1200 s');
+  console.error('played: watchdog, 2700 s');
   process.exit(2);
-}, 1_200_000);
+}, 2_700_000);
 const unplayed = [];
 const measures = {};
 
@@ -1737,6 +1737,9 @@ for (const [vp, opts] of [
       }
     }
     check(`${vp} the card says each link as "Holder: phrase Other", never "names B as its"`, lines.length > 0 && lines.every((t) => /^[^:]+: [a-z]/.test(t) && !/ names .* as its /.test(t)), JSON.stringify(lines.slice(0, 4)));
+    // A row of several links: each its own line (a line break), never joined by semicolons.
+    const rowLines = await mapper(() => [...document.querySelectorAll('.card .block ul.rows li button')].map((b) => ({ lines: [...b.querySelectorAll('.link-line')].map((l) => l.textContent), brs: b.querySelectorAll('br').length, semi: b.textContent.includes(';') })));
+    check(`${vp} a card row of several links puts each on its own line, no semicolons`, rowLines.length > 0 && rowLines.every((r) => !r.semi && r.lines.length >= 1 && r.brs === r.lines.length - 1 && r.lines.every((t) => /^[^:]+: [a-z]/.test(t))) && rowLines.some((r) => r.lines.length > 1), JSON.stringify(rowLines.filter((r) => r.lines.length > 1).slice(0, 2)));
     await snap('closewalk-card-link-line');
     // A 3D layout's subtitle follows Flat and 3D.
     await page.goto(`${site.url}/?world=${M}&map=${M_LAYOUT}`);

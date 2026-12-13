@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  keyHeadWords, newMapWords, offAskWords, SKETCH_ROW_WORDS, swapWords, TAKE_OFF_YES,
+  accountHeadWords, keyHeadWords, newMapWords, offAskWords, SKETCH_ROW_WORDS, swapWords, TAKE_OFF_YES,
   droppedWords, endsSketchHold, namesSketch, isSignedInWriter, KEY_REFUSED_LINE, keyWords, PIN_REQUIRED_LINE, signedInPerson,
   clampDrop, clampMove, elementGoneWords, elsewhereWords, goneWords, isWriter, mapGoneWords, needsOwnPin, pinWallWords, refusalWords, leaveWords, stayDelta, formAsk, leftWords, placeSpot, roundXY, undoAllowed, UndoStack, UNDO_MAX, undoWords, withDrafts, mapNeedsPinWords, pinCancelledWords, PIN_ASK_LINE, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_WRONG_LINE, STAYS_LINE, visibleMiddle, noLayoutsWriterWords,
 } from './board';
@@ -275,6 +275,12 @@ describe('the board’s words from a reader’s close walk', () => {
     expect(keyHeadWords({ scope: 'read', kind: 'owner', role: 'owner' }, false, 'owner')).toBe('Read with your key, as the world’s owner.');
     expect(keyHeadWords({ scope: 'write', kind: 'person', role: 'contributor' }, false, 'guest')).toBe('Read with your key, as this key reads it.');
     expect(keyHeadWords(null, false, 'guest')).toBe('Read with your key, as this key reads it.');
+  });
+  it('a signed-in writer says so; a reader keeps its line', () => {
+    expect(accountHeadWords({ role: 'owner' }, 'yours')).toBe('Signed in, as the world’s owner.');
+    expect(accountHeadWords({ role: 'member', member_role: 'co_builder' }, 'a member (co-builder)')).toBe('Signed in, as a co-builder.');
+    expect(accountHeadWords({ role: 'member', member_role: 'contributor' }, 'a member (contributor)')).toBe('Read with your sign-in, as a member (contributor).');
+    expect(accountHeadWords({ role: 'member' }, 'a member')).toBe('Read with your sign-in, as a member.');
   });
   it('(5) Take off asks once, naming what goes', () => {
     expect(offAskWords(['Ada'])).toBe('Take Ada off this map? This cannot be undone.');

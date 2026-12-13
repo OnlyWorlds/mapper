@@ -47,6 +47,16 @@ export function newMapWords(size: number): string {
   return `A plan ${size} by ${size}, with no picture.`;
 }
 
+/**
+ * The head of a world opened signed in: a sign-in whose role can place Pins says so ("Signed in, as
+ * the world's owner.", or a co-builder); any other member keeps the line that says it reads.
+ */
+export function accountHeadWords(w: AccountWho, readWords: string): string {
+  if (w.role === 'owner') return 'Signed in, as the world’s owner.';
+  if (w.member_role === 'co_builder') return 'Signed in, as a co-builder.';
+  return `Read with your sign-in, as ${readWords}.`;
+}
+
 /** A world on a signed-in account's list, as far as the board reads it. */
 export interface AccountWho {
   role?: unknown;

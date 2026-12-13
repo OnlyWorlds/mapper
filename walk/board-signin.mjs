@@ -351,6 +351,11 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     await page.click('.board-bar .pin-save');
     await settledPin(page);
     check(L('their PIN checked once by /me, and the Pin saved with it'), meCalls(keel).map((e) => e.pin).join() === CO_PIN && pinPosts(keel).map((e) => e.pin).join() === CO_PIN && pinsOf(keel, TEAM_W).length === 1);
+    // A sign-in that can place Pins says so in the world's head.
+    await page.click('button.back');
+    await page.waitForSelector('.world-page .reader-note', { timeout: 10_000 });
+    const coHead = (await page.textContent('.world-page .reader-note'))?.trim();
+    check(L('a co-builder’s sign-in says "Signed in, as a co-builder." in the world’s head'), coHead === 'Signed in, as a co-builder.', coHead);
     check(L('no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close();
   });
@@ -365,6 +370,8 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
       await page.click('button.back');
       await page.waitForSelector('.world-page', { timeout: 10_000 });
       check(L(`a ${who === 'con' ? 'contributor' : 'guest'} is offered no New map`), (await page.locator('.new-map-open').count()) === 0);
+      const rHead = (await page.textContent('.world-page .reader-note').catch(() => null))?.trim() ?? null;
+      check(L(`a ${who === 'con' ? 'contributor' : 'guest'} keeps the line that says it reads`), !!rHead && rHead.startsWith('Read with your sign-in, as a member'), rHead);
       await ctx.close();
     }
   });

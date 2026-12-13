@@ -31,7 +31,7 @@ import { Api, asFailure, ENDED_LINE, failureWords, ReadFailure, ReadQueue } from
 import { LostAnswer, WriteClient } from './net/write';
 import { Minter } from './work/mint';
 import { revokeAfter, revokeKeysWithoutToken, type Ending } from './work/ending';
-import { keyHeadWords, newMapWords, sketchesDroppedWords, BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk, NO_MAPS_WRITER_LINE, noLayoutsWriterWords } from './core/board';
+import { accountHeadWords, keyHeadWords, newMapWords, sketchesDroppedWords, BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk, NO_MAPS_WRITER_LINE, noLayoutsWriterWords } from './core/board';
 import { Board, type CreateAttempt, type MapResult } from './work/board';
 import { openHolds } from './net/holds';
 import { backButton, backWords, button, clear, h, isPhone, typeName } from './ui/dom';
@@ -1440,7 +1440,7 @@ export class App {
 
   private readerNote(ws: WorldState): HTMLElement | null {
     if (ws.reader === 'key') return h('p', { class: 'note reader-note' }, keyHeadWords(this.keyMe, !!this.keyPin, ws.rung));
-    if (ws.reader === 'account' && ws.account) return h('p', { class: 'note' }, ws.account.role === 'owner' ? 'Read with your sign-in, as the world’s owner.' : `Read with your sign-in, as ${roleWords(ws.account)}.`);
+    if (ws.reader === 'account' && ws.account) return h('p', { class: 'note reader-note' }, accountHeadWords(ws.account, roleWords(ws.account)));
     return null;
   }
 

@@ -507,7 +507,7 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     await page.click('.open-form button[type=submit]');
     await page.waitForSelector('.map-row');
     const mop = keel.calls.slice(n1).filter((c) => c.world === M);
-    check(`${L}: the demo world on the list, opened by its id, is read on the token as its owner`, mop.length > 0 && mop.every((c) => c.bearer === token) && (await page.textContent('main')).includes('Read with your sign-in, as the world’s owner.'), mop.map((c) => `${c.path} ${c.bearer ? 'token' : 'keyless'}`).join(', '));
+    check(`${L}: the demo world on the list, opened by its id, is read on the token as its owner`, mop.length > 0 && mop.every((c) => c.bearer === token) && (await page.textContent('main')).includes('Signed in, as the world’s owner.') && !(await page.textContent('main')).includes('Read with your sign-in'), mop.map((c) => `${c.path} ${c.bearer ? 'token' : 'keyless'}`).join(', '));
     await page.goBack();
     await page.waitForSelector(MINE_CARDS);
     const joinCard = page.locator(`.mine .world-card[data-world="${JOIN}"] a.wc-link`);

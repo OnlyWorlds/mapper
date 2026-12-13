@@ -1887,10 +1887,18 @@ export class MapView implements ModeHost {
       const rows = lines
         .map((l) => {
           const other = l.a === el ? l.b : l.a;
-          return { other, text: l.edges.map((e) => this.edgeWords(e)).join('; ') };
+          return { other, said: l.edges.map((e) => this.edgeWords(e)) };
         })
-        .sort((a, b) => byName(a.text, b.text));
-      for (const r of rows) ul.append(h('li', {}, button(r.text, () => this.selectElement(r.other, true))));
+        .sort((a, b) => byName(a.said.join('\n'), b.said.join('\n')));
+      // Each link its own line inside its row, never joined by semicolons.
+      for (const r of rows) {
+        const b = button('', () => this.selectElement(r.other, true), { class: 'link-row' });
+        r.said.forEach((t, i) => {
+          if (i) b.append(h('br'));
+          b.append(h('span', { class: 'link-line' }, t));
+        });
+        ul.append(h('li', {}, b));
+      }
       block.append(ul);
     } else if (this.scene?.complete && info.name && !this.hidden.has('line')) block.append(h('p', { class: 'note' }, 'No links to anything else on this map.'));
     else if (this.hidden.has('line') && lines.length === 0 && s.counts.lines === 0) {
