@@ -870,7 +870,9 @@ export class Board {
   /** Take back the last act that landed: a place deletes the Pin, a move moves it back. Its seq is ownSeq. */
   undoLast(): boolean {
     if (!this.canUndo) return false;
-    const e = this.undo.pop()!;
+    // The entry the label names, never another: the label and the act cannot part.
+    const e = this.undoTop!;
+    this.undo.remove(e);
     const pinId = e.pin;
     const own = this.ownSeq.get(pinId);
     const now = this.w.store.get(pinId);

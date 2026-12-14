@@ -293,6 +293,20 @@ describe('the board’s words from a reader’s close walk', () => {
     expect(swapWords('West Lighthouse', 'Crumblefields')).toBe('West Lighthouse → Crumblefields');
     expect(SKETCH_ROW_WORDS).toBe('Sketch element, not saved');
   });
+  it('UndoStack removes the very entry named, wherever it stands, and nothing else', () => {
+    const u = new UndoStack();
+    const a = { act: 'place' as const, pin: 'p1', name: 'Ada' };
+    const b = { act: 'place' as const, pin: 'p2', name: 'Ben' };
+    const c = { act: 'move' as const, pin: 'p1', name: 'Ada', from: { x: 1, y: 2 } };
+    u.push(a);
+    u.push(b);
+    u.push(c);
+    expect(u.remove(b)).toBe(true);
+    expect(u.entries()).toEqual([a, c]);
+    expect(u.remove(b)).toBe(false);
+    expect(u.remove({ ...a })).toBe(false);
+    expect(u.entries()).toEqual([a, c]);
+  });
   it('(5) UndoStack drops a link entry at either end, and only links', () => {
     const u = new UndoStack();
     u.push({ act: 'place', pin: 'p1', name: 'Ada' });

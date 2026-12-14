@@ -749,6 +749,7 @@ export class MapView implements ModeHost {
     this.sketchSelected = id;
     this.sketchJustMade = null;
     this.offAsk = null;
+    this.focusLinkTo = false;
     if (id) {
       this.selection.clear();
       this.many = [];
@@ -1280,6 +1281,14 @@ export class MapView implements ModeHost {
     on(this.root, 'pointerdown', () => {
       this.sketchJustMade = null;
     }, { capture: true });
+    // The keyboard moved by the person (a press anywhere, a focus they move) drops the pending focus
+    // to a just-made element's Link to: the page never takes the keyboard back from them.
+    on(window, 'pointerdown', () => {
+      this.focusLinkTo = false;
+    }, { capture: true });
+    on(window, 'focusin', (e: FocusEvent) => {
+      if (this.focusLinkTo && !(e.target as HTMLElement | null)?.classList?.contains('link-to')) this.focusLinkTo = false;
+    });
     on(window, 'keydown', (e: KeyboardEvent) => {
       const justMade = this.sketchJustMade;
       // (The Enter that made it reaches here too, from its name field: that one is not another press.)
@@ -1647,6 +1656,7 @@ export class MapView implements ModeHost {
     this.selection.clear();
     this.offAsk = null;
     this.selectOnDraw = null;
+    this.focusLinkTo = false;
     this.sketchSelected = null;
     this.many = [];
     this.peek = false;

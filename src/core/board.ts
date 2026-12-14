@@ -175,6 +175,14 @@ export class UndoStack {
     return this.list.pop() ?? null;
   }
 
+  /** This entry leaves the stack, wherever it stands (the one Undo's label named); whether it was there. */
+  remove(e: UndoEntry): boolean {
+    const i = this.list.lastIndexOf(e);
+    if (i < 0) return false;
+    this.list.splice(i, 1);
+    return true;
+  }
+
   /** Every entry for this Pin leaves the stack (taken out, refused, or changed elsewhere). */
   dropPin(pin: string): void {
     this.list = this.list.filter((e) => e.pin !== pin);

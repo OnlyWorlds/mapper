@@ -316,6 +316,27 @@ describe('Undo never names a Pin taken off', () => {
     await idle();
     expect(board.undo.entries().map((e) => undoWords(e))).toEqual(['Undo placing Ada']);
   });
+  it('undo acts on the entry Undo names: the label and the act never part', async () => {
+    const { board, keel, idle } = setup();
+    board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
+    await idle();
+    const ph = board.place(MAP, { id: HARBOUR, type: 'location', name: 'the Harbour' }, 300, 300);
+    await idle();
+    // A stand-in hidden entry above the named one (as one on its way off is): the act must take the named.
+    const named = board.undoTop!;
+    expect(undoWords(named)).toBe('Undo placing the Harbour');
+    const offing = (board as unknown as { offing: Set<string> }).offing;
+    const ghost = { act: 'place' as const, pin: 'pin-on-its-way-off', name: 'Ghost' };
+    board.undo.push(ghost);
+    offing.add(ghost.pin);
+    expect(board.undoTop).toBe(named);
+    expect(board.undoLast()).toBe(true);
+    await idle();
+    expect(keel.row(W, 'pin', ph)).toBeNull();
+    expect(board.undo.entries()).toContain(ghost);
+    expect(board.undo.entries()).not.toContain(named);
+    offing.delete(ghost.pin);
+  });
   it('a take off refused keeps its entries, named again by Undo', async () => {
     const { board, keel, store, end, idle } = setup();
     const pa = board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 100, 100);
