@@ -11,6 +11,7 @@ import { chromium, firefox } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { hostFor } from './host.mjs';
 import { playedKeel } from './keel.mjs';
+import { engineOwn, engineOwnError } from './engine-lines.mjs';
 
 const PROD = 'https://maps.onlyworlds.com';
 const CALLBACK = `${PROD}/signin/callback`;
@@ -69,9 +70,9 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     const page = await ctx.newPage();
     if (clock) await page.clock.install({ time: Date.now() });
     const errors = [];
-    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('pageerror', (e) => engineOwnError(which, e) || errors.push(String(e)));
     page.on('console', (m) => {
-      if (m.type() === 'error' && !/^Failed to load resource|CORS request did not succeed|net::ERR_FAILED/.test(m.text())) errors.push(m.text());
+      if (m.type() === 'error' && !engineOwn(which, m.text()) && !/^Failed to load resource|CORS request did not succeed|net::ERR_FAILED/.test(m.text())) errors.push(m.text());
     });
     const asked = { client: null, scope: undefined, tokens: [] };
     await ctx.route('https://www.onlyworlds.com/**', async (route) => {
@@ -192,7 +193,7 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     const key = keel.minted[0]?.key;
     check(L('two placed: one key made at the first change, every write on it, no PIN sent'), pinsOf(keel, OWN_W).length === 2 && mintsOf(keel).length === 1 && pinPosts(keel).every((e) => e.key === key && e.pin === null), `${pinsOf(keel, OWN_W).length} pins, ${mintsOf(keel).length} mints`);
     const mintBody = JSON.parse(mintsOf(keel)[0]?.body ?? '{}');
-    check(L('the mint asks a write key not kept past the token, named by the tool and the browser (never a secret or a person)'), mintBody.scope === 'write' && mintBody.keep === false && /^Maps, signed in on (Chrome|Firefox)$/.test(mintBody.name ?? '') && keel.minted[0]?.name === mintBody.name, mintsOf(keel)[0]?.body);
+    check(L('the mint asks a write key not kept past the token, named by the tool and the browser (never a secret or a person)'), mintBody.scope === 'write' && mintBody.keep === false && /^Maps, signed in on (Chrome|Firefox|Safari)$/.test(mintBody.name ?? '') && keel.minted[0]?.name === mintBody.name, mintsOf(keel)[0]?.body);
     check(L('no write goes on the token'), keel.log.filter((e) => e.m !== 'GET' && e.m !== 'OPTIONS' && e.bearer && !e.path.startsWith('/account/')).length === 0);
     if (!phone && ada) {
       await dragPin(page, { x: ada.x, y: ada.y }, { x: ada.x + 200, y: ada.y - 150 });

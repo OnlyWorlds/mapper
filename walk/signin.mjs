@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { fixtureCounts } from './fixture-counts.mjs';
 import { hostFor } from './host.mjs';
 import { keyOf, MOPPETOPIA as M, M_MAP } from './worlds.mjs';
+import { engineOwn, engineOwnError } from './engine-lines.mjs';
 
 const PROD = 'https://maps.onlyworlds.com';
 const CALLBACK = `${PROD}/signin/callback`;
@@ -151,11 +152,11 @@ export async function signinWalk({ browser, which, vp, opts, check, dist = 'dist
     const page = await ctx.newPage();
     const errors = [];
     const consoleText = [];
-    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('pageerror', (e) => engineOwnError(which, e) || errors.push(String(e)));
     page.on('console', (m) => {
       consoleText.push(m.text());
-      if (m.type() === 'error' && !/^Failed to load resource|CORS request did not succeed/.test(m.text())) errors.push(m.text());
-      if (/Content Security Policy|Content-Security-Policy/i.test(m.text())) errors.push(m.text());
+      if (m.type() === 'error' && !engineOwn(which, m.text()) && !/^Failed to load resource|CORS request did not succeed/.test(m.text())) errors.push(m.text());
+      if (/Content Security Policy|Content-Security-Policy/i.test(m.text()) && !engineOwn(which, m.text())) errors.push(m.text());
     });
     const keel = {
       tokens: new Map(), minted: 0, consent: false, consentShown: 0, authorized: 0, calls: [], challenge: '', code: '', worlds,

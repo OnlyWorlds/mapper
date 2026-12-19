@@ -9,6 +9,7 @@ import { chromium, firefox } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { playedKeel, routeKeel } from './keel.mjs';
 import { serve } from './serve.mjs';
+import { engineOwn, engineOwnError } from './engine-lines.mjs';
 
 const SAVES = 'Changes save to the world as you make them.';
 const EMPTY = 'Drag elements here from the list, or pick one and press Place.';
@@ -134,9 +135,9 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
     });
     const page = await ctx.newPage();
     const errors = [];
-    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('pageerror', (e) => engineOwnError(which, e) || errors.push(String(e)));
     page.on('console', (m) => {
-      if (m.type() === 'error' && !/^Failed to load resource|CORS request did not succeed|net::ERR_FAILED/.test(m.text())) errors.push(m.text());
+      if (m.type() === 'error' && !engineOwn(which, m.text()) && !/^Failed to load resource|CORS request did not succeed|net::ERR_FAILED/.test(m.text())) errors.push(m.text());
     });
     const snap = (name) => page.screenshot({ path: `.scratch/shots/board-${which}-${vp}-${String(++shotN).padStart(2, '0')}-${name}.png` }).catch(() => {});
     return { keel, ctx, page, errors, snap };

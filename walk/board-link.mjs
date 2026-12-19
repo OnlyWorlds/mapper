@@ -12,6 +12,7 @@ import { chromium, firefox } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { playedKeel, routeKeel } from './keel.mjs';
 import { serve } from './serve.mjs';
+import { engineOwn, engineOwnError } from './engine-lines.mjs';
 
 const SKETCH_NOTE = 'Sketch elements are kept until you leave this world. Make one an element to keep it.';
 const id = (n) => `0196c0a3-0000-7000-8000-${String(n).padStart(12, '0')}`;
@@ -73,9 +74,9 @@ export async function boardLinkWalk({ browser, which, vp, opts, check, base, onl
     const errors = [];
     const sent = [];
     page.on('request', (r) => sent.push(`${r.method()} ${r.url()} ${r.postData() ?? ''}`));
-    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('pageerror', (e) => engineOwnError(which, e) || errors.push(String(e)));
     page.on('console', (m) => {
-      if (m.type() === 'error' && !/^Failed to load resource|CORS request did not succeed|net::ERR_FAILED/.test(m.text())) errors.push(m.text());
+      if (m.type() === 'error' && !engineOwn(which, m.text()) && !/^Failed to load resource|CORS request did not succeed|net::ERR_FAILED/.test(m.text())) errors.push(m.text());
     });
     const snap = (name) => page.screenshot({ path: `.scratch/shots/board-link-${which}-${vp}-${String(++shotN).padStart(2, '0')}-${name}.png` }).catch(() => {});
     return { keel, ctx, page, errors, sent, snap };

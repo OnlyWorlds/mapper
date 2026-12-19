@@ -12,7 +12,7 @@
 //   npm run build && node walk/played.mjs [chromium|firefox]
 // Screenshots go to .scratch/shots/. Exits 1 on any failed check. MAPPER_DIST serves another build
 // (a control built from an older commit), MAPPER_PORT another port, SECTIONS=9,12 only those.
-import { chromium, firefox } from '@playwright/test';
+import { chromium, firefox, webkit } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { GROUP_COLORS } from '@onlyworlds/sdk';
 import { colourStats, decodePng } from './png.mjs';
@@ -25,9 +25,10 @@ import { links3dWalk } from './links3d.mjs';
 import { look3dWalk } from './look3d.mjs';
 import { signinWalk } from './signin.mjs';
 import { keyOf, MOPPETOPIA as M, SIKELIA as S, M_MAP, M_MAP_NAMES, isMMapName, M_SPACE, M_LAYOUT, S_BIG, S_LAYOUT, S_ELEMENT, M_ELEMENT, AT } from './worlds.mjs';
+import { engineOwn, engineOwnError } from './engine-lines.mjs';
 
-const which = process.argv[2] === 'firefox' ? 'firefox' : 'chromium';
-const engine = which === 'firefox' ? firefox : chromium;
+const which = ['firefox', 'webkit'].includes(process.argv[2]) ? process.argv[2] : 'chromium';
+const engine = { chromium, firefox, webkit }[which];
 const DIST = process.env.MAPPER_DIST ?? 'dist';
 const PORT = Number(process.env.MAPPER_PORT ?? 4187);
 /** SECTIONS=9,12 walks only those sections (each starts from an address). */
@@ -142,6 +143,8 @@ for (const [vp, opts] of [
   ['phone', { viewport: { width: 390, height: 844 }, hasTouch: true, deviceScaleFactor: 3, ...(which === 'chromium' ? { isMobile: true } : {}) }],
 ]) {
   const phone = vp === 'phone';
+  // Playwright's Windows WebKit takes no tap (a bare button's tap times out on a touch context): its phone is not walked.
+  if (phone && which === 'webkit') { console.log('webkit phone: skipped, this WebKit takes no tap'); continue; }
   const ctx = await browser.newContext(opts);
   // The picture's decodes: createImageBitmap calls by what they decode (a Blob or an image is the
   // full source; a bitmap is a copy made from a copy).
@@ -230,8 +233,8 @@ for (const [vp, opts] of [
 
   const page = await ctx.newPage();
   const errors = [];
-  page.on('console', (m) => m.type() === 'error' && !/^Failed to load resource|CORS request did not succeed/.test(m.text()) && errors.push(m.text()));
-  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => m.type() === 'error' && !engineOwn(which, m.text()) && !/^Failed to load resource|CORS request did not succeed/.test(m.text()) && errors.push(m.text()));
+  page.on('pageerror', (e) => engineOwnError(which, e) || errors.push(String(e)));
   let shot = 0;
   const snap = async (name) => page.screenshot({ path: `.scratch/shots/played-${which}-${vp}-${String(++shot).padStart(2, '0')}-${name}.png` });
   const complete = async () => {
@@ -1824,8 +1827,10 @@ for (const [vp, opts] of [
 }
 
 clearTimeout(watchdog);
-await browser.close();
-await site.close();
+// A close that never ends (Playwright's Windows WebKit, once in two runs) must not swallow the count below.
+const bounded = (p, what) => Promise.race([p, new Promise((r) => setTimeout(() => r(console.log(`${what} did not end in 20 s: left`)), 20_000).unref())]);
+await bounded(browser.close(), 'the browser');
+await bounded(site.close(), 'the server');
 check('every request was played', unplayed.length === 0, [...new Set(unplayed)].slice(0, 5).join(', '));
 if (measures.desk) console.log(`measure (${which}, desk 1440x900, played): ${measures.desk.text}`);
 console.log(`played ${which}: ${checks - fails.length} of ${checks} checks passed`);

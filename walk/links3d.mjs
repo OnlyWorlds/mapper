@@ -6,6 +6,7 @@
 import { chromium, firefox } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { serve } from './serve.mjs';
+import { engineOwn, engineOwnError } from './engine-lines.mjs';
 
 const UNSAVED = 'To keep a layout, save one in Atlas.';
 const KEPT_HERE = 'This device keeps the layout, so the next press draws it the same while the method stays the same, and places only what is new.';
@@ -176,11 +177,11 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
   const errors = [];
   /** The layout's own errors, kept for the console by the page on purpose (the bent Map's case). */
   const layoutErrors = [];
-  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('pageerror', (e) => engineOwnError(which, e) || errors.push(String(e)));
   page.on('console', (m) => {
     if (m.type() === 'error' && m.text().startsWith('by-links-3d: ')) layoutErrors.push(m.text());
-    else if (m.type() === 'error' && !/^Failed to load resource|CORS request did not succeed/.test(m.text())) errors.push(m.text());
-    if (/Content Security Policy|Content-Security-Policy/i.test(m.text())) errors.push(m.text());
+    else if (m.type() === 'error' && !engineOwn(which, m.text()) && !/^Failed to load resource|CORS request did not succeed/.test(m.text())) errors.push(m.text());
+    if (/Content Security Policy|Content-Security-Policy/i.test(m.text()) && !engineOwn(which, m.text())) errors.push(m.text());
   });
   const snap = (name) => page.screenshot({ path: `.scratch/shots/links3d-${which}-${vp}-${String(++shotN).padStart(2, '0')}-${name}.png` }).catch(() => {});
   const where = () => page.evaluate(() => location.search);

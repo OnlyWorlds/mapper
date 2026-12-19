@@ -16,6 +16,7 @@ import { chromium, firefox } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { decodePng } from './png.mjs';
 import { serve } from './serve.mjs';
+import { engineOwn, engineOwnError } from './engine-lines.mjs';
 
 const W = 'a3a3a3a3-a3a3-7a3a-8a3a-a3a3a3a3a3a3';
 const BW = 'a4a4a4a4-a4a4-7a4a-8a4a-a4a4a4a4a4a4';
@@ -215,8 +216,8 @@ async function lookWalk({ browser, which, tag, opts, check, base, phone = false,
   await ctx.route('https://www.onlyworlds.com/**', (route) => route.fulfill(answer(route.request().url())));
   const page = await ctx.newPage();
   const errors = [];
-  page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => m.type() === 'error' && !/^Failed to load resource|CORS request did not succeed|WebGL|GL_|context/i.test(m.text()) && errors.push(m.text()));
+  page.on('pageerror', (e) => engineOwnError(which, e) || errors.push(String(e)));
+  page.on('console', (m) => m.type() === 'error' && !engineOwn(which, m.text()) && !/^Failed to load resource|CORS request did not succeed|WebGL|GL_|context/i.test(m.text()) && errors.push(m.text()));
   const snap = (name) => page.screenshot({ path: `.scratch/shots/look3d-${which}-${tag}-${String(++shotN).padStart(2, '0')}-${name}.png` }).catch(() => {});
   const c = (label, ok, detail = '') => check(`${tag} look3d ${label}`, ok, detail);
   const press = async (x, y) => (phone ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
