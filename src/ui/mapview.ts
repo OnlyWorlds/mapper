@@ -1305,7 +1305,11 @@ export class MapView implements ModeHost {
         // selected it, never right after its own making, when a person still typing its name may
         // press it once more after Enter. Delete and its card's press always do.
         if (this.sketchSelected) {
-          if (e.key === 'Backspace' && justMade === this.sketchSelected) return;
+          // The hold takes the key, so a browser whose Backspace goes Back does not leave the map with it.
+          if (e.key === 'Backspace' && justMade === this.sketchSelected) {
+            e.preventDefault();
+            return;
+          }
           e.preventDefault();
           const id = this.sketchSelected;
           this.selectSketch(null);
