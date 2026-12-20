@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { placeLabels } from './labels';
+import { locationsFirst, placeLabels } from './labels';
 
 const measure = (t: string) => t.length * 7;
 const o = { w: 844, h: 390, max: 40, font: 12, gap: 8 };
@@ -100,5 +100,34 @@ describe('labels beside other points', () => {
     expect(placeLabels([a], measure, { ...o, dots: [own, close] })[0].side).not.toBe('right');
     const far = { ...close, sy: 214 };
     expect(placeLabels([a], measure, { ...o, dots: [own, far] })[0].side).toBe('right');
+  });
+});
+
+describe('a Location first in a tight cluster', () => {
+  const c = (anchor: string, sx: number, sy: number, location: boolean) => ({ anchor, text: anchor, sx, sy, location });
+  const isLoc = (x: { location: boolean }) => x.location;
+  it('moves a Location ahead of a higher ranked Pin standing by it, and no further', () => {
+    const order = [c('elders', 100, 100, false), c('far', 400, 300, false), c('town', 110, 105, true)];
+    expect(locationsFirst(order, isLoc, 18, 38).map((x) => x.anchor)).toEqual(['far', 'town', 'elders']);
+  });
+  it('leaves the order alone where the Location stands apart', () => {
+    const order = [c('elders', 100, 100, false), c('town', 140, 100, true)];
+    expect(locationsFirst(order, isLoc, 18, 38).map((x) => x.anchor)).toEqual(['elders', 'town']);
+  });
+  it('keeps a top name in place beside a Location ranked further down than a view shows', () => {
+    const order = [c('elders', 100, 100, false), ...Array.from({ length: 99 }, (_, k) => c(`p${k}`, 300 + k, 300, false)), c('town', 110, 105, true)];
+    expect(locationsFirst(order, isLoc, 18, 38)[0].anchor).toBe('elders');
+    expect(locationsFirst(order, isLoc, 18, 100)[0].anchor).toBe('p0');
+  });
+  it('leaves a Location already ahead where it is', () => {
+    const order = [c('town', 110, 105, true), c('elders', 100, 100, false)];
+    expect(locationsFirst(order, isLoc, 18, 38).map((x) => x.anchor)).toEqual(['town', 'elders']);
+  });
+  it("places the Location's name in the cluster, where its neighbour's took the only clear side before", () => {
+    const order = [c('Elders', 100, 100, false), c('Town', 110, 104, true)];
+    const dots = order.map((x) => ({ anchor: x.anchor, sx: x.sx, sy: x.sy, r: 4.5 }));
+    const opts = { w: 844, h: 390, max: 38, font: 12, gap: 8, dots };
+    expect(placeLabels(order, measure, opts).map((l) => l.anchor)).toContain('Elders');
+    expect(placeLabels(locationsFirst(order, isLoc, 18, 38), measure, opts)[0].anchor).toBe('Town');
   });
 });

@@ -101,6 +101,40 @@ function dotGrid(dots: readonly Dot[]): (rect: readonly number[], own: string, f
   };
 }
 
+/**
+ * The candidates in their order, except that where Pins stand within `within` pixels of each other and
+ * one of them is a Location, the Location's name is tried first: on a map the place is the name a reader
+ * looks for in a cluster. A name steps back only behind a Location at most `window` places below it (the
+ * names a view may show), so a Location ranked far down never sinks a top name out of reach. Each other
+ * candidate keeps its rank against everyone outside its cluster. Pass only the candidates in view.
+ */
+export function locationsFirst<T extends LabelCandidate>(cands: readonly T[], isLocation: (c: T) => boolean, within: number, window: number): T[] {
+  const key = cands.map((_, i) => i);
+  // The Locations in cells `within` wide: a candidate asks only the nine cells round it.
+  const cell = Math.max(1, within);
+  const locs = new Map<number, number[]>();
+  const at = (x: number, y: number) => Math.floor(x / cell) * STRIDE + Math.floor(y / cell);
+  cands.forEach((c, j) => {
+    if (!isLocation(c)) return;
+    const k = at(c.sx, c.sy);
+    const list = locs.get(k);
+    if (list) list.push(j);
+    else locs.set(k, [j]);
+  });
+  if (!locs.size) return [...cands];
+  cands.forEach((c, i) => {
+    if (isLocation(c)) return;
+    const cx = Math.floor(c.sx / cell), cy = Math.floor(c.sy / cell);
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++)
+        for (const j of locs.get((cx + dx) * STRIDE + cy + dy) ?? []) {
+          const d = cands[j];
+          if (j > i && j - i <= window && Math.hypot(d.sx - c.sx, d.sy - c.sy) <= within) key[i] = Math.max(key[i], j + 0.5);
+        }
+  });
+  return cands.map((c, i) => [c, key[i]] as const).sort((a, b) => a[1] - b[1]).map(([c]) => c);
+}
+
 export function placeLabels(cands: readonly LabelCandidate[], measure: (text: string) => number, o: PlaceOptions): Placed[] {
   const out: Placed[] = [];
   const half = o.font / 2 + 2;

@@ -17,7 +17,7 @@ import { pick3d } from '../core/hit3d';
 import { kindWordsNow, linesAlwaysOn, type MapReading } from '../core/kinds';
 import { linkWords } from '../core/link';
 import { ICON_AT, reach3d } from '../core/look3d';
-import { placeLabels, type Dot, type Placed } from '../core/labels';
+import { locationsFirst, placeLabels, type Dot, type LabelCandidate, type Placed } from '../core/labels';
 import { byName } from '../core/rows';
 import type { Scene } from '../core/scene';
 import type { ElementInfo, Item, ItemKind, LabelItem, LineItem, PinItem, Row, ZoneItem } from '../core/types';
@@ -102,6 +102,9 @@ interface Stats {
 
 /** How long a wheel, a key or a button waits with no further step before `at` is written. */
 const IDLE_MS = 300;
+/** Pins this near, centre to centre, stand a cluster: two radii, and a dot's width of ground between the rims. */
+const DOT_WIDTH = 2 * PIN_R;
+const CLUSTER_PX = DOT_WIDTH + DOT_WIDTH;
 
 /** How long the 3D view's code may take to arrive before the map stays flat and says so. */
 export const IMPORT_LIMIT_MS = 20_000;
@@ -1447,7 +1450,7 @@ export class MapView implements ModeHost {
       this.renderLabels3d();
       return;
     }
-    const cands = [];
+    let cands: (LabelCandidate & { location: boolean })[] = [];
     // Every drawn point at its drawn reach (a marked or pressed Pin's ring, a 3D icon, a sketch's rim),
     // so no name runs over a point that is not its own.
     const dots: Dot[] = [];
@@ -1484,11 +1487,19 @@ export class MapView implements ModeHost {
         // A near point is drawn wider than a dot: its name stands clear of it.
         if (sf.iconsOn) gap = Math.max(8, sf.drawnOf(a).r + 4);
       } else [sx, sy] = toScreen(this.camera!, this.view, a.x, a.y);
-      cands.push({ anchor: a.id, text: (it as LabelItem).text, sx, sy, gap });
+      cands.push({ anchor: a.id, text: (it as LabelItem).text, sx, sy, gap, location: a.elementType?.toLowerCase() === 'location' });
     }
+    const max = Math.min(40, Math.max(8, Math.floor((this.view.w * this.view.h) / 24000)));
+    // In a tight cluster the Location's name is tried first (Pins whose rims stand a dot's width apart or
+    // nearer), among the names in view and no more than a view's names down.
+    cands = locationsFirst(
+      cands.filter((c) => c.sx >= 0 && c.sy >= 0 && c.sx <= this.view.w && c.sy <= this.view.h),
+      (c) => c.location,
+      CLUSTER_PX,
+      max,
+    );
     // A selected Pin's name is placed first, so a pressed Pin keeps its name beside it whatever outranks it.
     if (this.selection.size) cands.sort((a, b) => Number(this.selection.has(b.anchor)) - Number(this.selection.has(a.anchor)));
-    const max = Math.min(40, Math.max(8, Math.floor((this.view.w * this.view.h) / 24000)));
     this.labels = placeLabels(cands, (t) => this.renderer.measure(t, this.theme), { w: this.view.w, h: this.view.h, max, font: 12, gap: 8, avoid: this.overBoxes(), dots, keep: this.selection });
     this.invalidate();
   }
