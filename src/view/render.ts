@@ -74,6 +74,16 @@ export interface ViewPass {
 }
 
 export const PIN_R = 4.5;
+/** The rings drawn over the Pins, radius and line width, and the reach of each (what a name keeps clear of). */
+const MARK_RING = { r: 11, w: 2 };
+const SELECT_RING = { r: 7.5, w: 2.5 };
+const SKETCH_RIM = { r: PIN_R + 1, w: 1.5 };
+const SKETCH_SELECTED_RING = { r: 8.5, w: 2.5 };
+const reach = (ring: { r: number; w: number }) => ring.r + ring.w / 2;
+export const MARK_RING_R = reach(MARK_RING);
+export const SELECT_RING_R = reach(SELECT_RING);
+export const SKETCH_R = reach(SKETCH_RIM);
+export const SKETCH_SELECTED_R = reach(SKETCH_SELECTED_RING);
 const NONE: ReadonlySet<string> = new Set();
 const NO_MOVES: ReadonlyMap<string, readonly [number, number]> = new Map();
 
@@ -326,13 +336,15 @@ export class Renderer {
         const a = scene.byId.get(l.anchor) as PinItem | undefined;
         if (!a) continue;
         const [sx, sy] = at(a);
-        const tx = l.side === 'right' ? sx + 8 : sx - 8;
-        ctx.textAlign = l.side === 'right' ? 'left' : 'right';
+        const beside = l.side === 'right' || l.side === 'left';
+        const tx = l.side === 'right' ? sx + 8 : l.side === 'left' ? sx - 8 : sx;
+        const ty = sy + (beside ? 0 : l.dy);
+        ctx.textAlign = l.side === 'right' ? 'left' : l.side === 'left' ? 'right' : 'center';
         ctx.strokeStyle = theme.halo;
         ctx.lineWidth = 3;
-        ctx.strokeText(l.text, tx, sy);
+        ctx.strokeText(l.text, tx, ty);
         ctx.fillStyle = v.hover === l.anchor || v.selection.has(l.anchor) ? theme.accent : theme.label;
-        ctx.fillText(l.text, tx, sy);
+        ctx.fillText(l.text, tx, ty);
       }
     }
 
@@ -384,23 +396,23 @@ export class Renderer {
       const on = sketchOn(k);
       if (!on) continue;
       ctx.beginPath();
-      ctx.arc(on[0], on[1], PIN_R + 1, 0, Math.PI * 2);
+      ctx.arc(on[0], on[1], SKETCH_RIM.r, 0, Math.PI * 2);
       ctx.setLineDash([2.5, 2]);
       ctx.strokeStyle = theme.label;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = SKETCH_RIM.w;
       ctx.stroke();
       ctx.setLineDash([]);
       if (v.sketchSelected === k.id) {
         ctx.beginPath();
-        ctx.arc(on[0], on[1], 8.5, 0, Math.PI * 2);
+        ctx.arc(on[0], on[1], SKETCH_SELECTED_RING.r, 0, Math.PI * 2);
         ctx.strokeStyle = theme.accent;
-        ctx.lineWidth = 2.5;
+        ctx.lineWidth = SKETCH_SELECTED_RING.w;
         ctx.stroke();
       }
     }
-    for (const id of v.marked) ring(scene.byId.get(id), theme.accent, 11, 2);
-    for (const id of v.selection) ring(scene.byId.get(id), theme.accent, 7.5, 2.5);
-    if (v.hover && !v.selection.has(v.hover)) ring(scene.byId.get(v.hover), theme.hover, 7.5, 2.5);
+    for (const id of v.marked) ring(scene.byId.get(id), theme.accent, MARK_RING.r, MARK_RING.w);
+    for (const id of v.selection) ring(scene.byId.get(id), theme.accent, SELECT_RING.r, SELECT_RING.w);
+    if (v.hover && !v.selection.has(v.hover)) ring(scene.byId.get(v.hover), theme.hover, SELECT_RING.r, SELECT_RING.w);
     this.lastDrawMs = performance.now() - t0;
   }
 

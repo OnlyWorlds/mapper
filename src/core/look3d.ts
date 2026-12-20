@@ -17,6 +17,22 @@ export const OPEN_GLOW = 1.55;
 export const NEAR_GLOW = 1.35;
 /** A dot's edge as a share of its point's radius: the shader draws it there and the press reads it there. */
 export const DOT_EDGE = 0.8;
+/** The ring drawn round every dot of the dots look, CSS pixels across (a name keeps clear of its rim). */
+export const RING_PX = 11.5;
+/** The rings over a selected and a marked Pin, CSS pixels across at the least (the icon look rings an icon wider). */
+export const SELECT_PX = 17;
+export const MARK_PX = 23;
+/** The icon look's mark: clear of the icon's edge by its gap, its line outside that. */
+export const MARK_GAP = 6;
+export const MARK_LINE = 2;
+/**
+ * How far a Pin's drawing reaches from its centre in 3D, CSS pixels (a name keeps clear of it): its ring
+ * in the dots look, its body or its mark in the icon look. `r` is the drawn radius (`drawn`'s).
+ */
+export function reach3d(icons: boolean, r: number, marked: boolean, selected: boolean): number {
+  if (icons) return marked ? Math.max(MARK_PX, 2 * (r + MARK_GAP + MARK_LINE)) / 2 : r;
+  return (marked ? MARK_PX : selected ? SELECT_PX : RING_PX) / 2;
+}
 
 /** A Pin's light: 0 none, 1 reached by a selected Pin's links, 2 selected. */
 export type Lit = 0 | 1 | 2;

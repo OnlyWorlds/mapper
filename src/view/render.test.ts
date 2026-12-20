@@ -49,7 +49,7 @@ describe('the flat surface draws every name under every Pin', () => {
   it('names over neighbouring Pins, the selected one red: every dot after every name, the selection ring too', () => {
     // Three Pins close together at the board's fit: each name runs over its neighbours' dots.
     const pins = [pin('a', 500, 500), pin('b', 520, 500), pin('c', 540, 500)];
-    const labels: Placed[] = pins.map((p) => ({ anchor: p.id, text: `Name of ${p.pin}`, side: 'right', rect: [0, 0, 0, 0] }));
+    const labels: Placed[] = pins.map((p) => ({ anchor: p.id, text: `Name of ${p.pin}`, side: 'right', dy: 0, rect: [0, 0, 0, 0] }));
     const { calls, canvas } = recording();
     const r = new Renderer(canvas);
     r.setScene(scene(pins));
@@ -66,7 +66,7 @@ describe('the flat surface draws every name under every Pin', () => {
 
   it('a Pin being saved, drawn hollow, is over every name as well', () => {
     const pins = [pin('a', 500, 500), pin('b', 520, 500)];
-    const labels: Placed[] = pins.map((p) => ({ anchor: p.id, text: p.pin, side: 'right', rect: [0, 0, 0, 0] }));
+    const labels: Placed[] = pins.map((p) => ({ anchor: p.id, text: p.pin, side: 'right', dy: 0, rect: [0, 0, 0, 0] }));
     const { calls, canvas } = recording();
     const r = new Renderer(canvas);
     r.setScene(scene(pins));

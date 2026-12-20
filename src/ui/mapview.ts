@@ -16,19 +16,18 @@ import { LAYOUT_METHOD } from '../core/links3d';
 import { pick3d } from '../core/hit3d';
 import { kindWordsNow, linesAlwaysOn, type MapReading } from '../core/kinds';
 import { linkWords } from '../core/link';
-import { ICON_AT } from '../core/look3d';
-import { placeLabels, type Placed } from '../core/labels';
+import { ICON_AT, reach3d } from '../core/look3d';
+import { placeLabels, type Dot, type Placed } from '../core/labels';
 import { byName } from '../core/rows';
 import type { Scene } from '../core/scene';
 import type { ElementInfo, Item, ItemKind, LabelItem, LineItem, PinItem, Row, ZoneItem } from '../core/types';
 import { countsLine, elementsLine, nameWords, outLine, partialCountsLine, plural, type ReadSoFar } from '../core/words';
 import { Picture } from '../view/picture';
-import { readTheme, Renderer, type Theme } from '../view/render';
+import { MARK_RING_R, PIN_R, readTheme, Renderer, SELECT_RING_R, SKETCH_R, SKETCH_SELECTED_R, type Theme } from '../view/render';
 import type { Surface3D } from '../view/three3d';
 import { backButton, button, clear, h, isPhone, typeName } from './dom';
 import { makeModes, SLOP, type ModeHost, type ModeName } from './modes';
 import { clampDrop, clampMove, ELEMENTS_TOGGLE, endsSketchHold, namesSketch, offAskWords, SKETCH_NAME_LABEL, SKETCH_ROW_WORDS, STAYS_LINE, TAKE_OFF, TAKE_OFF_YES, TOUCH_GAP_PX, visibleMiddle, type Sketch } from '../core/board';
-import { PIN_R } from '../view/render';
 
 /**
  * A board on this Map (a plan, for a writer): the view's side of it. The writes are the board's
@@ -1449,6 +1448,29 @@ export class MapView implements ModeHost {
       return;
     }
     const cands = [];
+    // Every drawn point at its drawn reach (a marked or pressed Pin's ring, a 3D icon, a sketch's rim),
+    // so no name runs over a point that is not its own.
+    const dots: Dot[] = [];
+    const off = (p: readonly number[], r: number) => p[0] < -r || p[1] < -r || p[0] > this.view.w + r || p[1] > this.view.h + r;
+    if (!this.hidden.has('pin')) {
+      for (const it of s.items) {
+        if (it.kind !== 'pin') continue;
+        const p = sf ? sf.project(it.x, it.y, it.z) : toScreen(this.camera!, this.view, it.x, it.y);
+        if (!p) continue;
+        const marked = this.marked.has(it.id);
+        const selected = this.selection.has(it.id);
+        const r = sf ? reach3d(sf.iconsOn, sf.iconsOn ? sf.drawnOf(it).r : 0, marked, selected) : marked ? MARK_RING_R : selected ? SELECT_RING_R : PIN_R;
+        if (off(p, r + 1)) continue;
+        dots.push({ anchor: it.id, sx: p[0], sy: p[1], r, firm: marked || selected });
+      }
+    }
+    if (!sf && this.camera) {
+      for (const k of this.sketchList()) {
+        const p = toScreen(this.camera, this.view, k.x, k.y);
+        const r = this.sketchSelected === k.id ? SKETCH_SELECTED_R : SKETCH_R;
+        if (!off(p, r + 1)) dots.push({ anchor: `sketch:${k.id}`, sx: p[0], sy: p[1], r });
+      }
+    }
     for (const it of s.items) {
       if (it.kind !== 'label') continue;
       const a = s.byId.get((it as LabelItem).anchor) as PinItem | undefined;
@@ -1467,7 +1489,7 @@ export class MapView implements ModeHost {
     // A selected Pin's name is placed first, so a pressed Pin keeps its name beside it whatever outranks it.
     if (this.selection.size) cands.sort((a, b) => Number(this.selection.has(b.anchor)) - Number(this.selection.has(a.anchor)));
     const max = Math.min(40, Math.max(8, Math.floor((this.view.w * this.view.h) / 24000)));
-    this.labels = placeLabels(cands, (t) => this.renderer.measure(t, this.theme), { w: this.view.w, h: this.view.h, max, font: 12, gap: 8, avoid: this.overBoxes() });
+    this.labels = placeLabels(cands, (t) => this.renderer.measure(t, this.theme), { w: this.view.w, h: this.view.h, max, font: 12, gap: 8, avoid: this.overBoxes(), dots, keep: this.selection });
     this.invalidate();
   }
 

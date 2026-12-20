@@ -39,7 +39,7 @@ import { GROUP_COLORS, type ElementGroup } from '@onlyworlds/sdk';
 import type { View } from '../core/camera';
 import { focusOf } from '../core/focus';
 import { clipToNear, type Projector } from '../core/hit3d';
-import { drawn, ICON_AT, NEAR_SCALE, OPEN_SCALE, type Drawn, type Lit } from '../core/look3d';
+import { drawn, ICON_AT, MARK_GAP, MARK_LINE, MARK_PX, NEAR_SCALE, OPEN_SCALE, RING_PX, SELECT_PX, type Drawn, type Lit } from '../core/look3d';
 import { toneLook } from '../core/tones';
 import type { Scene } from '../core/scene';
 import type { ItemKind, LineItem, PinItem, ZoneItem } from '../core/types';
@@ -69,13 +69,10 @@ export interface Frame3D {
 }
 
 const PIN_PX = 9;
-const RING_PX = 11.5;
 /** Up to this many link lines draw at the theme's full strength; past it each fades by the square root of the count. */
 const LINE_FADE_AT = 8;
-const SELECT_PX = 17;
 /** While a Pin is selected, the points it does not link to draw at this strength (its lines alone show). */
 const FOCUS_DIM = 0.16;
-const MARK_PX = 23;
 const FOV = 45;
 
 /** A round mark as a texture: a disc, or a ring of the given width (as a share of the radius). */
@@ -678,7 +675,7 @@ export class Surface3D implements Projector {
       // The icon look: a selected Pin's light is its glow and its whitened rim; the mark and the hover
       // ring the point as it is drawn now, clear of its edge.
       const rings: Ring[] = [];
-      this.ringsOf(pass.marked, scene, pass, pass.theme.accent, MARK_PX, 6, 2, rings);
+      this.ringsOf(pass.marked, scene, pass, pass.theme.accent, MARK_PX, MARK_GAP, MARK_LINE, rings);
       this.ringsOf(hov, scene, pass, pass.theme.hover, SELECT_PX, 3, 2.5, rings);
       if (rings.length) add(this.ringPoints(rings));
     } else {
