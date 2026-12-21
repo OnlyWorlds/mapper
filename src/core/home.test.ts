@@ -150,8 +150,8 @@ describe('a world on the account’s list', () => {
 });
 
 describe('the demo worlds built into the page', () => {
-  it('are three public worlds, each with its counts and a cover the media host can make small', () => {
-    expect(DEMOS.map((d) => d.name.split(':')[0])).toEqual(['Moppetopia', 'Sikelia', 'Blood Meridian']);
+  it('are two public worlds, each with its counts and a cover the media host can make small', () => {
+    expect(DEMOS.map((d) => d.name.split(':')[0])).toEqual(['Moppetopia', 'Sikelia']);
     for (const d of DEMOS) {
       expect(isId(d.id)).toBe(true);
       expect(Number.isInteger(d.maps) && Number.isInteger(d.layouts) && d.maps + d.layouts > 0).toBe(true);

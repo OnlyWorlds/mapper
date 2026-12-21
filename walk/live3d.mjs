@@ -1,5 +1,5 @@
 // The live 3D read: the FLOWN page at https://maps.onlyworlds.com/ against the real OnlyWorlds,
-// keyless, read only. The three demo worlds' layouts open in 3D at a desk and on a touch phone, with
+// keyless, read only. The two demo worlds' layouts open in 3D at a desk and on a touch phone, with
 // their ground drawn and a Pin that answers a press; the 3D code blocked on the flown host draws flat
 // with its line; the page's first script holds no three.js and the 3D chunk does.
 //   node walk/live3d.mjs [chromium|firefox]
@@ -11,8 +11,6 @@ import { MOPPETOPIA as M, SIKELIA as S, M_LAYOUT, S_LAYOUT } from './worlds.mjs'
 
 const HOST = 'maps.onlyworlds.com';
 const BASE = process.env.LIVE_BASE ?? `https://${HOST}`;
-const BLOOD_MERIDIAN = '721d154b-43f3-4cc1-b7b4-7ea2b83c401e';
-const B_LAYOUT = '01a1ccc5-cd05-7983-82ab-970256e9ecdc';
 const which = process.argv[2] === 'firefox' ? 'firefox' : 'chromium';
 const IP = process.env.LIVE_IP;
 mkdirSync('.scratch/live', { recursive: true });
@@ -60,11 +58,11 @@ for (const [vp, opts] of [
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  for (const [name, world, map] of [['Moppetopia', M, M_LAYOUT], ['Sikelia', S, S_LAYOUT], ['Blood Meridian', BLOOD_MERIDIAN, B_LAYOUT]]) {
+  for (const [name, world, map] of [['Moppetopia', M, M_LAYOUT], ['Sikelia', S, S_LAYOUT]]) {
     await page.goto(`${BASE}/?world=${world}&map=${map}`);
     const on = await page.waitForFunction(() => window.__mapper?.view3d?.state === 'on', null, { timeout: 60_000 }).then(() => true, () => false);
     await page.waitForFunction(() => window.__mapper.scene?.complete, null, { timeout: 120_000 }).catch(() => {});
-    // A ground with no picture (Blood Meridian's) draws its Zones only, and the page says so, in About
+    // A ground with no picture draws its Zones only, and the page says so, in About
     // under the List (drawn once the List is open).
     await page.click('.bar button[aria-controls="panel"]');
     const bare = ((await page.locator('.maplist .about').textContent({ timeout: 5_000 }).catch(() => '')) ?? '').includes('It has no picture');

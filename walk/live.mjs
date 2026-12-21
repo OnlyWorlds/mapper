@@ -11,7 +11,6 @@ import { MOPPETOPIA as M, SIKELIA as S, M_MAP, M_MAP_NAMES, S_BIG, M_ELEMENT } f
 
 const HOST = 'maps.onlyworlds.com';
 const BASE = `https://${HOST}`;
-const BLOOD_MERIDIAN = '721d154b-43f3-4cc1-b7b4-7ea2b83c401e'; // public, keyless: 1,218 elements across 22 types
 const which = process.argv[2] === 'firefox' ? 'firefox' : 'chromium';
 const engine = which === 'firefox' ? firefox : chromium;
 const IP = process.env.LIVE_IP;
@@ -167,21 +166,6 @@ for (const [vp, opts] of [
     check(`${tag} 3 Sikelia: layout is drawn`, sl.complete && sl.counts.pins > 0, JSON.stringify({ counts: sl.counts, kinds: sl.kinds, out: sl.out }));
     console.log(`${tag} 3 the layout states: ${lsaid}`);
     await snap('sikelia-layout');
-  });
-
-  // 4. Blood Meridian opens and lists its maps.
-  await section('4 blood meridian', async () => {
-    await go(`?world=${BLOOD_MERIDIAN}`);
-    // Timer polling, not the default rAF one: Firefox's rAF can idle after a heavy canvas map, and the
-    // selector wait then never fires on a page that is already there (seen twice, runs 1 and 2).
-    const t0 = Date.now();
-    await page.waitForFunction(() => document.querySelector('.map-row, .intro .note, .failure, .error'), null, { timeout: 120_000, polling: 250 });
-    console.log(`${tag} 4 the world list appeared after ${Date.now() - t0} ms`);
-    await page.waitForTimeout(2500);
-    const rows = await page.$$eval('.map-row', (els) => els.map((e) => e.textContent));
-    const head = (await page.textContent('.intro')).replace(/\s+/g, ' ').slice(0, 300);
-    check(`${tag} 4 Blood Meridian opens and lists its maps`, rows.length > 0, `${rows.length} rows ${JSON.stringify(rows.slice(0, 6))} | ${head}`);
-    await snap('blood-meridian');
   });
 
   // 5. The element address the Waymark row will use.

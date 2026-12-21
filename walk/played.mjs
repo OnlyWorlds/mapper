@@ -274,42 +274,30 @@ for (const [vp, opts] of [
   // land on another origin). Waits take the old rows too, so a control build fails each check, not the section.
   await section('home', async () => {
     const n0 = sent.length;
-    const BM = 'Blood Meridian: the scalp country, 1849-50';
-    const AZ = `${BM}|Moppetopia|Sikelia`;
-    const MOST = `Sikelia|${BM}|Moppetopia`;
+    const AZ = 'Moppetopia|Sikelia';
+    const MOST = 'Sikelia|Moppetopia';
     await page.goto(`${site.url}/`);
     await page.waitForSelector('.demos .world-card, .demos .world-row');
     await page.waitForTimeout(300);
     // A card's name keeps a year range whole with a non-breaking hyphen (U+2011): read back as a plain one.
     const names = (pg = page) => pg.locator('.demos .wc-name').allTextContents().then((n) => n.join('|').replace(/\u2011/g, '-'));
-    check(`${vp} the home shows the three demo worlds as a grid of world cards, A to Z`, (await names()) === AZ && (await page.locator('.demos ul.wgrid > li.world-card').count()) === 3, await names());
+    check(`${vp} the home shows the two demo worlds as a grid of world cards, A to Z`, (await names()) === AZ && (await page.locator('.demos ul.wgrid > li.world-card').count()) === 2, await names());
     check(`${vp} no map cards on the home: no strip of maps, no "All N maps"`, (await page.locator('.map-card, .cards').count()) === 0 && !(await page.textContent('main')).includes(`All ${S_MAPS} maps`));
     check(`${vp} the stranger's home reads nothing from OnlyWorlds`, sent.length === n0, sent.slice(n0).join(', '));
-    check(`${vp} each demo world's card is one link into its page`, (await page.locator('.demos .world-card a.wc-link').count()) === 3
+    check(`${vp} each demo world's card is one link into its page`, (await page.locator('.demos .world-card a.wc-link').count()) === 2
       && (await page.locator(`.demos .world-card[data-world="${M}"] a`).count()) === 1
       && (await page.locator(`.demos .world-card[data-world="${M}"] a.wc-link`).getAttribute('href').catch(() => null)) === `/?world=${M}`);
     const lines = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.demos .world-card')].map((c) => [c.querySelector('.wc-name')?.textContent.replace(/\u2011/g, '-'), c.querySelector('.wc-maps')?.textContent])));
-    check(`${vp} each card's maps line counts its maps and its layouts apart, as the recorded worlds hold them`, lines.Moppetopia === FC[M].line && lines.Sikelia === FC[S].line && lines[BM] === FC['721d154b-43f3-4cc1-b7b4-7ea2b83c401e'].line, JSON.stringify({ lines, recorded: Object.values(FC).map((c) => `${c.name}: ${c.line}`) }));
+    check(`${vp} each card's maps line counts its maps and its layouts apart, as the recorded worlds hold them`, lines.Moppetopia === FC[M].line && lines.Sikelia === FC[S].line, JSON.stringify({ lines, recorded: Object.values(FC).map((c) => `${c.name}: ${c.line}`) }));
     check(`${vp} Sign in is offered only on the registered origin`, (await page.getByRole('button', { name: 'Sign in with OnlyWorlds' }).count()) === 0 && (await page.locator('#world-id').count()) === 1);
     const signWhere = await page.evaluate(() => ({ right: document.querySelector('.home-head .account')?.textContent ?? null, href: document.querySelector('.home-head .account a')?.getAttribute('href') ?? null, how: document.querySelector('.home > details.how > summary')?.textContent ?? null, howAfterHead: !!document.querySelector('.home-head ~ details.how') }));
     check(`${vp} off it, the head still says where sign-in works (sign-in, the noun; the address a link), and How sign-in works stands under it`, signWhere.right === 'Sign-in works on maps.onlyworlds.com' && signWhere.href === 'https://maps.onlyworlds.com' && signWhere.how === 'How sign-in works' && signWhere.howAfterHead, JSON.stringify(signWhere));
-    const range = await page.evaluate(() => {
-      const el = [...document.querySelectorAll('.demos .wc-name')].find((e) => e.textContent.startsWith('Blood Meridian'));
-      const t = el?.firstChild;
-      const i = t?.textContent.indexOf('1849') ?? -1;
-      if (!t || i < 0) return null;
-      const r = document.createRange();
-      r.setStart(t, i);
-      r.setEnd(t, i + 7);
-      return { lines: new Set([...r.getClientRects()].map((q) => Math.round(q.top))).size, title: el.getAttribute('title') };
-    });
-    check(`${vp} a world's name never breaks inside its year range ("1849-50"), its title the name as written`, range?.lines === 1 && range.title === BM, JSON.stringify(range));
     // The grid: as many columns as fit at a desk, one on a phone, and the page never sideways.
     const grid = await page.evaluate(() => {
       const cs = [...document.querySelectorAll('.demos .world-card')].map((c) => c.getBoundingClientRect());
       return { lefts: new Set(cs.map((r) => Math.round(r.left))).size, tops: new Set(cs.map((r) => Math.round(r.top))).size, page: document.scrollingElement.scrollWidth, vw: innerWidth };
     });
-    check(`${vp} the cards are a grid: ${phone ? 'one column on a phone' : 'side by side at a desk'}, and the page never scrolls sideways`, (phone ? grid.lefts === 1 && grid.tops === 3 : grid.lefts === 3 && grid.tops === 1) && grid.page <= grid.vw, JSON.stringify(grid));
+    check(`${vp} the cards are a grid: ${phone ? 'one column on a phone' : 'side by side at a desk'}, and the page never scrolls sideways`, (phone ? grid.lefts === 1 && grid.tops === 2 : grid.lefts === 2 && grid.tops === 1) && grid.page <= grid.vw, JSON.stringify(grid));
     if (!phone) {
       const head = await page.evaluate(() => {
         const h1 = document.querySelector('.home-head h1')?.getBoundingClientRect();
@@ -338,17 +326,17 @@ for (const [vp, opts] of [
     const SMALL = 'https://media.onlyworlds.com/cdn-cgi/image/width=480,format=auto/';
     await page.waitForFunction(() => [...document.querySelectorAll('.demos .wc-cover img')].every((i) => i.complete), null, { timeout: 15_000 }).catch(() => {});
     let cards = await cardsNow();
-    check(`${vp} every demo card's cover is its first pictured map's small copy`, cards.length === 3 && cards.every((c) => c.src?.startsWith(SMALL) && c.src.slice(SMALL.length).startsWith('worlds/')) && cards.find((c) => c.name === 'Moppetopia')?.src === `${SMALL}worlds/moppetopia/maps/moppetopia-space-v2.webp`, cards.map((c) => `${c.name}:${c.src ? c.src.slice(SMALL.length) : '-'}`).join(' | '));
-    check(`${vp} the covers load, and every box is the same 16:9 box${phone ? ' (smaller, beside the words, on a phone)' : ''}`, cards.length === 3 && cards.every((c) => c.loaded === true && c.h > 60 && Math.abs(c.h - cards[0].h) < 1 && Math.abs(c.w / c.h - 16 / 9) < 0.04), cards.map((c) => `${c.name} ${c.loaded} ${Math.round(c.w)}x${Math.round(c.h)}`).join(', '));
-    check(`${vp} a cover is decoration: no alt text, hidden from assistive technology, read lazily, no text added to the card`, cards.length === 3 && cards.every((c) => c.alt === '' && c.hidden === 'true' && c.lazy === 'lazy' && c.text === `${c.name}${c.role}${c.maps}`) && (await page.locator('.demos').getByRole('img').count()) === 0, JSON.stringify(cards[0]));
+    check(`${vp} every demo card's cover is its first pictured map's small copy`, cards.length === 2 && cards.every((c) => c.src?.startsWith(SMALL) && c.src.slice(SMALL.length).startsWith('worlds/')) && cards.find((c) => c.name === 'Moppetopia')?.src === `${SMALL}worlds/moppetopia/maps/moppetopia-space-v2.webp`, cards.map((c) => `${c.name}:${c.src ? c.src.slice(SMALL.length) : '-'}`).join(' | '));
+    check(`${vp} the covers load, and every box is the same 16:9 box${phone ? ' (smaller, beside the words, on a phone)' : ''}`, cards.length === 2 && cards.every((c) => c.loaded === true && c.h > 60 && Math.abs(c.h - cards[0].h) < 1 && Math.abs(c.w / c.h - 16 / 9) < 0.04), cards.map((c) => `${c.name} ${c.loaded} ${Math.round(c.w)}x${Math.round(c.h)}`).join(', '));
+    check(`${vp} a cover is decoration: no alt text, hidden from assistive technology, read lazily, no text added to the card`, cards.length === 2 && cards.every((c) => c.alt === '' && c.hidden === 'true' && c.lazy === 'lazy' && c.text === `${c.name}${c.role}${c.maps}`) && (await page.locator('.demos').getByRole('img').count()) === 0, JSON.stringify(cards[0]));
     const homeMedia = mediaSent.slice();
-    check(`${vp} under each cover's picture stands the world's letter, so a cover still loading is never an empty box`, cards.length === 3 && cards.every((c) => c.ring === c.name.charAt(0).toUpperCase() && c.src !== null), cards.map((c) => `${c.name}:${c.ring}`).join(', '));
+    check(`${vp} under each cover's picture stands the world's letter, so a cover still loading is never an empty box`, cards.length === 2 && cards.every((c) => c.ring === c.name.charAt(0).toUpperCase() && c.src !== null), cards.map((c) => `${c.name}:${c.ring}`).join(', '));
     check(`${vp} the home reads only small copies from media, never a picture whole`, homeMedia.length > 0 && homeMedia.every((u) => u.startsWith(SMALL)), homeMedia.filter((u) => !u.startsWith(SMALL)).join(', ') || `${homeMedia.length} reads`);
     check(`${vp} the pictures read nothing from OnlyWorlds`, sent.length === n0, sent.slice(n0).join(', '));
     await snap('home-pictures');
     // A small copy the host cannot make (its 404, err 9404): that card draws the world's initial in a
     // ring in the same box, the others keep theirs. A page of its own, so no image cache answers for the host.
-    smallMiss.add('worlds/blood-meridian/itinerary-base-1849.webp');
+    smallMiss.add('worlds/sikelia/maps/sikelia-world-f9bd4f3e-ext500.webp');
     const missPage = await ctx.newPage();
     const n1 = mediaSent.length;
     await missPage.goto(`${site.url}/`);
@@ -356,9 +344,9 @@ for (const [vp, opts] of [
     await missPage.waitForFunction(() => [...document.querySelectorAll('.demos .wc-cover img')].every((i) => i.complete), null, { timeout: 15_000 }).catch(() => {});
     await missPage.waitForTimeout(300);
     const missCards = await cardsNow(missPage);
-    const missed = missCards.find((c) => c.name === BM);
-    const missRead = mediaSent.slice(n1).some((u) => u.endsWith('/itinerary-base-1849.webp'));
-    check(`${vp} a cover that fails gives way to the world's initial in a ring, in the same box, the card's text kept`, missRead && !!missed && missed.src === null && missed.ring === 'B' && Math.abs(missed.h - cards[0].h) < 1 && missed.text === `${missed.name}${missed.role}${missed.maps}` && missCards.filter((c) => c !== missed).every((c) => c.loaded === true), `read ${missRead}; ${JSON.stringify(missed)}`);
+    const missed = missCards.find((c) => c.name === 'Sikelia');
+    const missRead = mediaSent.slice(n1).some((u) => u.endsWith('/sikelia-world-f9bd4f3e-ext500.webp'));
+    check(`${vp} a cover that fails gives way to the world's initial in a ring, in the same box, the card's text kept`, missRead && !!missed && missed.src === null && missed.ring === 'S' && Math.abs(missed.h - cards[0].h) < 1 && missed.text === `${missed.name}${missed.role}${missed.maps}` && missCards.filter((c) => c !== missed).every((c) => c.loaded === true), `read ${missRead}; ${JSON.stringify(missed)}`);
     smallMiss.clear();
     await missPage.close();
     await snap('home');

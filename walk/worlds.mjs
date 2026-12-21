@@ -1,7 +1,6 @@
 // The public worlds the walks read, and the ids they press.
 export const MOPPETOPIA = '0695db52-5433-7332-8000-db7fe10da375';
 export const SIKELIA = '49501a68-179b-4a3c-8eaf-7f46f73d5fd2';
-export const BLOOD_MERIDIAN = '721d154b-43f3-4cc1-b7b4-7ea2b83c401e';
 export const M_MAP = '069620b8-a566-7850-8000-2afcac2701e5'; // Map of Soggia (once MoppetopiaMap), a picture
 /** M_MAP's names: renamed in the world, and the recorded answers keep the old one until recorded again. */
 export const M_MAP_NAMES = ['MoppetopiaMap', 'Map of Soggia'];

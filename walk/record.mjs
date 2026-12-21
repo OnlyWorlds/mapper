@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { fixtureCounts } from './fixture-counts.mjs';
 import { serve } from './serve.mjs';
-import { keyOf, BLOOD_MERIDIAN as BM, MOPPETOPIA as M, SIKELIA as S, M_MAP, M_SPACE, M_LAYOUT, S_BIG, S_LAYOUT, M_ELEMENT, S_ELEMENT, AT } from './worlds.mjs';
+import { keyOf, MOPPETOPIA as M, SIKELIA as S, M_MAP, M_SPACE, M_LAYOUT, S_BIG, S_LAYOUT, M_ELEMENT, S_ELEMENT, AT } from './worlds.mjs';
 
 const OUT = '.scratch/fixtures';
 mkdirSync(`${OUT}/media`, { recursive: true });
@@ -97,12 +97,6 @@ await step('Layouts by address', async () => {
   await complete();
   await page.goto(`${site.url}/?world=${S}&map=${S_LAYOUT}`);
   await complete();
-});
-await step('Blood Meridian list', async () => {
-  // Its maps list, for the home's count against the list built into the page.
-  await page.goto(`${site.url}/?world=${BM}`);
-  await page.waitForSelector('.map-row');
-  await page.waitForFunction(() => !document.body.textContent.includes('Counting each map'));
 });
 void M_MAP;
 await browser.close();

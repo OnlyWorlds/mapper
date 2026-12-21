@@ -32,13 +32,5 @@ export const DEMOS: readonly DemoWorld[] = [
     maps: 214,
     layouts: 1,
     cover: "https://media.onlyworlds.com/worlds/sikelia/maps/sikelia-world-f9bd4f3e-ext500.webp"
-  },
-  {
-    id: "721d154b-43f3-4cc1-b7b4-7ea2b83c401e",
-    name: "Blood Meridian: the scalp country, 1849-50",
-    words: "a novel’s route, mapped",
-    maps: 2,
-    layouts: 1,
-    cover: "https://media.onlyworlds.com/worlds/blood-meridian/itinerary-base-1849.webp"
   }
 ];
