@@ -12,7 +12,7 @@ import { mkdirSync } from 'node:fs';
 const HOST = 'maps.onlyworlds.com';
 const BASE = process.env.LIVE_BASE ?? `https://${HOST}`;
 const SMALL = 'https://media.onlyworlds.com/cdn-cgi/image/width=480,format=auto/';
-const PICTURE_CARDS = 3;
+const PICTURE_CARDS = 2;
 const which = process.argv[2] === 'firefox' ? 'firefox' : 'chromium';
 const IP = process.env.LIVE_IP;
 mkdirSync('.scratch/live', { recursive: true });
