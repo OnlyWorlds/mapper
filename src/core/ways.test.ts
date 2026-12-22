@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest';
+import { DOUBLE_MS, DoublePress, mapsOfPlaces, NO_MAP_NAME, pathTo } from './ways';
+
+const names = (steps: { name: string }[]) => steps.map((s) => s.name);
+
+describe('the Maps a Location opens', () => {
+  it('a Location named by a Map opens it; two such Maps go by hierarchy, then name', () => {
+    const maps = [
+      { id: 'open', name: 'Coast' },
+      { id: 'b', name: 'Old town', location: 'town', hierarchy: 2 },
+      { id: 'a', name: 'Town by night', location: 'town', hierarchy: 1 },
+      { id: 'c', name: 'Mill', location: { id: 'mill', name: 'The mill' } },
+      { id: 'd', name: 'Nowhere', location: null },
+    ];
+    expect([...mapsOfPlaces(maps, 'open')]).toEqual([['town', ['a', 'b']], ['mill', ['c']]]);
+  });
+
+  it('the open Map is no way in from itself', () => {
+    expect(mapsOfPlaces([{ id: 'open', name: 'Town', location: 'town' }], 'open').size).toBe(0);
+  });
+});
+
+describe('the path of parents', () => {
+  it('runs from the outermost Map to the nearest parent, the Map itself left out', () => {
+    const maps = [{ id: '1', name: 'World' }, { id: '2', name: 'Coast', parent_map: '1' }, { id: '3', name: 'Town', parent_map: { id: '2' } }, { id: '4', name: 'Harbour', parent_map: '3' }];
+    expect(names(pathTo(maps, '4'))).toEqual(['World', 'Coast', 'Town']);
+    expect(pathTo(maps, '1')).toEqual([]);
+  });
+
+  it('a loop ends the path: each Map once, whichever Map is open', () => {
+    const maps = [{ id: 'a', name: 'A', parent_map: 'b' }, { id: 'b', name: 'B', parent_map: 'c' }, { id: 'c', name: 'C', parent_map: 'a' }, { id: 'd', name: 'D', parent_map: 'b' }, { id: 's', name: 'S', parent_map: 's' }];
+    expect(names(pathTo(maps, 'a'))).toEqual(['C', 'B']);
+    expect(names(pathTo(maps, 'd'))).toEqual(['A', 'C', 'B']);
+    expect(pathTo(maps, 's')).toEqual([]);
+  });
+
+  it('a parent this reader is not served ends it, and a Map with no name says so', () => {
+    expect(names(pathTo([{ id: '2', parent_map: 'gone' }, { id: '3', name: 'Town', parent_map: '2' }], '3'))).toEqual([NO_MAP_NAME]);
+  });
+});
+
+describe('a double press', () => {
+  it('goes to what the first press was on, whatever lies under the second', () => {
+    const d = new DoublePress();
+    d.first('town', 100, 100, 0);
+    d.down();
+    expect(d.second(103, 98, 200, 'other')).toBe('town');
+    // It is spent: a third press starts again.
+    expect(d.second(103, 98, 250)).toBeNull();
+  });
+
+  it('counts a second press on the same place where the view moved it', () => {
+    const d = new DoublePress();
+    d.first('town', 100, 100, 0);
+    expect(d.second(400, 300, 200, 'town')).toBe('town');
+  });
+
+  it('a late press, a far one, or one after a press on nothing is a press of its own', () => {
+    const d = new DoublePress();
+    d.first('town', 100, 100, 0);
+    expect(d.second(100, 100, DOUBLE_MS + 1, 'town')).toBeNull();
+    expect(d.second(200, 100, 100)).toBeNull();
+    d.first(null, 100, 100, 200);
+    expect(d.second(100, 100, 300)).toBeNull();
+  });
+
+  it('tells a tap’s own click from a second press, wherever the tap was', () => {
+    const d = new DoublePress();
+    d.first(null, 100, 100, 0);
+    expect(d.leftover(100, 100, 20)).toBe(true);
+    expect(d.leftover(300, 100, 20)).toBe(false);
+    d.first('town', 100, 100, 0);
+    expect(d.leftover(100, 100, 20)).toBe(true);
+    d.down();
+    expect(d.leftover(100, 100, 200)).toBe(false);
+  });
+});

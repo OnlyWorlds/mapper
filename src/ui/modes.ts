@@ -4,8 +4,8 @@
 export interface ModeHost {
   /** Pan the camera by screen pixels (a person's drag). */
   pan(dx: number, dy: number): void;
-  /** A press at a screen point: what is under it is selected. */
-  press(sx: number, sy: number, touch: boolean): void;
+  /** A press at a screen point: what is under it is selected. `main`: the main button, a finger or a pen. */
+  press(sx: number, sy: number, touch: boolean, main?: boolean): void;
   /** The person's camera gesture ended: the address may take the camera. */
   gestureEnded(): void;
   /**
@@ -56,7 +56,7 @@ function lookMode(): Mode {
       start = null;
       if (s.dragging && s.grab) h.dropPin?.(s.grab, e.clientX, e.clientY);
       else if (s.dragging) h.gestureEnded();
-      else h.press(e.clientX, e.clientY, isTouch(e));
+      else h.press(e.clientX, e.clientY, isTouch(e), e.button === 0);
     },
     cancel(h) {
       const s = start;

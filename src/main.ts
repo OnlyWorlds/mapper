@@ -72,7 +72,7 @@ Object.defineProperty(window, '__mapper', {
     },
     pins() {
       const s = app.map?.scene;
-      return s ? s.items.flatMap((i) => (i.kind === 'pin' ? [{ id: i.id, element: i.element, style: i.style, x: i.x, y: i.y, z: i.z }] : [])) : [];
+      return s ? s.items.flatMap((i) => (i.kind === 'pin' ? [{ id: i.id, element: i.element, style: i.style, x: i.x, y: i.y, z: i.z, opens: [...(i.opens ?? [])] }] : [])) : [];
     },
     /** The open Map's link lines: their two elements, their links, the phrase a board draws. */
     lines() {

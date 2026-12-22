@@ -66,6 +66,17 @@ describe('the builder', () => {
     expect(again).toEqual(one);
   });
 
+  it('a Location’s Pin carries the maps that name it, on every map but that one', () => {
+    const w = world();
+    const store = storeOf({ ...w, maps: [...w.maps, { id: id(3), type: 'map', name: 'Akra', width: 100, height: 100, location: A }] });
+    store.put('pin', [{ id: id(45), type: 'pin', name: 'A at home', map: id(3), element_type: 'location', element_id: A, x: 5, y: 5 }]);
+    const opens = (mapId: string, pinId: string) => (build(input(store, mapId), new GraphCache()).byId.get(`pin:${pinId}`) as PinItem).opens;
+    expect(opens(MAP, id(30))).toEqual([id(3)]);
+    expect(opens(MAP, id(31))).toBeUndefined();
+    expect(opens(LAYOUT, id(40))).toEqual([id(3)]);
+    expect(opens(id(3), id(45))).toBeUndefined();
+  });
+
   it('draws a Pin with no body, and no line to it', () => {
     const scene = build(input(storeOf(), MAP), new GraphCache());
     const unseen = scene.byId.get(`pin:${id(34)}`) as PinItem;

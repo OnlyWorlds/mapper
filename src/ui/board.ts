@@ -6,7 +6,7 @@
 // page's queue; an element already on this map says "On this map" and its press selects its Pin.
 import { ELEMENT_TYPES } from '@onlyworlds/sdk';
 import {
-  clampDrop, swapWords, DELETE_SKETCH, EMPTY_BOARD_LINE, EMPTY_BOARD_TOUCH_LINE, LINK_TO, MAKE_ELEMENT, MAKE_RELATION, NEW_SKETCH, NO_NAME, ON_THIS_MAP, PLACE, PLACE_IT, placeSpot, SAVES_LINE, SKETCH_NOTE, SWAP, undoWords, type Sketch,
+  clampDrop, swapWords, DELETE_SKETCH, EMPTY_BOARD_LINE, EMPTY_BOARD_TOUCH_LINE, LINK_TO, MAKE_ELEMENT, MAKE_RELATION, NEW_SKETCH, NO_NAME, ON_THIS_MAP, PLACE, PLACE_IT, PLACE_HINT, placeSpot, SAVES_LINE, SAVES_LINE_PHONE, SKETCH_NOTE, SWAP, undoWords, type Sketch,
 } from '../core/board';
 import { linkTargets, offerSheet, PROPOSED_WORDS, relationName, type End, type Offer } from '../core/link';
 import { str } from '../core/rows';
@@ -59,6 +59,7 @@ export class BoardPanel implements BoardHooks {
   private rowsBox: HTMLElement;
   private listLine: HTMLElement;
   private placeBtn: HTMLButtonElement;
+  private placeHint: HTMLElement;
   private typeSelect: HTMLSelectElement;
   private filterInput: HTMLInputElement;
   private savesLine: HTMLElement;
@@ -115,16 +116,17 @@ export class BoardPanel implements BoardHooks {
     this.listLine = h('p', { class: 'board-list-line note', role: 'status' });
     this.rowsBox = h('ul', { class: 'rows board-rows', 'aria-label': 'Elements to place' });
     this.placeBtn = button(PLACE, () => this.placeChosen(), { class: 'place' });
+    this.placeHint = h('span', { class: 'hint place-hint', role: 'status' });
     this.list = h('section', { class: 'board-list', 'aria-labelledby': 'board-list-h' },
       h('h2', { id: 'board-list-h' }, 'Place an element'),
       h('div', { class: 'board-pick' }, h('label', { for: 'board-type' }, 'Type'), this.typeSelect),
       h('div', { class: 'field' }, this.filterInput),
       this.listLine,
       this.rowsBox,
-      h('p', { class: 'place-row' }, this.placeBtn));
+      h('p', { class: 'place-row' }, this.placeBtn, this.placeHint));
 
     this.undoBtn = button('Undo', () => this.undo(), { class: 'quiet undo' });
-    this.savesLine = h('p', { class: 'saves' }, h('span', {}, SAVES_LINE), ' ', this.undoBtn);
+    this.savesLine = h('p', { class: 'saves' }, h('span', {}, isPhone() ? SAVES_LINE_PHONE : SAVES_LINE), ' ', this.undoBtn);
     this.emptyLine = h('p', { class: 'board-empty note' }, EMPTY_BOARD_LINE);
     this.statusWords = h('span', {});
     this.statusRetry = button('Try again', () => this.o.board.retry(), { class: 'retry board-retry' });
@@ -188,6 +190,14 @@ export class BoardPanel implements BoardHooks {
 
   undo(): void {
     if (this.o.board.undoLast()) this.view?.boardActed();
+  }
+
+  choosing(): boolean {
+    return this.chosen !== null;
+  }
+
+  placeAt(x: number, y: number): void {
+    if (this.chosen) this.place(this.chosen, x, y);
   }
 
   listShown(open: boolean): void {
@@ -473,6 +483,8 @@ export class BoardPanel implements BoardHooks {
       for (const r of shown.slice(0, ROWS_SHOWN)) this.rowsBox.append(this.row(r));
     }
     this.placeBtn.disabled = !this.chosen;
+    const hint = this.chosen ? PLACE_HINT : '';
+    if (this.placeHint.textContent !== hint) this.placeHint.textContent = hint;
     if (focusEl) this.rowsBox.querySelector<HTMLElement>(`.board-row[data-el="${CSS.escape(focusEl)}"]`)?.focus({ preventScroll: true });
   }
 

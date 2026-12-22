@@ -74,14 +74,21 @@ export interface ViewPass {
 }
 
 export const PIN_R = 4.5;
+/** The sign of a place that has a map of its own: a small sheet under its Pin's dot. Half its side, and its edge. */
+const SHEET = { half: 7.5, w: 1.5 };
+/** The sheet's reach from the Pin's middle, for what stands beside it. */
+export const SHEET_R = SHEET.half + SHEET.w;
 /** The rings drawn over the Pins, radius and line width, and the reach of each (what a name keeps clear of). */
 const MARK_RING = { r: 11, w: 2 };
 const SELECT_RING = { r: 7.5, w: 2.5 };
+/** Round a sheet, clear of its corners. */
+const SELECT_SHEET_RING = { r: 12.5, w: 2.5 };
 const SKETCH_RIM = { r: PIN_R + 1, w: 1.5 };
 const SKETCH_SELECTED_RING = { r: 8.5, w: 2.5 };
 const reach = (ring: { r: number; w: number }) => ring.r + ring.w / 2;
 export const MARK_RING_R = reach(MARK_RING);
 export const SELECT_RING_R = reach(SELECT_RING);
+export const SELECT_SHEET_R = reach(SELECT_SHEET_RING);
 export const SKETCH_R = reach(SKETCH_RIM);
 export const SKETCH_SELECTED_R = reach(SKETCH_SELECTED_RING);
 const NONE: ReadonlySet<string> = new Set();
@@ -95,6 +102,8 @@ export class Renderer {
   private roads: ZoneItem[] = [];
   private linesPath: Path2D | null = null;
   private pinsByStyle = new Map<string, PinItem[]>();
+  /** The Pins of places that have a map of their own. */
+  private places: PinItem[] = [];
   /** Draw calls made, and the last one's duration. */
   draws = 0;
   lastDrawMs = 0;
@@ -116,6 +125,7 @@ export class Renderer {
     const lines = new Path2D();
     let anyLine = false;
     this.pinsByStyle.clear();
+    this.places = [];
     for (const it of scene.items) {
       if (it.kind === 'zone') {
         let p = this.zonePaths.get(it.id + '#' + it.points.length);
@@ -131,6 +141,7 @@ export class Renderer {
         lines.lineTo(it.bx, it.by);
         anyLine = true;
       } else if (it.kind === 'pin') {
+        if (it.opens) this.places.push(it);
         const l = this.pinsByStyle.get(it.style);
         if (l) l.push(it);
         else this.pinsByStyle.set(it.style, [it]);
@@ -337,7 +348,7 @@ export class Renderer {
         if (!a) continue;
         const [sx, sy] = at(a);
         const beside = l.side === 'right' || l.side === 'left';
-        const tx = l.side === 'right' ? sx + 8 : l.side === 'left' ? sx - 8 : sx;
+        const tx = l.side === 'right' ? sx + l.gap : l.side === 'left' ? sx - l.gap : sx;
         const ty = sy + (beside ? 0 : l.dy);
         ctx.textAlign = l.side === 'right' ? 'left' : l.side === 'left' ? 'right' : 'center';
         ctx.strokeStyle = theme.halo;
@@ -350,12 +361,31 @@ export class Renderer {
 
     // Pins, batched by style. A Pin being saved is drawn hollow after the batches.
     if (!v.hidden.has('pin')) {
+      const colourOf = (style: string) => {
+        const g = style.slice(4) as ElementGroup | 'none';
+        return g === 'none' ? theme.pinNone : GROUP_COLORS[g]?.[theme.mode] ?? theme.pinNone;
+      };
+      // Under every dot, so a sheet never hides a Pin beside it.
+      ctx.lineJoin = 'round';
+      for (const p of this.places) {
+        const [sx, sy] = at(p);
+        if (sx < -12 || sy < -12 || sx > view.w + 12 || sy > view.h + 12) continue;
+        ctx.beginPath();
+        ctx.rect(sx - SHEET.half, sy - SHEET.half, 2 * SHEET.half, 2 * SHEET.half);
+        ctx.strokeStyle = theme.pinRing;
+        ctx.lineWidth = SHEET.w + 2;
+        ctx.stroke();
+        ctx.fillStyle = theme.frame;
+        ctx.fill();
+        ctx.strokeStyle = colourOf(p.style);
+        ctx.lineWidth = SHEET.w;
+        ctx.stroke();
+      }
       ctx.lineWidth = 1.25;
       ctx.strokeStyle = theme.pinRing;
       const hollow: [PinItem, string][] = [];
       for (const [style, pins] of this.pinsByStyle) {
-        const g = style.slice(4) as ElementGroup | 'none';
-        const colour = g === 'none' ? theme.pinNone : GROUP_COLORS[g]?.[theme.mode] ?? theme.pinNone;
+        const colour = colourOf(style);
         ctx.fillStyle = colour;
         ctx.beginPath();
         for (const p of pins) {
@@ -382,13 +412,13 @@ export class Renderer {
         ctx.stroke();
       }
     }
-    const ring = (it: Item | undefined, color: string, r: number, width: number) => {
+    const ring = (it: Item | undefined, color: string, w: { r: number; w: number }) => {
       if (!it || it.kind !== 'pin' || v.hidden.has('pin')) return;
       const [sx, sy] = at(it);
       ctx.beginPath();
-      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.arc(sx, sy, it.opens ? Math.max(w.r, SELECT_SHEET_RING.r) : w.r, 0, Math.PI * 2);
       ctx.strokeStyle = color;
-      ctx.lineWidth = width;
+      ctx.lineWidth = w.w;
       ctx.stroke();
     };
     // Sketches: a dashed rim and no fill, ringed as a Pin is when selected.
@@ -410,9 +440,9 @@ export class Renderer {
         ctx.stroke();
       }
     }
-    for (const id of v.marked) ring(scene.byId.get(id), theme.accent, MARK_RING.r, MARK_RING.w);
-    for (const id of v.selection) ring(scene.byId.get(id), theme.accent, SELECT_RING.r, SELECT_RING.w);
-    if (v.hover && !v.selection.has(v.hover)) ring(scene.byId.get(v.hover), theme.hover, SELECT_RING.r, SELECT_RING.w);
+    for (const id of v.marked) ring(scene.byId.get(id), theme.accent, MARK_RING);
+    for (const id of v.selection) ring(scene.byId.get(id), theme.accent, SELECT_RING);
+    if (v.hover && !v.selection.has(v.hover)) ring(scene.byId.get(v.hover), theme.hover, SELECT_RING);
     this.lastDrawMs = performance.now() - t0;
   }
 

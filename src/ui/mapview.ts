@@ -14,16 +14,17 @@ import { focusOf } from '../core/focus';
 import { pick } from '../core/hit';
 import { LAYOUT_METHOD } from '../core/links3d';
 import { pick3d } from '../core/hit3d';
-import { kindWordsNow, linesAlwaysOn, type MapReading } from '../core/kinds';
+import { kindWordsNow, linesOnOpen, type MapReading } from '../core/kinds';
 import { linkWords } from '../core/link';
 import { ICON_AT, reach3d } from '../core/look3d';
 import { locationsFirst, placeLabels, type Dot, type LabelCandidate, type Placed } from '../core/labels';
 import { byName } from '../core/rows';
 import type { Scene } from '../core/scene';
 import type { ElementInfo, Item, ItemKind, LabelItem, LineItem, PinItem, Row, ZoneItem } from '../core/types';
+import { DOUBLE_MS, DOUBLE_PX, DoublePress, type Step } from '../core/ways';
 import { countsLine, elementsLine, nameWords, outLine, partialCountsLine, plural, type ReadSoFar } from '../core/words';
 import { Picture } from '../view/picture';
-import { MARK_RING_R, PIN_R, readTheme, Renderer, SELECT_RING_R, SKETCH_R, SKETCH_SELECTED_R, type Theme } from '../view/render';
+import { MARK_RING_R, PIN_R, readTheme, Renderer, SELECT_RING_R, SELECT_SHEET_R, SHEET_R, SKETCH_R, SKETCH_SELECTED_R, type Theme } from '../view/render';
 import type { Surface3D } from '../view/three3d';
 import { backButton, button, clear, h, isPhone, typeName } from './dom';
 import { makeModes, SLOP, type ModeHost, type ModeName } from './modes';
@@ -49,6 +50,10 @@ export interface BoardHooks {
   bar: HTMLElement;
   /** The list was opened or closed (its rows are read when it first opens). */
   listShown?(open: boolean): void;
+  /** An element is chosen in the list, so a press on the map places it. */
+  choosing?(): boolean;
+  /** The chosen element placed at a point of the frame. */
+  placeAt?(x: number, y: number): void;
   /** This Map's sketches now: drawn, picked, dragged; none without a board. */
   sketches?(): readonly Sketch[];
   /** A sketch made at a point of the frame (rounded and clamped), with this name: its id, or null when none was made. */
@@ -75,6 +80,11 @@ export interface MapViewHost {
   back(): void;
   /** Where `back` goes, by name (the back control's words); null or absent: "Back". */
   backName?: string | null;
+  /** The Maps this one stands in, the outermost first. */
+  path?: readonly Step[];
+  /** Open another Map of this world: a step of the path, or a place's own map. */
+  goIn(mapId: string): void;
+  mapName(mapId: string): string;
 }
 
 export interface MapStatus {
@@ -142,6 +152,20 @@ function inTextField(el: Element | null): boolean {
   if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true;
   if (el instanceof HTMLInputElement) return !['button', 'checkbox', 'radio', 'submit', 'reset', 'range', 'color', 'file', 'image'].includes(el.type);
   return (el as HTMLElement).isContentEditable === true;
+}
+
+/**
+ * After a second press has opened another map: the click it still leaves behind would land on
+ * whatever stands there on the new page, so it is let go.
+ */
+function dropClickAt(x: number, y: number): void {
+  const drop = (e: MouseEvent) => {
+    if (Math.hypot(e.clientX - x, e.clientY - y) > DOUBLE_PX) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  window.addEventListener('click', drop, true);
+  setTimeout(() => window.removeEventListener('click', drop, true), DOUBLE_MS);
 }
 
 function firstItem(s: Scene, ids: ReadonlySet<string>): Item | undefined {
@@ -219,6 +243,12 @@ export class MapView implements ModeHost {
   private selectOnDraw: string | null = null;
   /** The sketch rows the List drew last, so a sketch's change draws the List again only when its rows change. */
   private listSketchKey = '';
+  /** The last press on the map: on a place that has a map of its own, a second goes in. */
+  private double = new DoublePress();
+  /** Presses begun on the flat canvas: a double-click counts only when both its presses began here. */
+  private downs = 0;
+  /** When a double press last went to a place: the browser's own double-click then asks nothing more. */
+  private wentIn = -Infinity;
   /** The board on this Map, for a writer; null for every other reader and kind. */
   private board: BoardHooks | null = null;
   private boardBtn: HTMLButtonElement | null = null;
@@ -244,7 +274,7 @@ export class MapView implements ModeHost {
     head: HTMLElement;
     extra: HTMLElement;
     lines: HTMLElement;
-    linesBtn: HTMLButtonElement | null;
+    linesBtn: HTMLButtonElement;
     listBtn: HTMLButtonElement;
     panel: HTMLElement;
     card: HTMLElement;
@@ -313,8 +343,8 @@ export class MapView implements ModeHost {
     this.at = opts.at;
     this.unsaved = opts.unsaved === true;
     this.focus = opts.element;
-    this.linesOn = linesAlwaysOn(reading.kind);
-    if (!this.linesOn) this.hidden.add('line');
+    this.linesOn = false;
+    this.hidden.add('line');
 
     this.canvas = h('canvas', { class: 'surface surface-flat', tabindex: '0', role: 'img', 'aria-label': `The map ${reading.name}. The List button lists what it places.` });
     this.renderer = new Renderer(this.canvas);
@@ -326,12 +356,12 @@ export class MapView implements ModeHost {
     this.kindEl = kind;
     // The toolbar's toggles say their state (aria-pressed, and the pressed look): their words stay the same.
     const listBtn = button('List', () => this.toggleList(), { class: 'toggle list-toggle', 'aria-pressed': 'false', 'aria-controls': 'panel' });
-    const linesBtn = this.linesOn ? null : button('Show links', () => this.toggleLines(), { class: 'toggle lines-toggle', 'aria-pressed': 'false' });
+    const linesBtn = button('Show links', () => this.toggleLines(), { class: 'toggle lines-toggle', 'aria-pressed': 'false' });
     this.viewBtn = reading.kind === 'layout3d' ? button('Flat', () => this.toggleView(), { class: 'view-toggle' }) : null;
     const extra = h('div', { class: 'extra' });
     const lines = h('div', { class: 'status', 'aria-live': 'polite' });
     const tools = h('div', { class: 'tools' }, this.viewBtn, listBtn, linesBtn);
-    const head = h('div', { class: 'top' }, h('div', { class: 'bar' }, back, h('div', { class: 'titles' }, title, kind), tools), extra, lines);
+    const head = h('div', { class: 'top' }, h('div', { class: 'bar' }, back, h('div', { class: 'titles' }, this.pathRow(), title, kind), tools), extra, lines);
     const card = h('section', { class: 'card', 'aria-label': 'Selected' });
     const list = h('section', { class: 'maplist', 'aria-label': 'What this map places', hidden: true });
     const panel = h('aside', { class: 'panel', id: 'panel', hidden: true }, card, list);
@@ -347,6 +377,9 @@ export class MapView implements ModeHost {
     this.root = h('div', { class: 'mapview' }, this.canvas, this.labelBox, head, zoom, panel, tip, lost, readout);
     this.els = { title, head, extra, lines, linesBtn, listBtn, panel, card, list, tip, readout, lost, tools };
     parent.append(this.root);
+    // A path longer than its row shows its near end; the rest is a scroll away.
+    const row = this.root.querySelector('.path');
+    if (row) row.scrollLeft = row.scrollWidth;
     this.listen();
     this.resize();
     if (reading.kind === 'layout3d' && !opts.flat) void this.start3d();
@@ -636,8 +669,8 @@ export class MapView implements ModeHost {
     hooks.list.hidden = true;
     this.els.panel.append(hooks.list);
     this.setExtra(hooks.bar);
-    // A board shows its links: a link made from it is drawn as it lands.
-    if (!this.linesOn && this.els.linesBtn) this.toggleLines();
+    // A plan's board shows its links: there they are the drawing.
+    if (!this.linesOn && linesOnOpen(this.reading.kind, true)) this.toggleLines();
     // At a desk the list stands open beside the map; on a phone it is a sheet opened by Elements.
     if (!isPhone()) this.toggleBoardList(true);
   }
@@ -686,6 +719,7 @@ export class MapView implements ModeHost {
   /** A double-click on empty canvas (no Pin, label or line under it; a Zone counts as empty) asks a sketch's name there. */
   private dblAt(e: MouseEvent): void {
     if (!this.board?.makeSketch || !this.camera || !this.scene || this.is3d) return;
+    if (this.downs < 2 || performance.now() - this.wentIn < DOUBLE_MS) return;
     const [sx, sy] = this.local(e);
     if (this.sketchAt(sx, sy, false)) return;
     const under = this.pickAt(sx, sy, false, true).filter((id) => this.scene?.byId.get(id)?.kind !== 'zone');
@@ -779,6 +813,7 @@ export class MapView implements ModeHost {
     this.board.list.hidden = !open;
     this.board.listShown?.(open);
     this.showPanel();
+    this.refitUntouched();
   }
 
   /** A board act: the camera is the person's now, so nothing refits it. */
@@ -840,7 +875,7 @@ export class MapView implements ModeHost {
    */
   placeStep(): number {
     const f = this.scene?.frame;
-    const fit = f ? this.fitCam(f.w, f.h).s : 0;
+    const fit = f ? this.fitCam(f.w, f.h, false).s : 0;
     return Math.max(this.pinStep(), fit > 0 ? TOUCH_GAP_PX / fit : 0);
   }
 
@@ -958,6 +993,8 @@ export class MapView implements ModeHost {
 
   setScene(scene: Scene): void {
     this.sceneCount++;
+    // A picture read again after it failed: the view fitted to the Pins alone is fitted to the picture.
+    if (this.scene?.frame.from === 'points' && scene.frame.from === 'picture' && !this.personMoved && !this.at) this.settled = false;
     this.scene = scene;
     this.renderer.setScene(scene);
     if (this.surface) {
@@ -1023,7 +1060,7 @@ export class MapView implements ModeHost {
       this.settled = true;
       return;
     }
-    this.camera = this.fitCam(s.frame.w, s.frame.h);
+    this.camera = this.fitted = this.fitCam(s.frame.w, s.frame.h);
     if (s.frame.from === 'written' || s.frame.from === 'picture' || s.complete) this.settled = true;
   }
 
@@ -1057,9 +1094,24 @@ export class MapView implements ModeHost {
     return Math.max(0, this.els.head.getBoundingClientRect().bottom - this.root.getBoundingClientRect().top + 4);
   }
 
-  /** A fit inside what the overlays leave free: below the bar and its status lines. */
-  private fitCam(w: number, hgt: number): Camera {
-    return fit(w, hgt, this.view, 0.94, { top: this.topInset(), right: 0, bottom: 0, left: 0 });
+  /**
+   * A fit inside what the overlays leave free: below the bar and its status lines, and beside a
+   * board's open list (above it on a phone, where it is a sheet that grows to 55% as its rows land).
+   */
+  private fitCam(w: number, hgt: number, list = this.boardOpen): Camera {
+    const phone = isPhone();
+    return fit(w, hgt, this.view, 0.94, { top: this.topInset(), right: list && !phone ? this.els.panel.offsetWidth + 8 : 0, bottom: list && phone ? this.view.h * 0.55 : 0, left: 0 });
+  }
+
+  /** The view as the page last fitted it; the camera is this same one until anything moves it. */
+  private fitted: Camera | null = null;
+
+  /** The board's list opened or closed: a view still as fitted is fitted again to what is left free. */
+  private refitUntouched(): void {
+    if (!this.scene || !this.camera || this.camera !== this.fitted || this.selection.size || this.is3d) return;
+    this.camera = this.fitted = this.fitCam(this.scene.frame.w, this.scene.frame.h);
+    this.scheduleRest(0);
+    this.invalidate();
   }
 
   private limits(): [number, number] {
@@ -1130,11 +1182,22 @@ export class MapView implements ModeHost {
     return pick(s.grid, { x, y, r, sx, sy, hidden: this.hidden, labels: this.labels, many });
   }
 
-  press(cx: number, cy: number, touch: boolean): void {
+  press(cx: number, cy: number, touch: boolean, main = true): void {
     const [sx, sy] = this.local({ clientX: cx, clientY: cy });
     const ids = this.pickAt(sx, sy, touch, touch);
+    const place = main ? this.placeUnder(ids) : null;
+    const second = main ? this.double.second(cx, cy, performance.now(), place) : null;
+    if (second) return this.enter(second, cx, cy);
     const k = this.sketchOver(touch ? ids : this.pickAt(sx, sy, touch, true), sx, sy, touch);
-    if (k) return this.selectSketch(k.id);
+    if (k) {
+      this.selectSketch(k.id);
+      return this.double.first(null, cx, cy, performance.now());
+    }
+    if (main && !ids.some((id) => this.scene?.byId.get(id)?.kind === 'pin') && this.placeChosenAt(sx, sy)) {
+      // A press that places selects nothing, a zone it landed in included.
+      this.clearSelection();
+      return this.double.first(null, cx, cy, performance.now());
+    }
     this.sketchSelected = null;
     this.many = ids.length > 1 ? ids : [];
     this.selection = new Set(ids);
@@ -1150,6 +1213,44 @@ export class MapView implements ModeHost {
     // A press that selects starts the sheet at its top, as a List row does.
     if (ids.length) this.els.panel.scrollTop = 0;
     this.invalidate();
+    // Last, so the time the card took to open is not taken from the second press.
+    this.double.first(place, cx, cy, performance.now());
+  }
+
+  /** The Location whose Pin is nearest the press, when it has a map of its own; else null. */
+  private placeUnder(ids: readonly string[]): string | null {
+    const it = ids.length ? this.scene?.byId.get(ids[0]) : undefined;
+    return it?.kind === 'pin' && it.opens ? it.element : null;
+  }
+
+  /** The maps of a place on this Map, by its Pin. */
+  private opensOf(el: string): string[] {
+    for (const id of this.scene?.byElement.get(el) ?? []) {
+      const it = this.scene!.byId.get(id);
+      if (it?.kind === 'pin' && it.opens) return it.opens;
+    }
+    return [];
+  }
+
+  /** A double press on a place: into its one map, or to the card's list where it has several. */
+  private enter(el: string, cx: number, cy: number): void {
+    const maps = this.opensOf(el);
+    this.wentIn = performance.now();
+    dropClickAt(cx, cy);
+    if (maps.length === 1) return this.host.goIn(maps[0]);
+    this.selectElement(el);
+    this.els.card.querySelector<HTMLElement>('.go-in')?.focus();
+  }
+
+  /** With an element chosen in the board's list, a press on the map (never off its edge) places it there. Whether it did. */
+  private placeChosenAt(sx: number, sy: number): boolean {
+    const f = this.scene?.frame;
+    if (!f || !this.camera || this.is3d || !this.board?.placeAt || !this.board.choosing?.()) return false;
+    const [x, y] = toMap(this.camera, this.view, sx, sy);
+    if (x < 0 || y < 0 || x > f.w || y > f.h) return false;
+    const [px, py] = clampDrop(x, y, f);
+    this.board.placeAt(px, py);
+    return true;
   }
 
   private hoverAt(e: PointerEvent): void {
@@ -1162,7 +1263,7 @@ export class MapView implements ModeHost {
     }
     if (!id) {
       tip.hidden = true;
-      (this.surface?.canvas ?? this.canvas).style.cursor = '';
+      (this.surface?.canvas ?? this.canvas).style.cursor = this.board?.choosing?.() ? 'crosshair' : '';
       return;
     }
     tip.textContent = this.itemWords(id);
@@ -1194,6 +1295,7 @@ export class MapView implements ModeHost {
         /* a pointer the engine does not know: its events still reach the canvas */
       }
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (e.isPrimary) this.downs++;
       this.els.tip.hidden = true;
       if (this.pointers.size === 1) {
         this.twoFinger = false;
@@ -1282,6 +1384,19 @@ export class MapView implements ModeHost {
     // Any press, by pointer or by another key, ends a just-made sketch's hold on Backspace.
     on(this.root, 'pointerdown', () => {
       this.sketchJustMade = null;
+      this.double.down();
+    }, { capture: true });
+    // The card a first press opened may stand under the second: that click is still the second press,
+    // and the click a tap itself leaves behind is none, so neither reaches the card.
+    on(this.root, 'click', (e: MouseEvent) => {
+      if (e.target === (this.surface?.canvas ?? this.canvas) || !e.detail) return;
+      const now = performance.now();
+      const left = this.double.leftover(e.clientX, e.clientY, now);
+      const second = left ? null : this.double.second(e.clientX, e.clientY, now);
+      if (!left && !second) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (second) this.enter(second, e.clientX, e.clientY);
     }, { capture: true });
     // The keyboard moved by the person (a press anywhere, a focus they move) drops the pending focus
     // to a just-made element's Link to: the page never takes the keyboard back from them.
@@ -1462,7 +1577,9 @@ export class MapView implements ModeHost {
         if (!p) continue;
         const marked = this.marked.has(it.id);
         const selected = this.selection.has(it.id);
-        const r = sf ? reach3d(sf.iconsOn, sf.iconsOn ? sf.drawnOf(it).r : 0, marked, selected) : marked ? MARK_RING_R : selected ? SELECT_RING_R : PIN_R;
+        const r = sf ? reach3d(sf.iconsOn, sf.iconsOn ? sf.drawnOf(it).r : 0, marked, selected)
+          : it.opens ? (marked || selected ? SELECT_SHEET_R : SHEET_R)
+          : marked ? MARK_RING_R : selected ? SELECT_RING_R : PIN_R;
         if (off(p, r + 1)) continue;
         dots.push({ anchor: it.id, sx: p[0], sy: p[1], r, firm: marked || selected });
       }
@@ -1486,7 +1603,11 @@ export class MapView implements ModeHost {
         [sx, sy] = p;
         // A near point is drawn wider than a dot: its name stands clear of it.
         if (sf.iconsOn) gap = Math.max(8, sf.drawnOf(a).r + 4);
-      } else [sx, sy] = toScreen(this.camera!, this.view, a.x, a.y);
+      } else {
+        [sx, sy] = toScreen(this.camera!, this.view, a.x, a.y);
+        // A place's sheet is wider than a dot, and its ring wider still.
+        if (a.opens) gap = (this.selection.has(a.id) || this.marked.has(a.id) ? SELECT_SHEET_R : SHEET_R) + 3;
+      }
       cands.push({ anchor: a.id, text: (it as LabelItem).text, sx, sy, gap, location: a.elementType?.toLowerCase() === 'location' });
     }
     const max = Math.min(40, Math.max(8, Math.floor((this.view.w * this.view.h) / 24000)));
@@ -1927,6 +2048,8 @@ export class MapView implements ModeHost {
         /* an id the waymark refuses: the name stands alone */
       }
     }
+    const maps = this.opensOf(el);
+    if (maps.length) block.append(this.waysIn(maps));
     if (!this.unsaved) for (const p of pins) block.append(h('p', { class: 'pos' }, p.z ? `At ${p.x}, ${p.y}, height ${p.z}` : `At ${p.x}, ${p.y}`));
     const board = this.board;
     if (board) {
@@ -1975,6 +2098,24 @@ export class MapView implements ModeHost {
       /* nothing to say */
     }
     return block;
+  }
+
+  /** Go in, on the card of a place that has a map of its own; a place with several lists them, each a press. */
+  private waysIn(maps: readonly string[]): HTMLElement {
+    const go = (id: string, text: string) => button(text, () => this.host.goIn(id), { class: 'go-in', 'data-keep': `go-in-${id}`, 'data-map': id });
+    if (maps.length === 1) return h('p', { class: 'ways-in' }, go(maps[0], 'Go in'), ' ', h('span', { class: 'hint' }, `Opens the map ${this.host.mapName(maps[0])}.`));
+    const ul = h('ul', { class: 'rows' });
+    for (const id of maps) ul.append(h('li', {}, go(id, this.host.mapName(id))));
+    return h('div', { class: 'ways-in' }, h('h3', {}, `Go in (${maps.length} maps)`), ul);
+  }
+
+  /** The Maps this one stands in, over its name, each a press; null when it stands in none. */
+  private pathRow(): HTMLElement | null {
+    const path = this.host.path ?? [];
+    if (!path.length) return null;
+    const row = h('nav', { class: 'path', 'aria-label': 'The maps this one stands in' });
+    for (const s of path) row.append(button(s.name, () => this.host.goIn(s.id), { class: 'path-step', title: s.name, 'data-map': s.id }), h('span', { class: 'path-mark', 'aria-hidden': 'true' }, '›'));
+    return row;
   }
 
   /**
@@ -2104,8 +2245,7 @@ export class MapView implements ModeHost {
     this.linesOn = !this.linesOn;
     if (this.linesOn) this.hidden.delete('line');
     else this.hidden.add('line');
-    const b = this.els.linesBtn!;
-    b.setAttribute('aria-pressed', String(this.linesOn));
+    this.els.linesBtn.setAttribute('aria-pressed', String(this.linesOn));
     for (const id of [...this.selection]) if (this.scene?.byId.get(id)?.kind === 'line' && !this.linesOn) this.selection.delete(id);
     this.renderCard();
     this.invalidate();

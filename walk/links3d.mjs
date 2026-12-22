@@ -395,7 +395,11 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
       await page.mouse.up();
       await page.waitForTimeout(400);
       const sel = await page.evaluate(() => window.__mapper.selection);
+      // A layout opens with its lines off: shown here, so the focus can be read with them, then off again.
+      await page.click('button.lines-toggle');
+      await page.waitForTimeout(200);
       const focus = (await page.evaluate(() => window.__mapper.view3d))?.focus;
+      await page.click('button.lines-toggle');
       const near = NEAR[target.element] ?? [];
       check(`${vp} links3d a press selects it, and its focus is it and the Pins its links reach`, JSON.stringify(sel) === JSON.stringify([target.id]) && !!focus && focus.pins === 1 + near.length && focus.lines === near.length, JSON.stringify({ sel, focus, want: near.length }));
       await page.keyboard.press('Escape');

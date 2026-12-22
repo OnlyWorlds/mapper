@@ -51,6 +51,8 @@ export interface PinItem extends ItemBase {
   x: number;
   y: number;
   z: number;
+  /** Its element is a Location that other Maps are maps of: their ids, in order. Absent when there is none. */
+  opens?: string[];
 }
 
 export interface LineEdge {

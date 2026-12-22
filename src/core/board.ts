@@ -245,6 +245,8 @@ export function withDrafts(slice: Slice, store: WorldStore, drafts: ReadonlyMap<
 // ---- the board's words
 
 export const SAVES_LINE = 'Changes save to the world as you make them.';
+/** The same on a phone, where it shares its line with the board's presses. */
+export const SAVES_LINE_PHONE = 'Changes save as you make them.';
 /** The empty board, for a mouse: drag from the list, or choose and Place. */
 export const EMPTY_BOARD_LINE = 'Drag elements here from the list, or pick one and press Place.';
 /** The empty board on touch, where a row is chosen, not dragged, and the list is a closed sheet. */
@@ -269,6 +271,10 @@ export function swapWords(from: string, to: string): string {
 /** A sketch element's row in the List, after the placed elements. */
 export const SKETCH_ROW_WORDS = 'Sketch element, not saved';
 export const PLACE = 'Place';
+/** Beside Place once an element is chosen: a press on the map puts it there, Place in the middle. */
+export const PLACE_HINT = 'Press the map where it goes, or Place for the middle.';
+/** A picture's Map with no written size, before its picture has loaded: a writer sees why the tools are not there. */
+export const SIZE_WAIT_LINE = 'This map has no written size, so pins can be placed on it only once its picture has loaded.';
 export const ON_THIS_MAP = 'On this map';
 /** The list's toggle in the bar: one name for the list, its heading and its action agree with it. */
 export const ELEMENTS_TOGGLE = 'Elements';

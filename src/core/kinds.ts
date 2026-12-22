@@ -115,9 +115,25 @@ export function readMap(map: Row, maps: readonly Row[], pins: readonly Row[] = [
   };
 }
 
-/** Lines are always drawn on a layout map; on a plain Map they wait for the button. */
-export function linesAlwaysOn(kind: MapKind): boolean {
-  return kind === 'layout' || kind === 'layout3d';
+/** A writer's board opens on a picture or a plan; a layout is worked out from the links, never placed by hand. */
+export function takesPins(kind: MapKind): boolean {
+  return kind === 'picture' || kind === 'plan';
+}
+
+/**
+ * The lines between linked elements as a map opens: off, one press away, except on a plan opened as a
+ * board, where they are the drawing.
+ */
+export function linesOnOpen(kind: MapKind, board: boolean): boolean {
+  return board && kind === 'plan';
+}
+
+/**
+ * A picture's Map with no written size takes the picture's own, so until the picture has loaded no
+ * place on it is known, and nothing on it is changed (`from`: where the drawn frame came from).
+ */
+export function placesKnown(kind: MapKind, from: 'written' | 'picture' | 'points' | 'none' | 'plan'): boolean {
+  return kind !== 'picture' || from === 'written' || from === 'picture';
 }
 
 /**

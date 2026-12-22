@@ -18,6 +18,8 @@ function recording() {
       return (...a: unknown[]) => {
         if (k === 'fillText') calls.push(`text ${a[0]}`);
         else if (k === 'arc') calls.push(`arc ${a[2]}`);
+        // A rectangle by its middle.
+        else if (k === 'rect') calls.push(`rect ${Number(a[0]) + Number(a[2]) / 2} ${Number(a[1]) + Number(a[3]) / 2}`);
       };
     },
     set(target, k, v) {
@@ -49,7 +51,7 @@ describe('the flat surface draws every name under every Pin', () => {
   it('names over neighbouring Pins, the selected one red: every dot after every name, the selection ring too', () => {
     // Three Pins close together at the board's fit: each name runs over its neighbours' dots.
     const pins = [pin('a', 500, 500), pin('b', 520, 500), pin('c', 540, 500)];
-    const labels: Placed[] = pins.map((p) => ({ anchor: p.id, text: `Name of ${p.pin}`, side: 'right', dy: 0, rect: [0, 0, 0, 0] }));
+    const labels: Placed[] = pins.map((p) => ({ anchor: p.id, text: `Name of ${p.pin}`, side: 'right', dy: 0, gap: 8, rect: [0, 0, 0, 0] }));
     const { calls, canvas } = recording();
     const r = new Renderer(canvas);
     r.setScene(scene(pins));
@@ -64,9 +66,18 @@ describe('the flat surface draws every name under every Pin', () => {
     expect(calls.indexOf('arc 7.5')).toBeGreaterThan(lastText);
   });
 
+  it('a place that has a map of its own stands on a small sheet, under every dot; a Pin with none has no sheet', () => {
+    const { calls, canvas } = recording();
+    const r = new Renderer(canvas);
+    r.setScene(scene([pin('a', 500, 500), { ...pin('b', 520, 500), opens: ['map-b'] }]));
+    r.draw(pass({}));
+    expect(calls.filter((c) => c.startsWith('rect '))).toEqual(['rect 520 500']);
+    expect(calls.findIndex((c) => c.startsWith('rect '))).toBeLessThan(calls.indexOf(`arc ${PIN_R}`));
+  });
+
   it('a Pin being saved, drawn hollow, is over every name as well', () => {
     const pins = [pin('a', 500, 500), pin('b', 520, 500)];
-    const labels: Placed[] = pins.map((p) => ({ anchor: p.id, text: p.pin, side: 'right', dy: 0, rect: [0, 0, 0, 0] }));
+    const labels: Placed[] = pins.map((p) => ({ anchor: p.id, text: p.pin, side: 'right', dy: 0, gap: 8, rect: [0, 0, 0, 0] }));
     const { calls, canvas } = recording();
     const r = new Renderer(canvas);
     r.setScene(scene(pins));

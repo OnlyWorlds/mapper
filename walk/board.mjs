@@ -34,7 +34,7 @@ export function waymarkLevel(page, sel = '.card .block h2.el-name') {
   }, sel);
 }
 const NOT_CONFIRMED = 'The save was not confirmed. The map shows what OnlyWorlds has now.';
-const WRITE_NOTE = 'This is a write key. On a plan map, your changes save to the world. Keep the key and the PIN private.';
+const WRITE_NOTE = 'This is a write key. On a picture or a plan, your changes save to the world. Keep the key and the PIN private.';
 const NOT_WRITER_NOTE = 'This write key cannot place pins in this world: only its owner and its co-builders can. The maps here are read only.';
 const KEY_ERROR = 'This does not look like a world key. A world key starts with ow_r_ or ow_w_.';
 const PLAN_LINE = 'This map has no written size; it is drawn at least 2,000 wide and 2,000 high, larger where its pins and zones reach.';
@@ -225,7 +225,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await page.goto(`${base}/`);
       check(L('the key form is labelled World key, its field says both prefixes'), (await text(page, '#world-key-label')) === 'World key' && (await page.getAttribute('#world-key', 'placeholder')) === 'ow_r_… or ow_w_…', `${await text(page, '#world-key-label')} / ${await page.getAttribute('#world-key', 'placeholder')}`);
       const hint = await text(page, '.key-form > .hint');
-      check(L('its hint says whose write key can place pins, on plan maps, with the OnlyWorlds PIN it asks for'), !!hint && hint.includes('A read key (ow_r_) reads. A write key (ow_w_) from a world’s owner or a co-builder can also place pins on its plan maps, with the OnlyWorlds PIN it asks for.'), hint);
+      check(L('its hint says whose write key can place pins, on pictures and plans, with the OnlyWorlds PIN it asks for'), !!hint && hint.includes('A read key (ow_r_) reads. A write key (ow_w_) from a world’s owner or a co-builder can also place pins on its pictures and plans, with the OnlyWorlds PIN it asks for.'), hint);
       await page.fill('#world-key', 'not-a-key');
       await page.click('.key-form .open-key');
       check(L('a key that is no world key is said with both prefixes'), (await text(page, '.key-form .error')) === KEY_ERROR, await text(page, '.key-form .error'));
@@ -1011,12 +1011,12 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       check(L('Cancel drops it and reads the Maps again: the Map that landed shows, one of it'), keel.log.filter((r) => r.m === 'GET' && r.path === '/map/').length > reads && keel.rows(BW, 'map').filter((m) => m.name === 'Pier').length === 1 && (await page.locator('.new-map-form').count()) === 0);
       await ctx.close();
     });
-    // kinds. A picture map gives a writer no board tools.
+    // kinds. A picture map gives a writer the same board (walk/picture-a.mjs walks it).
     await part('kinds', async () => {
       const { ctx, page } = await session();
       await openKey(page, KEYS.OWN, WORLD_PIN);
       await openMap(page, PIC);
-      check(L('a picture map reads as today for a writer: no board tools'), (await page.locator('.board-toggle').count()) === 0 && (await board(page))?.on === false);
+      check(L('a picture map opens as a board for a writer'), (await page.locator('.board-toggle').count()) === 1 && (await board(page))?.on === true);
       await ctx.close();
     });
 

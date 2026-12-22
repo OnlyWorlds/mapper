@@ -61,6 +61,8 @@
 }
 
 * { box-sizing: border-box; }
+/* Some phones flash a coloured square over a canvas at each tap: the first tap selects, and shows it by itself. */
+html { -webkit-tap-highlight-color: transparent; }
 html, body, #app { margin: 0; height: 100%; }
 body {
   background: var(--bg);
@@ -129,6 +131,14 @@ label { font-weight: 600; font-size: 0.95rem; }
 .titles { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; align-self: center; }
 .map-name { font-size: 1.05rem; margin: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .kind { color: var(--muted); font-size: 0.85rem; white-space: nowrap; }
+/* The maps this one stands in, over its name, one line: a longer path scrolls sideways. */
+.path { flex: 1 1 100%; min-width: 0; display: flex; align-items: center; overflow-x: auto; scrollbar-width: none; }
+.path::-webkit-scrollbar { display: none; }
+.path-step { flex: none; max-width: 14rem; min-height: 1.6rem; padding: 0 0.15rem; border: 0; background: none; color: var(--hover); font-size: 0.85rem; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.path-step:first-child { padding-left: 0; }
+.path-step:focus-visible { outline-offset: -2px; }
+@media (hover: hover) { .path-step:hover { color: var(--link-hover); } }
+.path-mark { flex: none; padding: 0 0.15rem; color: var(--muted); font-size: 0.85rem; }
 .tools { display: flex; gap: 0.35rem; }
 .extra:empty, .status:empty { display: none; }
 .extra, .status { flex: 0 1 auto; min-height: 0; margin-top: 6px; background: var(--overlay); border: 1px solid var(--border); border-radius: 8px; padding: 0.35rem 0.6rem; font-size: 0.85rem; max-height: 30vh; overflow: auto; }
@@ -294,6 +304,14 @@ button.signin { background: var(--accent); color: var(--on-accent); border-color
      above it, so the sheet never covers the bar either. */
   .top, .mapview.panel-open .top { right: 6px; max-height: calc(45% - 14px); }
   .extra, .status { max-height: 22vh; font-size: 0.8rem; }
+  /* One bar, not three: the lines under the map's name stand in it, so the map keeps the height. */
+  .top { background: var(--overlay); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .top > .bar, .top > .extra, .top > .status { background: none; border: 0; border-radius: 0; margin: 0; }
+  .top > .extra, .top > .status { padding: 0.15rem 0.55rem; }
+  .top > .extra { border-top: 1px solid var(--border); }
+  /* A step is a finger's 44 px tall and takes the room of its words. */
+  .path { height: 44px; margin: -9px 0; }
+  .path-step { min-height: 44px; padding: 0 0.25rem; max-width: 11rem; }
   /* The element view on a phone: one line for the element, its maps behind one button. */
   .element-head .on-maps { display: none; }
   .element-head .maps-fold { display: inline-flex; align-items: center; }
@@ -341,7 +359,10 @@ button.signin { background: var(--accent); color: var(--on-accent); border-color
 .board-row.on-map { cursor: pointer; }
 .board-row[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
 .board-list-line:empty { display: none; }
-.place-row { margin: 0.4rem 0 0.2rem; }
+.place-row { display: flex; align-items: center; gap: 0.6rem; margin: 0.4rem 0 0.2rem; }
+.ways-in { margin: 0.4rem 0 0.6rem; }
+p.ways-in { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; }
+p.ways-in .hint { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
 .drag-ghost { position: fixed; z-index: 10; pointer-events: none; background: var(--surface); border: 1px solid var(--accent); border-radius: 6px; padding: 0.15rem 0.5rem; font-size: 0.85rem; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); }
 /* A press that takes something out (Take off this map, Delete sketch element): the Standard shape, an
    edge and a wash, in the danger colour (house rule 8), with what it costs beside it. */
@@ -373,12 +394,15 @@ button.danger { color: var(--error); }
   .board-rows { max-height: 28vh; }
   .type-rows, .link-targets { max-height: 24vh; }
   .board-bar .saves span { font-size: 0.8rem; }
-  /* The board on a phone: the map's name on a line of its own under the presses, whole, so two maps
-     are told apart; and every press sized for a finger, 44 px tall. */
-  .mapview.board .bar { flex-wrap: wrap; }
-  .mapview.board .titles { order: 3; flex: 1 1 100%; }
-  .mapview.board .map-name { -webkit-line-clamp: 3; line-clamp: 3; }
-  .mapview.board .tools { margin-left: auto; }
+  /* Once a change can be undone, its Undo says that it was saved, and takes the line. */
+  .board-bar .saves span:has(+ .undo:not([hidden])) { display: none; }
+  /* A map on a phone: its presses on one line, the way back giving way to them, and the map's name on
+     a line of its own under them, whole, so two maps are told apart; every press 44 px tall. */
+  .mapview .bar { flex-wrap: wrap; }
+  .mapview .bar .back-to { flex: 1 1 0; min-width: 44px; }
+  .mapview .titles { order: 3; flex: 1 1 100%; }
+  .mapview .map-name { -webkit-line-clamp: 3; line-clamp: 3; }
+  .mapview .tools { margin-left: auto; }
   .mapview.board button, .mapview.board .ow-waymark__mark, .new-map button, .pin-step button { min-height: 44px; }
   .mapview.board button.quiet { min-height: 44px; padding-top: 0.5rem; padding-bottom: 0.5rem; }
   .board-bar .saves button.undo, .board-bar .saves button.new-sketch { min-height: 44px; }

@@ -55,6 +55,8 @@ export interface Placed extends PlacedLabel {
   side: 'right' | 'left' | 'above' | 'below';
   /** The text's middle below the point, CSS pixels (0 beside it, negative above). */
   dy: number;
+  /** From the point to the text beside it, CSS pixels. */
+  gap: number;
 }
 
 function overlaps(a: readonly number[], b: readonly number[]): boolean {
@@ -160,7 +162,7 @@ export function placeLabels(cands: readonly LabelCandidate[], measure: (text: st
   const placed = new Set<string>();
   const put = (c: LabelCandidate, pick: [[number, number, number, number], Placed['side'], number] | undefined) => {
     if (!pick) return;
-    out.push({ anchor: c.anchor, text: c.text, rect: pick[0], side: pick[1], dy: pick[2] });
+    out.push({ anchor: c.anchor, text: c.text, rect: pick[0], side: pick[1], dy: pick[2], gap: c.gap ?? o.gap });
     placed.add(c.anchor);
   };
   for (const c of cands) {

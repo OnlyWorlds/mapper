@@ -672,12 +672,12 @@ for (const [vp, opts] of [
     check(`${vp} Back returns to the list`, !(await where()).includes('map='));
   });
 
-  // 5. A layout map: lines always, its depth said, its ground drawn.
+  // 5. A layout map: its lines behind the button, its depth said, its ground drawn.
   await section('5', async () => {
     await page.click('.map-row:has(.row-name:text-is("Moppetopia: layout"))');
     await complete();
     const lay = await mapper(() => window.__mapper.scene);
-    check(`${vp} the layout map draws its lines`, (await mapper(() => window.__mapper.linesShown)) === true && lay.counts.lines === 415 && lay.counts.pins === 170, JSON.stringify(lay.counts));
+    check(`${vp} the layout map holds its lines, off until asked for`, (await mapper(() => window.__mapper.linesShown)) === false && lay.counts.lines === 415 && lay.counts.pins === 170, JSON.stringify(lay.counts));
     await page.waitForFunction(() => window.__mapper.view3d?.state === 'on', null, { timeout: 30_000 });
     const status = await page.textContent('.status');
     check(`${vp} the layout opens in 3D and names its ground in one line`, status.includes('In 3D:') && status.includes('Drawn over the map Moppetopia Space Map.') && !/margin|settings|placed at|own pins/.test(status), status.slice(0, 400));
@@ -687,7 +687,8 @@ for (const [vp, opts] of [
     check(`${vp} where the ground is placed, and its height, are said under the List, headed About this layout`, about5.includes('About this layout') && about5.includes('The map Moppetopia Space Map is placed at 0, 0, at height 750 in 3D.'), about5.slice(0, 300));
     const fits5 = await page.evaluate(() => { const b = document.querySelector('.top .status'); return b ? { sh: b.scrollHeight, ch: b.clientHeight } : null; });
     check(`${vp} every line over the layout is read whole, none cut at the box's edge`, !!fits5 && fits5.sh <= fits5.ch + 1, JSON.stringify(fits5));
-    check(`${vp} no buttons for lines on a layout`, (await page.locator('button:has-text("Show links")').count()) === 0);
+    await page.click('button.lines-toggle');
+    check(`${vp} one button shows a layout's lines`, (await page.locator('button:has-text("Show links")').count()) === 1 && (await mapper(() => window.__mapper.linesShown)) === true);
     await page.waitForTimeout(300);
     await snap('layout');
     if (phone) {
@@ -775,14 +776,16 @@ for (const [vp, opts] of [
       check(`${vp} 3D: the camera is never written`, !(await where()).includes('at='), await where());
     }
     if (!phone) {
-      // The hover's cursor shows on the canvas drawn; Escape on the card hands focus back to it.
-      await page.mouse.move(target.x, target.y);
+      // The hover's cursor shows on the canvas drawn; Escape on the card hands focus back to it. The turn
+      // moved the Pin: it is found again (the links, which used to lie under the old spot, are off).
+      const turned = await mapper((id) => window.__mapper.screenOf(id), target.id);
+      await page.mouse.move(turned.x, turned.y);
       await page.waitForTimeout(150);
       check(`${vp} 3D: a hovered Pin shows the pointer cursor`, (await page.evaluate(() => document.querySelector('canvas.surface-3d').style.cursor)) === 'pointer');
       await page.focus('.card .close');
       await page.keyboard.press('Escape');
       check(`${vp} 3D: Escape on the card hands the keyboard back to the 3D map`, String(await page.evaluate(() => document.activeElement?.className ?? '')).includes('surface-3d'), await page.evaluate(() => document.activeElement?.tagName));
-      await press(target.x, target.y);
+      await press(turned.x, turned.y);
       await page.waitForSelector('.card:not([hidden])');
     }
     const kept = await mapper(() => window.__mapper.selection);

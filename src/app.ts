@@ -12,7 +12,8 @@ import { AddressWriter, backPlace, fromAddress, type Address, type EntryState } 
 import { DEMOS } from './core/demos';
 import { accountOrder, homeOrder, mostMapsOrder, smallPicture, mostMapsWords, nameOrder, roleWords, rungOf, worldCount, type HomeSort, type WorldCount } from './core/home';
 import { encodeHold, flatHold, holdKey, holdsFor, isPublicKey, keepHold, keyHash12, pageHolds, readHold, type HoldRead, type PageHolds, type Who } from './core/hold';
-import { elementMapOrder, partLine, readMap, type MapReading } from './core/kinds';
+import { elementMapOrder, partLine, placesKnown, readMap, takesPins, type MapReading } from './core/kinds';
+import { mapName, pathTo } from './core/ways';
 import { mapTree, type Ordered } from './core/map-order';
 import {
   AGAIN_BUTTON, CANCEL_BUTTON, ceilingWords3d, EMPTY_LINE, FAILED_LINE, HEAD, KEPT_DEVICE_LINE, KEPT_PAGE_LINE, keptWords, KIND_WORDS, longWords3d, layingWords, LOST_LINE, MADE_UP_MAP,
@@ -31,7 +32,7 @@ import { Api, asFailure, ENDED_LINE, failureWords, ReadFailure, ReadQueue } from
 import { LostAnswer, WriteClient } from './net/write';
 import { Minter } from './work/mint';
 import { revokeAfter, revokeKeysWithoutToken, type Ending } from './work/ending';
-import { accountHeadWords, keyHeadWords, newMapWords, sketchesDroppedWords, BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk, NO_MAPS_WRITER_LINE, noLayoutsWriterWords } from './core/board';
+import { accountHeadWords, keyHeadWords, newMapWords, sketchesDroppedWords, BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, SIZE_WAIT_LINE, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk, NO_MAPS_WRITER_LINE, noLayoutsWriterWords } from './core/board';
 import { Board, type CreateAttempt, type MapResult } from './work/board';
 import { openHolds } from './net/holds';
 import { backButton, backWords, button, clear, h, isPhone, typeName } from './ui/dom';
@@ -118,12 +119,12 @@ const SIGNING_OUT_WAITS_LINE = 'Signing out once your last change has finished�
 const SIGN_IN_HINT = 'Signed in, the mapper reads your worlds, and can make a key to save maps in a world you own or build. It makes that key at your first change in the world, and removes it when you sign out. Your sign-in is kept in this page’s memory. It is removed when you sign out, and ends by itself before six hours are up. A reload asks you to sign in again.';
 /** The key's end: the board removed its key and the token, ten minutes before keel would end the token. */
 const KEY_END_LINE = 'Your sign-in ended, so the mapper signed you out. Sign in again to go on.';
-const KEY_HINT = 'Make a world key on onlyworlds.com, on the world’s page. A read key (ow_r_) reads. A write key (ow_w_) from a world’s owner or a co-builder can also place pins on its plan maps, with the OnlyWorlds PIN it asks for. The key stays in this page while it is open and is never stored: a reload asks for it again.';
+const KEY_HINT = 'Make a world key on onlyworlds.com, on the world’s page. A read key (ow_r_) reads. A write key (ow_w_) from a world’s owner or a co-builder can also place pins on its pictures and plans, with the OnlyWorlds PIN it asks for. The key stays in this page while it is open and is never stored: a reload asks for it again.';
 /** Under the List, once an element marked hidden is drawn. */
 const HIDDEN_LINE = 'Elements marked hidden are drawn as pins without links, as the OnlyWorlds graph rules have it.';
 const PIN_OWNER_HINT = 'Left empty, the mapper asks for it at the first save that needs it.';
 const PIN_PERSON_HINT = 'This is a co-builder’s key. Saving needs your own OnlyWorlds PIN, the one for your account.';
-const WRITER_NOTE = 'This is a write key. On a plan map, your changes save to the world. Keep the key and the PIN private.';
+const WRITER_NOTE = 'This is a write key. On a picture or a plan, your changes save to the world. Keep the key and the PIN private.';
 const NOT_WRITER_NOTE = 'This write key cannot place pins in this world: only its owner and its co-builders can. The maps here are read only.';
 const UNCHECKED_NOTE = 'This write key could not be checked, so the maps here are read only. Paste it again to try once more.';
 const SIGNED_OUT_LINE ='Signed out, and the sign-in is removed from your OnlyWorlds account. On a shared computer, sign out of onlyworlds.com too: until you do, the next Sign in here goes straight through.';
@@ -2199,6 +2200,8 @@ export class App {
         else this.go({ ...HOME, world: ws.id });
       },
       backName: this.backName(ws),
+      goIn: (id: string) => this.go({ ...HOME, world: ws.id, map: id }),
+      mapName: (id: string) => mapName(ws.store.get(id)),
     };
     const mv = new MapView(host, this.page, reading, null, { at: null, element: null, flat: this.writer.current().view === 'flat', unsaved: true });
     this.map = mv;
@@ -2364,9 +2367,9 @@ export class App {
       about.push(`The map ${ground.name} is placed ${where}. ${what}; its own pins are not drawn.`);
     }
     if (reading.pictureRefused) notes.push('This map names a picture that is not on a secure (https) address, so it is not drawn.');
-    if (!element && reading.kind === 'plan' && ws.board?.off) notes.push(ws.board.off);
-    // A Map that is no longer a plan (a picture or a layout added elsewhere) drops the board's sketches on it, said once.
-    if (reading.kind !== 'plan' && ws.board) {
+    if (!element && takesPins(reading.kind) && ws.board?.off) notes.push(ws.board.off);
+    // A Map made a layout elsewhere drops the board's sketches on it, said once.
+    if (!takesPins(reading.kind) && ws.board) {
       const n = ws.board.sketchesOn(mapId).length;
       if (n) {
         ws.board.sketches.delete(mapId);
@@ -2374,7 +2377,7 @@ export class App {
       }
     }
     // A board draws its links for a keeper, hidden ends included (so About's hidden line is not said there).
-    const boardPage = !element && reading.kind === 'plan' && !!ws.board && (!ws.board.off || ws.board.sketchesOn(mapId).length > 0);
+    const boardPage = !element && takesPins(reading.kind) && !!ws.board && (!ws.board.off || ws.board.sketchesOn(mapId).length > 0);
 
     let pictureSize: { w: number; h: number } | null = null;
     const host = {
@@ -2394,16 +2397,33 @@ export class App {
         else this.go({ world: ws.id, map: null, element: null, type: null, at: null, measure: false });
       },
       backName: this.backName(ws),
+      path: pathTo(maps, mapId),
+      goIn: (id: string) => this.go({ ...HOME, world: ws.id, map: id }),
+      mapName: (id: string) => mapName(ws.store.get(id)),
     };
     const mv = new MapView(host, this.page, reading, ground, { at: a.at, element, flat: a.view === 'flat' });
     this.map = mv;
     if (header) mv.setExtra(header);
-    // A board: a plan, on its own page (not an element's), for a writer.
+    // A board: a picture or a plan, on its own page (not an element's), for a writer.
     // Its tools off (a sign-in whose account has no PIN): read as any reader's, with the line that says why;
     // sketches drawn before the tools went off stay drawn, with their presses off.
     const board = boardPage ? ws.board : null;
     let panel: BoardPanel | null = null;
-    if (board) {
+    /** The board's tools, once the frame is known: a place read before that would be written wrong. */
+    const openBoard = (from: Scene['frame']['from']) => {
+      if (!board || panel) return;
+      const waits = notes.indexOf(SIZE_WAIT_LINE);
+      if (!placesKnown(reading.kind, from)) {
+        if (waits < 0) {
+          notes.push(SIZE_WAIT_LINE);
+          push();
+        }
+        return;
+      }
+      if (waits >= 0) {
+        notes.splice(waits, 1);
+        push();
+      }
       board.open();
       const p = new BoardPanel({
         board,
@@ -2440,7 +2460,7 @@ export class App {
         board.rereadPins = null;
         board.leave();
       };
-    }
+    };
 
     const steps: ReadStep[] = [
       { name: 'pins', state: 'waiting', calls: 0 },
@@ -2520,6 +2540,7 @@ export class App {
         const slice = board ? withDrafts(read, ws.store, board.drafts, board.draftBodies) : read;
         const keeper = board ? (ws.rung === 'owner' ? 'owner' : 'co-builder') : null;
         const scene: Scene = build({ slice, reading, ground, rung: ws.rung, complete, pictureSize, versionOf: (id) => ws.store.version(id), keeper }, ws.graphs);
+        openBoard(scene.frame.from);
         mv.setScene(scene);
         panel?.render();
         // Said only when an element marked hidden is drawn, and then under the List, in About.
