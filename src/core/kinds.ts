@@ -115,9 +115,34 @@ export function readMap(map: Row, maps: readonly Row[], pins: readonly Row[] = [
   };
 }
 
-/** Lines are always drawn on a layout map; on a plain Map they wait for the button. */
-export function linesAlwaysOn(kind: MapKind): boolean {
-  return kind === 'layout' || kind === 'layout3d';
+/** A writer's board opens on a picture or a plan; a layout is worked out from the links, never placed by hand. */
+export function takesPins(kind: MapKind): boolean {
+  return kind === 'picture' || kind === 'plan';
+}
+
+/**
+ * The lines between linked elements as a map opens: off, one press away, except on a plan opened as a
+ * board, where they are the drawing.
+ */
+export function linesOnOpen(kind: MapKind, board: boolean): boolean {
+  return board && kind === 'plan';
+}
+
+type Sized = Pick<MapReading, 'kind' | 'pictureRefused' | 'width' | 'height'>;
+
+/**
+ * Why no place on a Map that names a picture can be known, or null when it can: a place is counted in the
+ * Map's written size, or, with neither side written, in the picture's own once it has loaded. One side
+ * alone (or one not above 0) is read differently by each tool, and a picture that is never drawn gives
+ * no size. `from`: where the drawn frame came from. A Map that names no picture has a frame of its own.
+ */
+export function placesUnknown(r: Sized, from: 'written' | 'picture' | 'points' | 'none' | 'plan'): 'waits' | 'refused' | 'half' | null {
+  if (r.kind !== 'picture' && !r.pictureRefused) return null;
+  const { width: w, height: h } = r;
+  if (w !== null && w > 0 && h !== null && h > 0) return null;
+  if (w !== null || h !== null) return 'half';
+  if (r.pictureRefused) return 'refused';
+  return from === 'picture' ? null : 'waits';
 }
 
 /**

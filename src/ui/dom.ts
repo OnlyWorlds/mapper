@@ -18,7 +18,7 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
-export function button(text: string, onPress: () => void, attrs: Record<string, string | boolean | undefined> = {}): HTMLButtonElement {
+export function button(text: string, onPress: (e: MouseEvent) => void, attrs: Record<string, string | boolean | undefined> = {}): HTMLButtonElement {
   const b = h('button', { type: 'button', ...attrs }, text);
   b.addEventListener('click', onPress);
   return b;

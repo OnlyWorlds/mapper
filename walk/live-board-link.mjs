@@ -439,6 +439,8 @@ try {
     await page.click('.card .link-to');
     await page.click(`.card .link-target[data-el="${other}"]`);
     await page.waitForSelector('.card .offer', { timeout: 10_000 });
+    // A person's pace: within half a second a press where the target stood is the second half of a double click.
+    await page.waitForTimeout(550);
     return page.evaluate(() => [...document.querySelectorAll('.card .offer')].map((b) => b.getAttribute('data-field')));
   }
   const offered = await offersFrom([pinRead.json?.x ?? sk.x, pinRead.json?.y ?? sk.y], HARBOUR);

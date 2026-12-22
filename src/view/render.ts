@@ -8,6 +8,7 @@ import type { Placed } from '../core/labels';
 import type { Scene } from '../core/scene';
 import type { Item, ItemKind, PinItem, ZoneItem } from '../core/types';
 import { levelFor, type Picture } from './picture';
+import { TYPE_ICON_PATHS } from './type-icons';
 import { toneLook } from '../core/tones';
 
 export interface Theme {
@@ -74,6 +75,11 @@ export interface ViewPass {
 }
 
 export const PIN_R = 4.5;
+/**
+ * The sign of a place that has a map of its own: the standard's icon for a Map, hung at the top right of
+ * its Pin, above where its name starts. Its middle from the Pin's, and its side, in CSS pixels.
+ */
+export const MAP_SIGN = { x: 9, y: -13, side: 12 };
 /** The rings drawn over the Pins, radius and line width, and the reach of each (what a name keeps clear of). */
 const MARK_RING = { r: 11, w: 2 };
 const SELECT_RING = { r: 7.5, w: 2.5 };
@@ -95,6 +101,10 @@ export class Renderer {
   private roads: ZoneItem[] = [];
   private linesPath: Path2D | null = null;
   private pinsByStyle = new Map<string, PinItem[]>();
+  /** The Pins of places that have a map of their own. */
+  private places: PinItem[] = [];
+  /** Made at the first place drawn, so a browser without paths still opens a map that has none. */
+  private mapSign: Path2D | null = null;
   /** Draw calls made, and the last one's duration. */
   draws = 0;
   lastDrawMs = 0;
@@ -116,6 +126,7 @@ export class Renderer {
     const lines = new Path2D();
     let anyLine = false;
     this.pinsByStyle.clear();
+    this.places = [];
     for (const it of scene.items) {
       if (it.kind === 'zone') {
         let p = this.zonePaths.get(it.id + '#' + it.points.length);
@@ -131,6 +142,7 @@ export class Renderer {
         lines.lineTo(it.bx, it.by);
         anyLine = true;
       } else if (it.kind === 'pin') {
+        if (it.opens) this.places.push(it);
         const l = this.pinsByStyle.get(it.style);
         if (l) l.push(it);
         else this.pinsByStyle.set(it.style, [it]);
@@ -337,7 +349,7 @@ export class Renderer {
         if (!a) continue;
         const [sx, sy] = at(a);
         const beside = l.side === 'right' || l.side === 'left';
-        const tx = l.side === 'right' ? sx + 8 : l.side === 'left' ? sx - 8 : sx;
+        const tx = l.side === 'right' ? sx + l.gap : l.side === 'left' ? sx - l.gap : sx;
         const ty = sy + (beside ? 0 : l.dy);
         ctx.textAlign = l.side === 'right' ? 'left' : l.side === 'left' ? 'right' : 'center';
         ctx.strokeStyle = theme.halo;
@@ -350,12 +362,33 @@ export class Renderer {
 
     // Pins, batched by style. A Pin being saved is drawn hollow after the batches.
     if (!v.hidden.has('pin')) {
+      const colourOf = (style: string) => {
+        const g = style.slice(4) as ElementGroup | 'none';
+        return g === 'none' ? theme.pinNone : GROUP_COLORS[g]?.[theme.mode] ?? theme.pinNone;
+      };
+      // Under every dot, so a sign never hides a Pin beside it. The icon's box is 0 -960 960 960.
+      const k = MAP_SIGN.side / 960;
+      const sign = this.places.length ? (this.mapSign ??= new Path2D(TYPE_ICON_PATHS.map)) : null;
+      for (const p of this.places) {
+        if (!sign) break;
+        const [sx, sy] = at(p);
+        if (sx < -20 || sy < -20 || sx > view.w + 20 || sy > view.h + 20) continue;
+        ctx.save();
+        ctx.translate(sx + MAP_SIGN.x - MAP_SIGN.side / 2, sy + MAP_SIGN.y + MAP_SIGN.side / 2);
+        ctx.scale(k, k);
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = theme.halo;
+        ctx.lineWidth = 3.5 / k;
+        ctx.stroke(sign);
+        ctx.fillStyle = theme.label;
+        ctx.fill(sign);
+        ctx.restore();
+      }
       ctx.lineWidth = 1.25;
       ctx.strokeStyle = theme.pinRing;
       const hollow: [PinItem, string][] = [];
       for (const [style, pins] of this.pinsByStyle) {
-        const g = style.slice(4) as ElementGroup | 'none';
-        const colour = g === 'none' ? theme.pinNone : GROUP_COLORS[g]?.[theme.mode] ?? theme.pinNone;
+        const colour = colourOf(style);
         ctx.fillStyle = colour;
         ctx.beginPath();
         for (const p of pins) {
@@ -382,13 +415,13 @@ export class Renderer {
         ctx.stroke();
       }
     }
-    const ring = (it: Item | undefined, color: string, r: number, width: number) => {
+    const ring = (it: Item | undefined, color: string, w: { r: number; w: number }) => {
       if (!it || it.kind !== 'pin' || v.hidden.has('pin')) return;
       const [sx, sy] = at(it);
       ctx.beginPath();
-      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.arc(sx, sy, w.r, 0, Math.PI * 2);
       ctx.strokeStyle = color;
-      ctx.lineWidth = width;
+      ctx.lineWidth = w.w;
       ctx.stroke();
     };
     // Sketches: a dashed rim and no fill, ringed as a Pin is when selected.
@@ -410,9 +443,9 @@ export class Renderer {
         ctx.stroke();
       }
     }
-    for (const id of v.marked) ring(scene.byId.get(id), theme.accent, MARK_RING.r, MARK_RING.w);
-    for (const id of v.selection) ring(scene.byId.get(id), theme.accent, SELECT_RING.r, SELECT_RING.w);
-    if (v.hover && !v.selection.has(v.hover)) ring(scene.byId.get(v.hover), theme.hover, SELECT_RING.r, SELECT_RING.w);
+    for (const id of v.marked) ring(scene.byId.get(id), theme.accent, MARK_RING);
+    for (const id of v.selection) ring(scene.byId.get(id), theme.accent, SELECT_RING);
+    if (v.hover && !v.selection.has(v.hover)) ring(scene.byId.get(v.hover), theme.hover, SELECT_RING);
     this.lastDrawMs = performance.now() - t0;
   }
 

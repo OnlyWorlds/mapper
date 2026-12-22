@@ -11,6 +11,7 @@ import { cp, byName, str } from './rows';
 import type { Slice } from './slice';
 import { kindWords, toneOf, type Tone } from './tones';
 import { placedOn } from './unplaced';
+import { mapsOfPlaces } from './ways';
 import type { Item, LabelItem, LineEdge, LineItem, PictureItem, PinItem, Row, ZoneItem } from './types';
 
 /** Who reads: the public (keyless), the owner, or any other key, read over its served set. */
@@ -290,11 +291,15 @@ export function build(input: BuildInput, cache: GraphCache): Scene {
   items.push(...zones);
 
   const pins: PinItem[] = [];
+  const places = mapsOfPlaces(slice.maps, slice.mapId);
   for (const p of ms.pins) {
     if (p.map !== slice.mapId) continue;
     const served = p.element_id ? bodyOf.get(p.element_id) : undefined;
     const type = served && typeof served.type === 'string' ? served.type : p.element_type;
-    pins.push(pinItem(p, type ? type.toLowerCase() : null));
+    const pin = pinItem(p, type ? type.toLowerCase() : null);
+    const opens = p.element_id ? places.get(p.element_id) : undefined;
+    if (opens) pin.opens = opens;
+    pins.push(pin);
   }
 
   const { graph, degree } = cache.get(slice.mapId, slice.bodies, input.rung, input.versionOf, input.keeper ?? null);

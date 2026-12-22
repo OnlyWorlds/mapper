@@ -152,6 +152,7 @@ export async function boardLinkWalk({ browser, which, vp, opts, check, base, onl
     }, [p]);
   };
   async function newSketch(page, name) {
+    if (!(await page.locator('.new-sketch').isVisible())) await page.click('.board-toggle');
     await page.click('.new-sketch');
     await page.waitForSelector('#sketch-name', { state: 'visible', timeout: 5000 });
     await page.fill('#sketch-name', name);
@@ -185,6 +186,8 @@ export async function boardLinkWalk({ browser, which, vp, opts, check, base, onl
     const targets = await page.evaluate(() => [...document.querySelectorAll('.card .link-target')].map((b) => b.getAttribute('data-el')));
     await page.click(`.card .link-target[data-el="${other}"]`);
     await page.waitForSelector('.card .offer, .card .link-none', { timeout: 5000 });
+    // A person's pace: within half a second a press where the target stood is the second half of a double click.
+    await page.waitForTimeout(550);
     const offers = await page.evaluate(() => [...document.querySelectorAll('.card .offer')].map((b) => ({ field: b.getAttribute('data-field'), holder: b.getAttribute('data-holder'), text: b.querySelector('.row-name').textContent, linked: b.classList.contains('linked'), disabled: b.disabled, marks: [...b.parentElement.querySelectorAll('.mark')].map((m) => m.textContent), desc: b.getAttribute('aria-describedby') })));
     const heads = await page.evaluate(() => [...document.querySelectorAll('.card .offer-head')].map((h) => h.textContent));
     return { targets, offers, heads };
@@ -228,7 +231,7 @@ export async function boardLinkWalk({ browser, which, vp, opts, check, base, onl
     // sight beside it; the press that made it says "sketch element", and so does the card's head.
     const fOpen = await openAtOnce(page, 'Finch');
     check(L('notes6: a sketch element made by New sketch element opens its card at once ("Sketch element, not saved"), the keyboard on the map, the sketch in sight'), fOpen.card && fOpen.name === 'Finch' && fOpen.head === 'Sketch element, not saved' && fOpen.focus && fOpen.inSight, JSON.stringify(fOpen));
-    check(L('notes6: the press says New sketch element'), (await text(page, '.board-bar .new-sketch')) === 'New sketch element');
+    check(L('notes6: the press says New sketch element'), (await page.locator('.board-list .new-sketch').textContent()) === 'New sketch element');
     // A sketch element has no undo: Backspace, pressed once more after its name's Enter, keeps it.
     await page.keyboard.press('Backspace');
     await sleep(150);

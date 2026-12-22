@@ -61,6 +61,8 @@
 }
 
 * { box-sizing: border-box; }
+/* Some phones flash a coloured square over a canvas at each tap: the first tap selects, and shows it by itself. */
+html { -webkit-tap-highlight-color: transparent; }
 html, body, #app { margin: 0; height: 100%; }
 body {
   background: var(--bg);
@@ -125,13 +127,41 @@ label { font-weight: 600; font-size: 0.95rem; }
    and the lines below it shrink and scroll. */
 .top { position: absolute; top: 8px; left: 8px; right: 8px; max-width: 46rem; max-height: 60%; display: flex; flex-direction: column; pointer-events: none; }
 .top > * { pointer-events: auto; }
-.bar { flex: none; display: flex; align-items: flex-start; gap: 0.5rem; background: var(--overlay); border: 1px solid var(--border); border-radius: 8px; padding: 0.35rem 0.45rem; }
+/* One bar: the presses and the map's name, a quiet row under it, and below a rule only what asks or tells. */
+.top { background: var(--overlay); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.quiet-row { grid-column: 2 / -1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.35rem; color: var(--muted); font-size: 0.85rem; }
+.quiet-row p { margin: 0; font-size: inherit; }
+.quiet-row .board-bar, .quiet-row .saves { display: contents; }
+/* A long Undo is cut short in the row (its whole in its title), so a change never makes the bar taller. */
+.quiet-row button { flex: 0 1 auto; min-width: 0; min-height: 1.6rem; padding: 0 0.3rem; font-size: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 1200px) {
+  .mapview.board .top { max-width: 52rem; }
+  .mapview.board .quiet-row { flex-wrap: nowrap; }
+  .quiet-row .counts, .quiet-row .saves-line { flex: none; }
+}
+.quiet-row .saves-line::before { content: '· '; }
+.quiet-row .saved { display: none; }
+.go-in-note { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 0.6rem; padding: 0.1rem 0.6rem; border-top: 1px solid var(--border); font-size: 0.85rem; }
+.go-in-note p { flex: 1 1 14rem; margin: 0.25rem 0; }
+.bar { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 0 0.5rem; padding: 0.35rem 0.45rem; }
 .titles { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; align-self: center; }
 .map-name { font-size: 1.05rem; margin: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .kind { color: var(--muted); font-size: 0.85rem; white-space: nowrap; }
+/* The maps this one stands in, over its name, one line: a longer path keeps its first and its last,
+   with one press for those between; opened, it wraps, and past a few lines it scrolls. */
+.path { flex: 1 1 100%; min-width: 0; display: flex; align-items: center; overflow: hidden; }
+.path-step { flex: none; max-width: 14rem; min-height: 1.6rem; padding: 0 0.15rem; border: 0; background: none; color: var(--hover); font-size: 0.85rem; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.path-step:first-child { padding-left: 0; }
+.path-more { flex: none; min-width: 1.6rem; min-height: 1.6rem; padding: 0 0.2rem; border: 0; background: none; color: var(--hover); font-weight: 600; }
+.path:not(.folded) .path-more, .path:not(.folded) .path-more-mark, .path.folded .middle { display: none; }
+.path.folded .path-step, .path:not(:has(.path-more)) .path-step { flex: 0 1 auto; min-width: 2.5rem; }
+.path.opened { flex-wrap: wrap; max-height: 7rem; overflow-y: auto; }
+.path-step:focus-visible { outline-offset: -2px; }
+@media (hover: hover) { .path-step:hover { color: var(--link-hover); } }
+.path-mark { flex: none; padding: 0 0.15rem; color: var(--muted); font-size: 0.85rem; }
 .tools { display: flex; gap: 0.35rem; }
-.extra:empty, .status:empty { display: none; }
-.extra, .status { flex: 0 1 auto; min-height: 0; margin-top: 6px; background: var(--overlay); border: 1px solid var(--border); border-radius: 8px; padding: 0.35rem 0.6rem; font-size: 0.85rem; max-height: 30vh; overflow: auto; }
+.extra:empty, .status:empty, .extra:has(> .board-lines):not(:has(> .board-lines > :not([hidden]))) { display: none; }
+.extra, .status { flex: 0 1 auto; min-height: 0; border-top: 1px solid var(--border); padding: 0.25rem 0.6rem; font-size: 0.85rem; max-height: 30vh; overflow: auto; }
 .status p { margin: 0.15rem 0; }
 .element-head p { margin: 0.1rem 0; }
 .chips { list-style: none; display: flex; flex-wrap: wrap; gap: 0.3rem; padding: 0; margin: 0.3rem 0; }
@@ -292,8 +322,15 @@ button.signin { background: var(--accent); color: var(--on-accent); border-color
   .map-name { font-size: 0.98rem; }
   /* On a phone the card is a sheet from the bottom (at most 55% of the height): the top block ends
      above it, so the sheet never covers the bar either. */
-  .top, .mapview.panel-open .top { right: 6px; max-height: calc(45% - 14px); }
-  .extra, .status { max-height: 22vh; font-size: 0.8rem; }
+  /* The map keeps 70% of the height whatever is said over it: past that, the lines under the name scroll
+     in their place. A PIN being asked for, or a read waiting its turn, may take more until it is over; so may a layout drawn here, a
+     picture of the world and no map to work on, whose lines are read whole. */
+  .top, .mapview.panel-open .top { right: 6px; max-height: calc(30% - 12px); }
+  .top:has(.pin-ask:not([hidden])), .top:has(.status .wait), .top:has(.path.opened), .mapview.unsaved .top, .mapview.panel-open .top:has(.pin-ask:not([hidden])) { max-height: calc(45% - 14px); }
+  .extra, .status { min-height: 1.9rem; max-height: 22vh; font-size: 0.8rem; }
+  .extra, .status { padding: 0.15rem 0.55rem; }
+  /* A step is a finger's 44 px tall. */
+  .path-step { min-height: 44px; padding: 0 0.25rem; max-width: 11rem; }
   /* The element view on a phone: one line for the element, its maps behind one button. */
   .element-head .on-maps { display: none; }
   .element-head .maps-fold { display: inline-flex; align-items: center; }
@@ -322,8 +359,7 @@ button.signin { background: var(--accent); color: var(--on-accent); border-color
 /* The board: a plan in a writer's hands. Its lines under the bar, its list in the panel (a sheet on
    a phone), Take off this map in the card. */
 .board-bar p { margin: 0.15rem 0; }
-.board-bar .saves { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.5rem; }
-.board-bar .saves button.undo { min-height: 1.9rem; }
+@media (max-width: 640px) { .mapview.board .quiet-row button { min-width: 44px; padding: 0 0.3rem; } }
 .board-bar [hidden] { display: none; }
 .pin-ask { margin: 0.3rem 0; }
 .pin-ask label { font-size: 0.9rem; }
@@ -341,7 +377,11 @@ button.signin { background: var(--accent); color: var(--on-accent); border-color
 .board-row.on-map { cursor: pointer; }
 .board-row[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
 .board-list-line:empty { display: none; }
-.place-row { margin: 0.4rem 0 0.2rem; }
+.place-hint { min-height: 1.35em; margin: 0.4rem 0 0.2rem; }
+.sketch-row-new { margin: 0.3rem 0 0.1rem; }
+.ways-in { margin: 0.4rem 0 0.6rem; }
+p.ways-in { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; }
+p.ways-in .hint { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
 .drag-ghost { position: fixed; z-index: 10; pointer-events: none; background: var(--surface); border: 1px solid var(--accent); border-radius: 6px; padding: 0.15rem 0.5rem; font-size: 0.85rem; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); }
 /* A press that takes something out (Take off this map, Delete sketch element): the Standard shape, an
    edge and a wash, in the danger colour (house rule 8), with what it costs beside it. */
@@ -359,7 +399,6 @@ button.danger { color: var(--error); }
 .block h2.el-name .ow-waymark__mark { align-items: center; }
 .kind-said { margin-top: 0; overflow-wrap: anywhere; }
 /* Sketches (page memory only) and a line between two elements. */
-.board-bar .saves button.new-sketch { min-height: 1.9rem; }
 .sketch-ask { position: absolute; z-index: 6; }
 .sketch-ask input { font: inherit; width: 13rem; min-height: 2.1rem; padding: 0.25rem 0.45rem; border: 1px dashed var(--accent); border-radius: 6px; background: var(--surface); color: inherit; }
 .type-rows, .link-targets { max-height: 40vh; overflow: auto; }
@@ -372,16 +411,30 @@ button.danger { color: var(--error); }
 @media (max-width: 640px) {
   .board-rows { max-height: 28vh; }
   .type-rows, .link-targets { max-height: 24vh; }
-  .board-bar .saves span { font-size: 0.8rem; }
-  /* The board on a phone: the map's name on a line of its own under the presses, whole, so two maps
-     are told apart; and every press sized for a finger, 44 px tall. */
-  .mapview.board .bar { flex-wrap: wrap; }
-  .mapview.board .titles { order: 3; flex: 1 1 100%; }
-  .mapview.board .map-name { -webkit-line-clamp: 3; line-clamp: 3; }
-  .mapview.board .tools { margin-left: auto; }
+  /* A map on a phone: its presses on one line, the way back giving way to them, and the map's name on
+     a line of its own under them, whole, so two maps are told apart; every press 44 px tall. */
+  .mapview .bar { display: flex; flex-wrap: wrap; align-items: center; }
+  .mapview .bar::after { content: ''; order: 3; flex: 1 0 100%; }
+  .mapview .bar .back-to { flex: 1 1 0; min-width: 44px; }
+  /* Two rows: the presses, then the path with the map's name, and at its end Saved, Undo and Redo. What
+     kind of map it is, what it holds and that changes save are left to a desk. */
+  .mapview .titles { order: 4; flex: 1 1 0; flex-wrap: nowrap; align-items: center; gap: 0.2rem; }
+  .mapview .kind, .quiet-row .counts, .quiet-row .saves-line { display: none; }
+  /* The path gives way before the name does. */
+  .mapview .path { flex: 0 1000 auto; min-width: 5.5rem; }
+  .mapview .path:has(.path-more) { min-width: 10.5rem; }
+  .mapview .titles:has(.path.opened) { flex-wrap: wrap; }
+  .mapview .path.opened { flex: 1 1 100%; max-height: 8.5rem; }
+  .path-more { min-width: 44px; }
+  .mapview .map-name { flex: 0 1 auto; min-width: 0; margin: 0.2rem 0; }
+  .quiet-row { order: 5; flex: none; flex-wrap: nowrap; }
+  .quiet-row .saved { display: inline; }
+  .quiet-row .saved:not(:empty) { padding-right: 0.3rem; }
+  .quiet-row .what { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .mapview .map-name { -webkit-line-clamp: 3; line-clamp: 3; }
+  .mapview .tools { margin-left: auto; }
   .mapview.board button, .mapview.board .ow-waymark__mark, .new-map button, .pin-step button { min-height: 44px; }
   .mapview.board button.quiet { min-height: 44px; padding-top: 0.5rem; padding-bottom: 0.5rem; }
-  .board-bar .saves button.undo, .board-bar .saves button.new-sketch { min-height: 44px; }
 }
 /* A map inside another, one step in per level of the world's own order (drawn up to eight steps). */
 .rows li.nested { margin-left: calc(min(var(--depth), 8) * 1.5rem); }

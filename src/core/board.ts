@@ -144,16 +144,18 @@ export function placeSpot(centre: { x: number; y: number }, taken: readonly { x:
 
 /** One act that landed, for Undo. */
 export interface UndoEntry {
-  act: 'place' | 'move' | 'promote' | 'link';
+  act: 'place' | 'move' | 'promote' | 'link' | 'take off';
   /**
    * The id of the row the act wrote, and its undo writes: a Pin's for a place, a move or a promote
-   * (whose undo takes back the Pin only), the holding element's for a link.
+   * (whose undo takes back the Pin only) or a take off, the holding element's for a link.
    */
   pin: string;
   /** The element's name when the act landed, for the press's words. */
   name: string;
   /** A move's place before it. */
   from?: { x: number; y: number };
+  /** A take off: the create that puts the same Pin back (core/put-back.ts). */
+  body?: Record<string, unknown>;
   /** A link: the holder's type, the field, its kind, the element it named, and a single link's value before. */
   link?: { type: string; field: string; kind: 'single_link' | 'multi_link'; other: string; otherName: string; old: string | null };
 }
@@ -245,22 +247,26 @@ export function withDrafts(slice: Slice, store: WorldStore, drafts: ReadonlyMap<
 // ---- the board's words
 
 export const SAVES_LINE = 'Changes save to the world as you make them.';
-/** The empty board, for a mouse: drag from the list, or choose and Place. */
-export const EMPTY_BOARD_LINE = 'Drag elements here from the list, or pick one and press Place.';
+/** On a phone, said for a moment after each act that saved. */
+export const SAVED_WORD = 'Saved';
+/** The empty board, for a mouse: drag from the list, or choose and press the map. */
+export const EMPTY_BOARD_LINE = 'Drag an element here from the list, or pick one and press the map.';
 /** The empty board on touch, where a row is chosen, not dragged, and the list is a closed sheet. */
-export const EMPTY_BOARD_TOUCH_LINE = 'Press Elements, choose an element and press Place.';
+export const EMPTY_BOARD_TOUCH_LINE = 'Press Elements, choose an element and press the map.';
 export const NEW_MAP = 'New map';
 export const MAKE_MAP = 'Make the map';
 export const NAME_MAP_LINE = 'Name the map.';
 export const TAKE_OFF = 'Take off this map';
-/** Beside Take off this map: what it costs, before the press (a take off is not undone). */
-export const STAYS_LINE = 'The element stays in the world. This cannot be undone.';
-/** Take off this map has no undo: its press asks once, with this press in the danger colour and Cancel. */
+/** Beside Take off this map: what it leaves. */
+export const STAYS_LINE = 'The element stays in the world.';
+/** Added for a Pin not served whole, which could not be put back as it was. */
+export const NO_UNDO_LINE = 'This cannot be undone.';
+/** Take off this map asks once, with this press in the danger colour and Cancel. */
 export const TAKE_OFF_YES = 'Take off';
-/** The ask, naming what goes: "Take Ada off this map? This cannot be undone." */
-export function offAskWords(names: readonly string[]): string {
+/** The ask, naming what goes: "Take Ada off this map?", and that it cannot be undone where it cannot. */
+export function offAskWords(names: readonly string[], undoable = true): string {
   const who = names.length <= 1 ? names[0] ?? 'this pin' : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-  return `Take ${who} off this map? This cannot be undone.`;
+  return `Take ${who} off this map?${undoable ? '' : ` ${NO_UNDO_LINE}`}`;
 }
 /** Link to…'s direction for one type twice, beside Swap: "Ada → Bea", written on Ada. */
 export function swapWords(from: string, to: string): string {
@@ -268,7 +274,18 @@ export function swapWords(from: string, to: string): string {
 }
 /** A sketch element's row in the List, after the placed elements. */
 export const SKETCH_ROW_WORDS = 'Sketch element, not saved';
-export const PLACE = 'Place';
+/** Under the list once an element is chosen: what comes next, and for a choice made by keyboard, its own way. */
+export function placeWords(name: string, byKeyboard: boolean): string {
+  return `Press the map to place ${name}${byKeyboard ? ', or Enter for the middle of the view' : ''}.`;
+}
+/** Under the list while the Map's own Pins are still being read: an element already on it would be placed twice. */
+export const PINS_WAIT_LINE = 'Placing starts once this map’s pins have been read.';
+/** Why a writer has no tools on a Map whose places cannot be known (core/kinds.ts, `placesUnknown`). */
+export const NO_PLACES_LINES = {
+  waits: 'This map has no written size, so pins can be placed on it only once its picture has loaded.',
+  refused: 'This map has no written size and its picture is not drawn, so no pins can be placed on it.',
+  half: 'This map has only one side of its size written, so no pins can be placed on it.',
+} as const;
 export const ON_THIS_MAP = 'On this map';
 /** The list's toggle in the bar: one name for the list, its heading and its action agree with it. */
 export const ELEMENTS_TOGGLE = 'Elements';
@@ -379,7 +396,7 @@ export function stayDelta(shownDepth: number, nowDepth: number): number | null {
 }
 
 /** What an act did not do, in the words of its refusal: a move or a place "was not saved", a take out "was not taken off". */
-export type NotDone = 'saved' | 'taken off' | 'undone' | 'made' | 'linked';
+export type NotDone = 'saved' | 'taken off' | 'put back' | 'undone' | 'made' | 'linked';
 
 /** A Pin changed elsewhere since this page read it (a 412, or refused unsent): nothing was written. */
 export function elsewhereWords(name: string, notDone: NotDone = 'saved'): string {
@@ -407,9 +424,20 @@ export function elementGoneWords(name: string): string {
  * 1000, 2000", so two elements of one name are told apart; a link names both ends.
  */
 export function undoWords(e: Pick<UndoEntry, 'act' | 'name' | 'from' | 'link'>): string {
+  if (e.act === 'take off') return `Undo taking ${e.name} off`;
   if (e.act === 'link') return `Undo linking ${e.name} and ${e.link?.otherName ?? NO_NAME}`;
   if (e.act === 'move' && e.from) return `Undo moving ${e.name} back to ${Math.round(e.from.x)}, ${Math.round(e.from.y)}`;
   return `Undo ${e.act === 'move' ? 'moving' : 'placing'} ${e.name}`;
+}
+
+/** The Redo press: a take off that was undone, taken off again. */
+export function redoWords(name: string): string {
+  return `Redo taking ${name} off`;
+}
+
+/** Undo of a take off found the Pin on its map already: someone put it back first, and it is shown as they have it. */
+export function backAlreadyWords(name: string): string {
+  return `${name} is back in the world already: someone put it back first. It is shown as it is now.`;
 }
 
 /**

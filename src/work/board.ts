@@ -16,10 +16,11 @@
 // again. New map is never held: its 401 wrote nothing, so its form asks for the PIN in place.
 import { fieldLabel, OwApiError, OwPreconditionFailedError, OwProposedError } from '@onlyworlds/sdk';
 import {
-  clampDrop, holderGoneWords, madeAtHomeWords, LINK_PROPOSAL_LINE, madeGoneWords, madeMapGoneWords, madeNotPlacedWords, notMadeWords, oldGoneWords, otherGoneWords, relationMadeWords, sketchesDroppedWords, staysWords, tooManyLinksWords, type Sketch,
+  backAlreadyWords, clampDrop, holderGoneWords, madeAtHomeWords, LINK_PROPOSAL_LINE, madeGoneWords, madeMapGoneWords, madeNotPlacedWords, notMadeWords, oldGoneWords, otherGoneWords, relationMadeWords, sketchesDroppedWords, staysWords, tooManyLinksWords, type Sketch,
   elementGoneWords, elsewhereWords, goneWords, KEY_NOT_MADE_LINE, KEY_REFUSED_LINE, keyWords, leftWords, MAP_LOST_LINE, mapNeedsPinWords, mapGoneWords, NO_NAME, NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PAGE_ERROR_LINE,
   PIN_ASK_LINE, pinCancelledWords, PIN_PERSON_ASK_LINE, PIN_REQUIRED_LINE, PIN_WRONG_LINE, pinWallWords, PROPOSAL_LINE, refusalWords, SIGN_IN_AGAIN_LINE, undoAllowed, UndoStack, type NotDone, type UndoEntry,
 } from '../core/board';
+import { putBackBody, readsAs } from '../core/put-back';
 import { holdsLink, type Offer, type RelationPlan } from '../core/link';
 import { linkId, str } from '../core/rows';
 import { seqOf, type WorldStore } from '../core/store';
@@ -152,6 +153,10 @@ export class Board {
   /** The seq of the board's own last landed write on each Pin. */
   readonly ownSeq = new Map<string, number>();
   readonly undo = new UndoStack();
+  /** Take offs undone here, newest last: each can be taken off again until the next act. */
+  private redo: { pin: string; name: string }[] = [];
+  /** How many writes have landed: the view says Saved when it rises. */
+  saves = 0;
   /** The board's last word (a refusal, a lost answer), said in the map's status. */
   status: string | null = null;
   /** The last word offers Try again (a create not yet settled). */
@@ -327,6 +332,7 @@ export class Board {
   open(): void {
     this.opening++;
     this.undo.clear();
+    this.redo = [];
     if (this.statusShown) this.say(null);
     if (this.madeShown) this.madeLine = null;
   }
@@ -340,6 +346,7 @@ export class Board {
   leave(): void {
     this.opening++;
     this.undo.clear();
+    this.redo = [];
   }
 
   /** The element's name, or the Pin's own, for the words. */
@@ -649,6 +656,10 @@ export class Board {
   }
 
   private landed(pinId: string, row: Row, entry: UndoEntry | null, opening: number): void {
+    this.saves++;
+    // The element made but not placed has its Pin now: the line that offered Place it is over.
+    const m = this.madeLine?.place;
+    if (m && linkId(row.element_id) === m.el.id && linkId(row.map) === m.mapId) this.madeLine = null;
     this.forgetElement(row);
     this.w.store.put('pin', [row]);
     const seq = seqOf(row);
@@ -727,6 +738,7 @@ export class Board {
    */
   place(mapId: string, el: { id: string; type: string; name: string }, x: number, y: number): string {
     if (!this.open_) return '';
+    this.redo = [];
     const id = crypto.randomUUID();
     const a: CreateAttempt = { id, key: crypto.randomUUID(), body: { id, name: el.name, map: mapId, element_type: el.type, element_id: el.id, x, y } };
     const name = el.name || NO_NAME;
@@ -769,6 +781,7 @@ export class Board {
     if (!row || !this.canAct(pinId)) return false;
     const from = { x: Number(row.x), y: Number(row.y) };
     if (from.x === x && from.y === y) return false;
+    this.redo = [];
     const was = seen === undefined ? seqOf(row) : seen;
     const name = this.nameOfPin(pinId);
     const opening = this.opening;
@@ -785,11 +798,26 @@ export class Board {
     return true;
   }
 
-  /** The selected Pin taken off its map (the element stays in the world). Not undoable. Its seq is the one seen at the press. */
+  /** Whether a take off of this Pin could be undone: it was served whole, so it can be put back as it was. */
+  canPutBack(pinId: string): boolean {
+    const row = this.w.store.get(pinId);
+    return !!row && putBackBody(row) !== null;
+  }
+
+  /** The selected Pin taken off its map (the element stays in the world). Its seq is the one seen at the press. */
   takeOut(pinId: string): boolean {
+    if (!this.canAct(pinId) || !this.w.store.has(pinId)) return false;
+    this.redo = [];
+    return this.takeOff(pinId);
+  }
+
+  private takeOff(pinId: string): boolean {
     const row = this.w.store.get(pinId);
     if (!row || !this.canAct(pinId)) return false;
     const was = seqOf(row);
+    // The Pin as it is now: the delete is tied to this same seq, so what is put back is what went.
+    const body = putBackBody(row);
+    const opening = this.opening;
     const name = this.nameOfPin(pinId);
     const el = linkId(row.element_id);
     // Undo never names a Pin being taken off (its entries are hidden from the press on); they leave
@@ -809,9 +837,12 @@ export class Board {
       },
       run: () => this.guard(pinId, async () => {
         let held = false;
+        let took = false;
         try {
-          await this.deletePin(pinId, was, name, 'taken off', () => undefined);
-          if (!this.w.store.has(pinId)) this.tookOff(pinId, el);
+          await this.deletePin(pinId, was, name, 'taken off', () => undefined, () => (took = true));
+          if (this.w.store.has(pinId)) return;
+          this.tookOff(pinId, el);
+          if (body && took && opening === this.opening) this.undo.push({ act: 'take off', pin: pinId, name, body });
         } catch (e) {
           held = e instanceof PinNeeded;
           throw e;
@@ -873,6 +904,8 @@ export class Board {
     // The entry the label names, never another: the label and the act cannot part.
     const e = this.undoTop!;
     this.undo.remove(e);
+    if (e.act === 'take off') return this.putBack(e), true;
+    this.redo = [];
     const pinId = e.pin;
     const own = this.ownSeq.get(pinId);
     const now = this.w.store.get(pinId);
@@ -912,6 +945,113 @@ export class Board {
       run: () => this.guard(pinId, () => this.deletePin(pinId, was, e.name, 'taken off', () => undefined, after)),
     });
     return true;
+  }
+
+  /**
+   * Undo of a take off: the same Pin made again under its own id, as it was when it was taken off. The
+   * create writes over nothing: a Pin already there under that id (someone put it back first) is shown
+   * as it is now. A lost answer is settled by a read. The Pin's deletion answers that read 410 just as
+   * before, so a 410 here is "not made yet": the same create is sent again under its first key.
+   */
+  private putBack(e: UndoEntry): void {
+    const pinId = e.pin;
+    const { name } = e;
+    const a: CreateAttempt = { id: pinId, key: crypto.randomUUID(), body: e.body! };
+    const mapId = linkId(a.body.map);
+    const opening = this.opening;
+    this.say(null);
+    const there = this.w.store.get(pinId);
+    if (there) {
+      this.say(backAlreadyWords(name));
+      return this.changed();
+    }
+    this.drafts.set(pinId, { ...a.body, id: pinId, type: 'pin' });
+    this.busy.add(pinId);
+    const settle = (got: CreateResult): void => {
+      if ('row' in got) {
+        this.count(mapId, 1);
+        if (readsAs(got.row, a.body)) {
+          this.landed(pinId, got.row, null, opening);
+          if (opening === this.opening) this.redo.push({ pin: pinId, name });
+        } else {
+          this.w.store.put('pin', [got.row]);
+          this.say(backAlreadyWords(name));
+        }
+        this.done(pinId);
+      } else if ('gone' in got) {
+        this.done(pinId);
+        this.say(goneWords(name));
+      } else if ('lost' in got) {
+        this.unsettled.push({ pin: pinId, name, notDone: 'put back', unsettled: true, drop: () => this.done(pinId), run: async () => settle(await this.settlePutBack(a)) });
+        this.say(`Putting ${name} back was not confirmed, and OnlyWorlds could not be reached to check. It stays drawn as saving until it is: press Try again.`, true);
+      } else {
+        const err = got.refused;
+        const words = err instanceof OwApiError && err.code === 'invalid_link' ? (err.param === 'map' ? mapGoneWords(name) : elementGoneWords(name)) : this.trouble(err, name, 'put back');
+        this.done(pinId);
+        // Nothing was made: Undo keeps it, for a pause or a server that could not answer.
+        if (opening === this.opening && !(err instanceof OwApiError && err.code === 'invalid_link')) this.undo.push(e);
+        this.say(words);
+      }
+    };
+    this.enqueue({
+      pin: pinId,
+      name,
+      notDone: 'put back',
+      drop: () => {
+        this.done(pinId);
+        if (opening === this.opening) this.undo.push(e);
+      },
+      run: async () => {
+        try {
+          settle({ row: await this.client.create('pin', a.body, a.key) });
+        } catch (err) {
+          settle(this.settles(err) ? await this.settlePutBack(a) : { refused: err });
+        }
+      },
+    });
+  }
+
+  private async settlePutBack(a: CreateAttempt): Promise<CreateResult> {
+    let made = false;
+    for (let i = 0; i < 4; i++) {
+      try {
+        return { row: await this.client.get('pin', a.id) };
+      } catch (e) {
+        if (e instanceof LostAnswer || isGateway(e)) return { lost: true };
+        if (!isApi(e, 404) && !isApi(e, 410)) return { refused: e };
+        // Made, and gone at the read after: someone took it off again since.
+        if (made) return { gone: isApi(e, 410) ? goneSeq(e) : null };
+      }
+      try {
+        // A replay answers as the first create did, also for a Pin deleted since: read once more.
+        await this.client.create('pin', a.body, a.key);
+        made = true;
+      } catch (e) {
+        if (!this.settles(e)) return { refused: e };
+        if (isApi(e, 409, 'idempotency_in_flight')) await sleep(1000);
+      }
+    }
+    return { lost: true };
+  }
+
+  /** The take off Redo would do again, or null: only while nothing else wrote that Pin. */
+  get redoTop(): { pin: string; name: string } | null {
+    return this.redo[this.redo.length - 1] ?? null;
+  }
+
+  get canRedo(): boolean {
+    return this.redoTop !== null && !this.unconfirmed && this.open_;
+  }
+
+  /** Take off again what Undo put back, on the seq that put it back: a Pin changed since stays. */
+  redoLast(): boolean {
+    if (!this.canRedo) return false;
+    const { pin, name } = this.redo.pop()!;
+    const now = this.w.store.get(pin);
+    if (now && undoAllowed(seqOf(now), this.ownSeq.get(pin))) return this.takeOff(pin);
+    this.say(now ? elsewhereWords(name, 'taken off') : goneWords(name));
+    this.changed();
+    return false;
   }
 
   /**
@@ -966,6 +1106,7 @@ export class Board {
     if (ifMatch === null) return;
     try {
       await this.client.delete('pin', pinId, ifMatch);
+      this.saves++;
       this.pinGone(pinId);
       onDone?.();
     } catch (e) {
@@ -1085,6 +1226,7 @@ export class Board {
       this.dropSketches(mapId, 'gone');
       return false;
     }
+    this.redo = [];
     const name = sketch.name;
     const [x, y] = clampDrop(sketch.x, sketch.y, frame);
     const elId = crypto.randomUUID();
@@ -1222,6 +1364,7 @@ export class Board {
 
   /** An element made here: the store, the elements list and the world's counts learn it. */
   private elementMade(type: string, row: Row): void {
+    this.saves++;
     this.w.store.put(type, [row]);
     const list = this.w.lists?.get(type);
     if (list && !list.some((r) => r.id === row.id)) list.push(row);
@@ -1266,6 +1409,7 @@ export class Board {
     if (!this.open_ || this.busy.has(o.holder.id)) return false;
     const row = this.w.store.get(o.holder.id);
     if (!row || holdsLink(row, o.field, o.kind, o.other.id)) return false;
+    this.redo = [];
     const holder = o.holder.id;
     const was = seqOf(row);
     const old = o.kind === 'single_link' ? linkId(row[o.field]) : null;
@@ -1301,6 +1445,7 @@ export class Board {
   }
 
   private linkLanded(holder: string, type: string, row: Row, entry: UndoEntry | null, opening: number): void {
+    this.saves++;
     for (const k of [...this.w.elements.keys()]) if (k.endsWith(`:${holder}`)) this.w.elements.delete(k);
     this.w.store.put(type, [row]);
     const seq = seqOf(row);
@@ -1406,6 +1551,7 @@ export class Board {
     if (!this.open_) return false;
     const n = name.trim();
     if (!n) return false;
+    this.redo = [];
     const id = crypto.randomUUID();
     const a: CreateAttempt = { id, key: crypto.randomUUID(), body: { id, name: n, ...plan.lists } };
     const said = `The Relation ${n}`;

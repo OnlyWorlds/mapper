@@ -4,8 +4,10 @@
 export interface ModeHost {
   /** Pan the camera by screen pixels (a person's drag). */
   pan(dx: number, dy: number): void;
-  /** A press at a screen point: what is under it is selected. */
-  press(sx: number, sy: number, touch: boolean): void;
+  /** A press at a screen point: what is under it is selected. `main`: the main button, a finger or a pen. */
+  press(sx: number, sy: number, touch: boolean, main?: boolean): void;
+  /** How far this press may slip before it is a drag, asked as it goes down (absent: SLOP). */
+  slop?(cx: number, cy: number): number;
   /** The person's camera gesture ended: the address may take the camera. */
   gestureEnded(): void;
   /**
@@ -34,16 +36,16 @@ export const SLOP = 6;
 const isTouch = (e: PointerEvent) => e.pointerType === 'touch' || e.pointerType === 'pen';
 
 function lookMode(): Mode {
-  let start: { x: number; y: number; lx: number; ly: number; dragging: boolean; grab: string | null; host: ModeHost } | null = null;
+  let start: { x: number; y: number; lx: number; ly: number; dragging: boolean; slop: number; grab: string | null; host: ModeHost } | null = null;
   return {
     down(h, e) {
       // Only the main button starts a drag of a Pin; a right or middle press pans as before.
       const grab = e.button === 0 ? h.grab?.(e.clientX, e.clientY, isTouch(e)) ?? null : null;
-      start = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, dragging: false, grab, host: h };
+      start = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, dragging: false, slop: h.slop?.(e.clientX, e.clientY) ?? SLOP, grab, host: h };
     },
     move(h, e) {
       if (!start) return;
-      if (!start.dragging && Math.hypot(e.clientX - start.x, e.clientY - start.y) > SLOP) start.dragging = true;
+      if (!start.dragging && Math.hypot(e.clientX - start.x, e.clientY - start.y) > start.slop) start.dragging = true;
       if (!start.dragging) return;
       if (start.grab) h.dragPin?.(start.grab, e.clientX, e.clientY);
       else h.pan(e.clientX - start.lx, e.clientY - start.ly);
@@ -56,7 +58,7 @@ function lookMode(): Mode {
       start = null;
       if (s.dragging && s.grab) h.dropPin?.(s.grab, e.clientX, e.clientY);
       else if (s.dragging) h.gestureEnded();
-      else h.press(e.clientX, e.clientY, isTouch(e));
+      else h.press(e.clientX, e.clientY, isTouch(e), e.button === 0);
     },
     cancel(h) {
       const s = start;

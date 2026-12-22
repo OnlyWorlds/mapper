@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { elementMapOrder, KIND_WORDS, kindWordsNow, linesAlwaysOn, oneKind, partLine, readMap } from './kinds';
+import { elementMapOrder, KIND_WORDS, kindWordsNow, linesOnOpen, oneKind, partLine, placesUnknown, readMap, takesPins, type MapKind } from './kinds';
 import type { Row } from './types';
 
 const maps: Row[] = [
@@ -57,11 +57,27 @@ describe('the kinds of Map', () => {
   it('keeps a plain Map’s depth, to say it', () => {
     expect(readMap(maps[2], maps).depth).toBe(40);
   });
-  it('draws lines always on a layout only', () => {
-    expect(linesAlwaysOn('layout')).toBe(true);
-    expect(linesAlwaysOn('layout3d')).toBe(true);
-    expect(linesAlwaysOn('picture')).toBe(false);
-    expect(linesAlwaysOn('plan')).toBe(false);
+  const all: MapKind[] = ['picture', 'plan', 'layout', 'layout3d'];
+  it('opens with its lines off, except a plan opened as a board', () => {
+    expect(all.filter((k) => linesOnOpen(k, true))).toEqual(['plan']);
+    expect(all.filter((k) => linesOnOpen(k, false))).toEqual([]);
+  });
+  it('takes Pins on a picture and a plan, never on a layout', () => {
+    expect(all.filter(takesPins)).toEqual(['picture', 'plan']);
+  });
+  it('knows no place on a picture’s Map with no written size until the picture gives it one', () => {
+    const none = { kind: 'picture', pictureRefused: false, width: null, height: null } as const;
+    expect((['points', 'none', 'picture'] as const).map((f) => placesUnknown(none, f))).toEqual(['waits', 'waits', null]);
+    expect(placesUnknown({ ...none, width: 900, height: 600 }, 'written')).toBeNull();
+    expect(placesUnknown({ ...none, kind: 'plan' }, 'plan')).toBeNull();
+  });
+  it('knows none with one side written, nor on a picture it will not draw with no size written', () => {
+    const half = { kind: 'picture', pictureRefused: false, width: 1800, height: null } as const;
+    expect(placesUnknown(half, 'picture')).toBe('half');
+    expect(placesUnknown({ ...half, width: 0, height: 600 }, 'picture')).toBe('half');
+    const http = { kind: 'plan', pictureRefused: true, width: null, height: null } as const;
+    expect(placesUnknown(http, 'plan')).toBe('refused');
+    expect(placesUnknown({ ...http, width: 900, height: 600 }, 'written')).toBeNull();
   });
   it('orders an element’s Maps: picture, plan, layout; then most Pins; then name', () => {
     const r = maps.map((m) => readMap(m, maps));

@@ -5,7 +5,11 @@
 //   - If-Match is a quoted seq; a stale one is 412 `precondition_failed` with `current` beside it;
 //   - DELETE of a Pin not live (never there, or deleted) is the no-op 204; PATCH of one is 404; GET of
 //     a deleted one is 410, with its `change_seq` beside the envelope;
-//   - a create keeps a client id; a live holder of that id is 409 `id_conflict`; an Idempotency-Key
+//   - a create keeps a client id; a live holder of that id, of any type or world, is 409 `id_conflict`, and
+//     a deleted element's id is free again (its next delete answers by the newer seq);
+//   - a create's `hidden: true` makes it hidden, for the owner and a co-builder (403 `hidden_not_allowed`
+//     for anyone else); `world`, `created_by` and what keel says of the last write are dropped from it; its
+//     seq, its dates, `known_of`, `x_served_trimmed` and a field the type does not have are 422; an Idempotency-Key
 //     seen with the same bytes replays the first answer (`Idempotent-Replay: true`), with other bytes
 //     is 409 `idempotency_error`, while its first request runs is 409 `idempotency_in_flight`;
 //   - a write key's writes need the PIN: the owner's, the world's PIN where it has one; a person's,
@@ -44,6 +48,10 @@
 import { FIELD_SCHEMA } from '@onlyworlds/sdk';
 
 const TYPES = ['ability', 'character', 'collective', 'construct', 'creature', 'event', 'family', 'institution', 'language', 'law', 'location', 'map', 'marker', 'narrative', 'object', 'phenomenon', 'pin', 'relation', 'species', 'title', 'trait', 'zone'];
+
+/** Keys a create may carry and keel leaves out, and those it refuses by name. */
+const DROPPED = new Set(['world', 'created_by', 'changed_by', 'changed_via', 'changed_client', 'doors']);
+const REFUSED = new Set(['created_at', 'updated_at', 'change_seq', 'known_of', 'x_served_trimmed']);
 
 const envelope = (code, message, extra = {}) => ({ error: { code, message, type: code, ...extra } });
 
@@ -394,8 +402,17 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       } catch {
         return json(400, envelope('invalid_json', 'Not JSON.'));
       }
+      for (const f of Object.keys(body)) {
+        if (DROPPED.has(f)) delete body[f];
+        else if (REFUSED.has(f) || !(f === 'id' || f === 'hidden' || /^(x|atlas|shadow)_/.test(f) || f in FIELD_SCHEMA[type])) return json(422, envelope('invalid_request', REFUSED.has(f) ? `${f} is read-only.` : `Unknown field: ${f}`, { param: f }));
+      }
+      if (!('name' in body)) return json(422, envelope('invalid_request', 'name is required.', { param: 'name' }));
+      const hide = body.hidden ?? false;
+      delete body.hidden;
+      if (typeof hide !== 'boolean') return json(422, envelope('invalid_request', 'hidden must be true or false.', { param: 'hidden' }));
+      if (hide && k.kind !== 'owner' && k.role !== 'co_builder') return json(403, envelope('hidden_not_allowed', 'Only the world’s owner and its co-builders can create an element hidden.'));
       const nid = body.id ?? crypto.randomUUID();
-      if (table.has(nid)) return json(409, envelope('id_conflict', 'An element with this id exists.'));
+      if ([...W.values()].some((x) => TYPES.some((t) => x.rows.get(t).has(nid)))) return json(409, envelope('id_conflict', 'An element with this id exists.'));
       if (type === 'pin') {
         if (body.map && !w.rows.get('map').has(body.map)) return json(400, envelope('invalid_link', 'No such map.', { param: 'map' }));
         const et = typeof body.element_type === 'string' ? body.element_type : null;
@@ -404,10 +421,9 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
         const bad = badLink(w, type, body);
         if (bad) return bad;
       }
-      const row = { ...body, id: nid, type, change_seq: ++w.seq, created_by: k.membership ?? null };
+      const row = { ...body, id: nid, type, change_seq: ++w.seq, created_by: k.membership ?? null, ...(hide ? { hidden: true } : {}) };
       if (k.kind === 'agent') row.x_review_proposed = { by: k.membership };
       table.set(nid, row);
-      w.tomb.delete(nid);
       const answer = json(201, row);
       if (slot) idem.set(slot, { bytes, answer, inFlight: false });
       return answer;
