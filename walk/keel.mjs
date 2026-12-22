@@ -43,9 +43,44 @@
 //   - DELETE /account/tokens/{id} revokes one of the account's tokens: its unkept keys go with it, unless the account
 //     holds another live token of the same client and this one was live, when that one takes them; a
 //     bound key never passes, it goes with its own token; a revoked or ended token is 401.
+// For a picture and the rows of a whole map:
+//   - POST /media/ticket (a write key and its PIN, no body): 201 with a ticket for one upload under
+//     `u/<world>/`, 10 minutes long; an account over its image storage is 403 `storage_full`, a world over
+//     its day's tickets 429 `quota_exceeded` (`imageRoom` and `ticketsPerDay` set them);
+//   - POST /v1/upload on the media host: the ticket alone, the type read from the bytes, `X-Key` as the
+//     object's name (its prefix and its extension checked); a name held is 409 `exists` with its `url`,
+//     asked before the ticket is spent; a spent ticket is 401 `ticket_used`; nothing is ever overwritten;
+//     its errors are `{ error: code }`, not the API's envelope;
+//   - POST /media/remove-ticket, then POST /v1/remove on the media host: 404 for a picture not there, 409
+//     `upload_pending` while an upload of the caller's is not yet reported (`holdReports`), 409
+//     `removal_in_flight` for ten minutes after a removal ticket;
+//   - POST /bulk: 200 whatever its rows say, a slot each, none with a `change_seq`. `create_only`: a held id
+//     is that slot's 409 `id_conflict`. `atomic`: any refusal and nothing is written, while the rows that
+//     would have gone still say 201. Links are checked against the batch and the world together, and a row
+//     that links to a refused one is refused too. Unknown keys, over 1,000 rows, a wrong `create_only`:
+//     422 for the whole; over 2.5 MB: 413. An answer is kept under its Idempotency-Key, refusals included.
 // Faults are queued by the walk: `keel.fault({ on, then })`, used once each (see `handle`).
 
 import { FIELD_SCHEMA } from '@onlyworlds/sdk';
+
+const MEDIA_ORIGIN = 'https://media.onlyworlds.com';
+const UPLOAD_ORIGIN = 'https://upload.onlyworlds.com';
+const MEDIA_MAX = 15 * 1024 * 1024;
+const TICKET_MS = 600_000;
+const BULK_MAX = 1000;
+const BODY_MAX = 2_621_440;
+const IDS_MAX = 200;
+const OBJECT_KEY = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)*$/;
+
+/** A picture's kind from its first bytes, as the media host reads it. */
+function sniff(b) {
+  const ascii = (from, to) => String.fromCharCode(...b.slice(from, to));
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpg';
+  if (b.length >= 8 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((v, i) => b[i] === v)) return 'png';
+  if (b.length >= 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'webp';
+  if (b.length >= 12 && ascii(4, 8) === 'ftyp' && ['avif', 'avis'].includes(ascii(8, 12))) return 'avif';
+  return null;
+}
 
 const TYPES = ['ability', 'character', 'collective', 'construct', 'creature', 'event', 'family', 'institution', 'language', 'law', 'location', 'map', 'marker', 'narrative', 'object', 'phenomenon', 'pin', 'relation', 'species', 'title', 'trait', 'zone'];
 
@@ -67,7 +102,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     let seq = w.seqStart ?? 100;
     for (const t of TYPES) rows.set(t, new Map());
     for (const [t, list] of Object.entries(w.rows ?? {})) for (const r of list) rows.get(t).set(r.id, { ...r, type: t, change_seq: r.change_seq ?? ++seq });
-    W.set(w.id, { id: w.id, name: w.name ?? 'Played', pin: w.pin ?? null, proposals: !!w.proposals, public: !!w.public, owner: w.owner ?? null, members: w.members ?? {}, rows, tomb: new Map(), seq, linkBar: w.linkBar ?? 5000 });
+    W.set(w.id, { id: w.id, name: w.name ?? 'Played', pin: w.pin ?? null, proposals: !!w.proposals, public: !!w.public, owner: w.owner ?? null, members: w.members ?? {}, rows, tomb: new Map(), seq, linkBar: w.linkBar ?? 5000, ticketsPerDay: w.ticketsPerDay ?? 200, imageRoom: w.imageRoom ?? 1024 ** 3 });
   }
   const acc = new Map(Object.entries(accounts).map(([k, v]) => [k, { pin: v.pin ?? null, wrong: new Set(), heldUntil: 0 }]));
   const accOf = (name) => {
@@ -81,7 +116,16 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
   const tokens = new Map();
   /** Keys minted on a token, in order: { id, key, world, account, token, idem, revoked }. */
   const minted = [];
+  /** Upload tickets, by token: { world, account, exp, max, spent, key, bytes, reported, removedAt, removalAt }. */
+  const tickets = new Map();
+  const removals = new Map();
+  /** What the media host holds, by object key: { bytes, type, world }. */
+  const media = new Map();
   const keel = {
+    media,
+    tickets,
+    /** True: the media host's report of an upload has not reached the server yet. */
+    holdReports: false,
     worlds: W,
     keys,
     log,
@@ -134,34 +178,38 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       if (!r) return;
       w.rows.get(type).delete(id);
       w.tomb.set(id, ++w.seq);
-      // keel's scrub: every row that names it lets it go, each at a fresh seq (a Pin's element_id too).
-      for (const t of TYPES) {
-        const lf = linkFieldsOf(t);
-        for (const row of w.rows.get(t).values()) {
-          let hit = false;
-          for (const [f, d] of Object.entries(lf)) {
-            if (d.kind === 'multi_link' && Array.isArray(row[f]) && row[f].includes(id)) {
-              row[f] = row[f].filter((x) => x !== id);
-              hit = true;
-            } else if (d.kind === 'single_link' && row[f] === id) {
-              row[f] = null;
-              hit = true;
-            }
-          }
-          if (t === 'pin' && row.element_id === id) {
-            row.element_id = null;
-            row.element_type = null;
-            hit = true;
-          }
-          if (hit) row.change_seq = ++w.seq;
-        }
-      }
+      scrub(w, id);
     },
     handle,
   };
 
   function json(status, body, headers = {}) {
     return { status, headers: { 'content-type': 'application/json', ...cors, 'access-control-expose-headers': 'Retry-After, RateLimit-Reset, Idempotent-Replay', ...headers }, body: body === null ? '' : JSON.stringify(body) };
+  }
+
+  /** keel's scrub: every row that names it lets it go, each at a fresh seq (a Pin's element_id too). */
+  function scrub(w, id) {
+    for (const t of TYPES) {
+      const lf = linkFieldsOf(t);
+      for (const row of w.rows.get(t).values()) {
+        let hit = false;
+        for (const [f, d] of Object.entries(lf)) {
+          if (d.kind === 'multi_link' && Array.isArray(row[f]) && row[f].includes(id)) {
+            row[f] = row[f].filter((x) => x !== id);
+            hit = true;
+          } else if (d.kind === 'single_link' && row[f] === id) {
+            row[f] = null;
+            hit = true;
+          }
+        }
+        if (t === 'pin' && row.element_id === id) {
+          row.element_id = null;
+          row.element_type = null;
+          hit = true;
+        }
+        if (hit) row.change_seq = ++w.seq;
+      }
+    }
   }
 
   /** A type's link fields, from the schema: { field: { kind, target } } (a Pin's generic pair is its own rule). */
@@ -224,7 +272,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     const u = new URL(req.url);
     const m = req.method.toUpperCase();
     const p = u.pathname.replace(/^\/api\/v2/, '');
-    const entry = { m, path: p, q: u.search, pin: req.headers['api-pin'] ?? null, key: req.headers['api-key'] ?? null, bearer: (req.headers.authorization ?? '').replace(/^Bearer /, '') || null, ifMatch: req.headers['if-match'] ?? null, idem: req.headers['idempotency-key'] ?? null, body: req.body ?? null, at: Date.now() };
+    const entry = { m, path: p, q: u.search, pin: req.headers['api-pin'] ?? null, key: req.headers['api-key'] ?? null, bearer: (req.headers.authorization ?? '').replace(/^Bearer /, '') || null, ifMatch: req.headers['if-match'] ?? null, idem: req.headers['idempotency-key'] ?? null, body: typeof req.body === 'string' ? req.body : null, at: Date.now() };
     log.push(entry);
     if (m === 'OPTIONS') return { status: 204, headers: { ...cors, 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' }, body: '' };
     const f = faults.findIndex((x) => x.on(entry));
@@ -237,7 +285,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       const a = fault.then(entry);
       if (a) return a;
     }
-    const answer = route(m, p, u, req, entry);
+    const answer = u.origin === UPLOAD_ORIGIN ? mediaHost(m, p, req) : route(m, p, u, req, entry);
     if (fault?.then === 'lose') return { abort: true, landed: answer };
     // The front's gateway timing out after keel wrote: the write landed, the answer is a 504 page.
     if (fault?.then === 'gateway') return { status: 504, headers: { 'content-type': 'text/html', ...cors }, body: '<html><body>504 Gateway Time-out</body></html>' };
@@ -328,6 +376,223 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     return route(m, p, u, { ...req, headers: { ...req.headers, authorization: undefined } }, null, { world: w.id });
   }
 
+  /** The media host: it knows tickets, never a key. Its errors are `{ error: code, ... }`. */
+  function mediaHost(m, p, req) {
+    const say = (status, body) => json(status, body, { 'cache-control': 'no-store' });
+    if (p !== '/v1/upload' && p !== '/v1/remove') return say(404, { error: 'not_found' });
+    if (m !== 'POST') return say(405, { error: 'method_not_allowed' });
+    const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
+    if (!token) return say(401, { error: 'ticket_required' });
+    const t = (p === '/v1/upload' ? tickets : removals).get(token);
+    if (!t) return say(401, { error: 'ticket_invalid' });
+    if (t.exp * 1000 + 60_000 < Date.now()) return say(401, { error: 'ticket_expired' });
+    keel.writes.push(`POST ${p}`);
+    if (p === '/v1/remove') {
+      const o = media.get(t.key);
+      if (!o) return say(404, { error: 'not_found', key: t.key });
+      if (o.world !== t.world) return say(403, { error: 'not_removable', key: t.key });
+      if (t.spent) return say(401, { error: 'ticket_used' });
+      t.spent = true;
+      media.delete(t.key);
+      t.row.removedAt = Date.now();
+      return say(200, { removed: t.key, bytes: o.bytes, cache: 'may_linger' });
+    }
+    const body = typeof req.body === 'string' ? new TextEncoder().encode(req.body) : req.body ?? new Uint8Array();
+    if (!body.length) return say(411, { error: 'content_length_required' });
+    if (body.length > Math.min(MEDIA_MAX, t.max)) return say(413, { error: 'too_large', max_bytes: Math.min(MEDIA_MAX, t.max), got: body.length });
+    const ext = sniff(body);
+    if (!ext) return say(415, { error: 'unsupported_type', accepted: ['webp', 'png', 'jpg', 'avif'] });
+    const prefix = `u/${t.world}/`;
+    const key = (req.headers['x-key'] ?? '').trim().replace(/^\/+/, '') || `${prefix}${crypto.randomUUID()}.${ext}`;
+    const got = key.split('.').pop();
+    const bad = key.length > 200 || !OBJECT_KEY.test(key) || key.includes('..') || (got !== ext && !(ext === 'jpg' && got === 'jpeg')) || !key.startsWith(prefix);
+    if (bad) return say(400, { error: 'bad_key', key, reason: 'the name does not fit the ticket or the bytes' });
+    const url = `${MEDIA_ORIGIN}/${key}`;
+    if (media.has(key)) return say(409, { error: 'exists', key, url, note: 'media keys are append-only; choose a new name' });
+    if (t.spent) return say(401, { error: 'ticket_used', note: 'one upload per ticket; request another' });
+    t.spent = true;
+    const type = { webp: 'image/webp', png: 'image/png', jpg: 'image/jpeg', avif: 'image/avif' }[ext];
+    media.set(key, { bytes: body.length, type, world: t.world, body });
+    Object.assign(t, { key, bytes: body.length, reported: !keel.holdReports });
+    return say(201, { url, key, bytes: body.length, type, etag: String(media.size) });
+  }
+
+  /** Tickets to upload and to remove a picture, for a write key whose PIN was taken. */
+  function mediaRoute(m, parts, req, k, w) {
+    if (m !== 'POST') return json(405, envelope('method_not_allowed', 'Not here.'));
+    const now = Date.now();
+    const mine = k.kind === 'owner' ? w.owner ?? k.account : k.account;
+    const rows = [...tickets.values()];
+    if (parts[1] === 'ticket') {
+      const used = rows.filter((t) => t.account === mine && t.reported && !t.removedAt).reduce((n, t) => n + t.bytes, 0);
+      const left = w.imageRoom - used;
+      if (left < 1) return json(403, envelope('storage_full', 'This account has used all of its image storage.', { type: 'permission_error' }));
+      const today = rows.filter((t) => t.world === w.id && t.at > now - 86_400_000);
+      if (today.length >= w.ticketsPerDay) return json(429, envelope('quota_exceeded', 'This world has reached its daily image upload limit.'), { 'retry-after': String(Math.max(1, Math.ceil((today[0]?.at ?? now) / 1000 + 86_400 - now / 1000))) });
+      const token = `v1.${crypto.randomUUID()}.played`;
+      const exp = Math.floor(now / 1000) + TICKET_MS / 1000;
+      const max = Math.min(MEDIA_MAX, left);
+      tickets.set(token, { world: w.id, account: mine, at: now, exp, max, spent: false, key: null, bytes: 0, reported: false, removedAt: null, removalAt: null });
+      return json(201, { ticket: token, upload_url: `${UPLOAD_ORIGIN}/v1/upload`, prefix: `u/${w.id}/`, max_bytes: max, exp, uses: 1, issued_to: { account: mine, membership: k.kind === 'owner' ? null : k.membership ?? null } }, { 'cache-control': 'no-store' });
+    }
+    if (parts[1] === 'remove-ticket') {
+      let key;
+      try {
+        key = JSON.parse(req.body ?? '').key;
+      } catch {
+        key = null;
+      }
+      if (typeof key !== 'string' || !key || key.length > 512) return json(422, envelope('invalid_request', 'key must be an image’s object key.', { param: 'key' }));
+      const none = json(404, envelope('not_found', 'No image under this key that can be removed in this world.'));
+      if (!key.startsWith(`u/${w.id}/`) || key === `u/${w.id}/`) return none;
+      const under = rows.filter((t) => t.world === w.id && t.key === key && t.reported);
+      const row = under.filter((t) => !t.removedAt).pop();
+      if (!row) {
+        // Any open ticket of the caller's not yet reported may be this picture: which name it took is not known.
+        const open = rows.some((t) => t.world === w.id && !t.reported && t.exp * 1000 > now && (k.kind === 'owner' || t.account === mine));
+        if (!under.length && open) return json(409, envelope('upload_pending', 'No image under this key yet, but an upload in this world is not yet recorded.'), { 'retry-after': '2' });
+        return none;
+      }
+      if (k.kind !== 'owner' && row.account !== mine) return json(403, envelope('permission_error', 'Only the image’s uploader or the world’s owner can remove it.'));
+      if (row.removalAt !== null && now - row.removalAt < TICKET_MS) return json(409, envelope('removal_in_flight', 'A removal ticket for this image was issued less than 10 minutes ago.'), { 'retry-after': String(Math.ceil((row.removalAt + TICKET_MS - now) / 1000)) });
+      const token = `d1.${crypto.randomUUID()}.played`;
+      const exp = Math.floor(now / 1000) + TICKET_MS / 1000;
+      row.removalAt = now;
+      removals.set(token, { world: w.id, key, exp, spent: false, row });
+      let referenced = 0;
+      for (const table of w.rows.values()) for (const r of table.values()) if (typeof r.image_url === 'string' && r.image_url.endsWith(`/${key}`)) referenced++;
+      return json(200, { ticket: token, remove_url: `${UPLOAD_ORIGIN}/v1/remove`, exp, key, referenced }, { 'cache-control': 'no-store' });
+    }
+    return json(404, envelope('not_found', 'Not here.'));
+  }
+
+  /** The whole batch refused, before a row is looked at. */
+  const refuseAll = (message, param) => json(422, envelope('invalid_request', message, param ? { param } : {}));
+
+  /** One row's own faults, before anything is written: its type, its fields, its name, its pair. */
+  function rowFault(it) {
+    const bad = (message, param) => ({ status: 422, code: 'invalid_request', message, param });
+    if (!it || typeof it !== 'object' || Array.isArray(it)) return bad('Each item must be an object.');
+    if (!TYPES.includes(it.type)) return bad(`Unknown element type: '${it.type}'.`, 'type');
+    const e = it.element;
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return bad('item.element must be an object.', 'element');
+    const schema = FIELD_SCHEMA[it.type];
+    for (const [f, v] of Object.entries(e)) {
+      if (f === 'id' || /^(x_|atlas_|shadow_)/.test(f) || ['world', 'type', 'created_at', 'updated_at', 'change_seq', 'hidden'].includes(f)) continue;
+      if (!schema[f]) return bad(`Unknown field: ${f}`, f);
+      if (schema[f].type === 'integer' && v !== null && !(Number.isInteger(v) && Math.abs(v) <= 2147483647)) return bad(`${f} must be an integer.`, f);
+    }
+    if (it.type === 'pin' && !e.element_type !== !e.element_id) return bad('element_type and element_id must be set together.', e.element_type ? 'element_id' : 'element_type');
+    if (!('name' in e)) return bad('name is required.', 'name');
+    return null;
+  }
+
+  /** The ids a row links to, as `type:id`. */
+  function linksOf(it) {
+    const out = [];
+    for (const [f, d] of Object.entries(linkFieldsOf(it.type))) for (const id of [it.element[f]].flat()) if (id) out.push({ f, t: d.target, id });
+    if (it.type === 'pin' && it.element.element_id) out.push({ f: 'element_id', t: it.element.element_type, id: it.element.element_id });
+    return out;
+  }
+
+  /** The id is held: by which row of which world, whatever its type. */
+  function holderOf(id) {
+    for (const w of W.values()) for (const [t, table] of w.rows) if (table.has(id)) return { world: w.id, type: t };
+    return null;
+  }
+
+  function bulk(u, req, k, w) {
+    const names = [...u.searchParams.keys()].filter((n) => n !== 'world');
+    if (names.length) return refuseAll(`Unknown query parameter '${names[0]}'.`, names[0]);
+    const raw = req.body ?? '';
+    if (new TextEncoder().encode(raw).length > BODY_MAX) return json(413, envelope('payload_too_large', 'Request body too large: keep it under 2.5 MB.', { type: 'api_error' }));
+    if (!raw) return refuseAll('Request body required.');
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return refuseAll('Body is not valid JSON.');
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return refuseAll('Body must be a JSON object.');
+    const unknown = Object.keys(body).filter((n) => !['items', 'atomic', 'create_only'].includes(n));
+    if (Array.isArray(body.items)) body.items.forEach((it, i) => it && typeof it === 'object' && unknown.push(...Object.keys(it).filter((n) => n !== 'type' && n !== 'element').map((n) => `items[${i}].${n}`)));
+    if (unknown.length) return refuseAll(`Unknown key '${unknown[0]}'.`, unknown[0]);
+    const ikey = req.headers['idempotency-key'];
+    const slot = ikey ? `${req.headers['api-key']}|${ikey}` : null;
+    if (slot && idem.has(slot)) {
+      const kept = idem.get(slot);
+      if (kept.bytes !== raw) return json(409, envelope('idempotency_error', 'This Idempotency-Key was used with another body.'));
+      return { ...kept.answer, headers: { ...kept.answer.headers, 'idempotent-replay': 'true' } };
+    }
+    if (!Array.isArray(body.items)) return refuseAll('items must be an array.', 'items');
+    if (body.items.length > BULK_MAX) return refuseAll(`Too many items: ${body.items.length} (max ${BULK_MAX}).`, 'items');
+    if (![undefined, null, true, false].includes(body.create_only)) return refuseAll('create_only must be true, false or null.', 'create_only');
+    const createOnly = body.create_only === true;
+    const items = body.items.map((it) => ({ it, id: it?.element?.id ?? null, fault: rowFault(it), done: null }));
+
+    // The links, until no more rows fall: a link holds when the world has its target, or a row still standing does.
+    for (let fell = true; fell; ) {
+      fell = false;
+      const standing = new Set(items.filter((x) => !x.fault && x.id).map((x) => `${x.it.type}:${x.id}`));
+      for (const x of items) {
+        if (x.fault) continue;
+        const dead = linksOf(x.it).find((l) => !w.rows.get(l.t)?.has(l.id) && !standing.has(`${l.t}:${l.id}`));
+        if (!dead) continue;
+        x.fault = { status: 400, code: 'invalid_link', message: `${dead.f} references ${dead.t} '${dead.id}': no such element in this world, or none you may link to.`, param: dead.f, target_type: dead.t, target_id: dead.id };
+        fell = true;
+      }
+    }
+
+    // The rows still standing are written one by one; `undo` takes them all back.
+    const undo = [];
+    const seq0 = w.seq;
+    const now = new Date().toISOString();
+    for (const x of items) {
+      if (x.fault) continue;
+      const { type, element } = x.it;
+      const table = w.rows.get(type);
+      const id = x.id ?? crypto.randomUUID();
+      const holder = holderOf(id);
+      const over = holder && !createOnly && holder.world === w.id && holder.type === type;
+      if (holder && !over) {
+        const message = holder.world !== w.id ? `An element with id ${id} already exists in another world.` : holder.type === type ? `An element with id ${id} already exists. Use PUT to upsert, or POST without an id.` : `An element with id ${id} already exists as a ${holder.type} in this world.`;
+        x.fault = { status: 409, code: 'id_conflict', message, param: 'id' };
+        continue;
+      }
+      const old = table.get(id);
+      if (old && k.kind === 'person' && k.role === 'contributor' && old.created_by !== k.membership) {
+        x.fault = { status: 403, code: 'not_author', message: 'Only its author may change this.' };
+        continue;
+      }
+      if (old && k.kind === 'agent' && w.proposals) {
+        x.done = { status: 202, id, proposal: { id: crypto.randomUUID(), element: id, fields: element } };
+        continue;
+      }
+      const tomb = w.tomb.get(id);
+      undo.push(() => {
+        if (old) table.set(id, old);
+        else table.delete(id);
+        if (tomb !== undefined) w.tomb.set(id, tomb);
+      });
+      const row = { ...element, id, type, change_seq: ++w.seq, created_by: old ? old.created_by : k.membership ?? null };
+      if (!old && k.kind === 'agent') row.x_review_proposed = { by: k.membership };
+      table.set(id, row);
+      w.tomb.delete(id);
+      x.done = { status: old ? 200 : 201, id, created_at: now, updated_at: now };
+    }
+    const errors = items.some((x) => x.fault);
+    if (body.atomic && errors) {
+      for (const back of undo.reverse()) back();
+      w.seq = seq0;
+    } else {
+      // A row that was never there leaves no link to it behind.
+      for (const x of items) if (x.fault && x.id && x.fault.status !== 400 && !w.rows.get(x.it?.type)?.has(x.id)) scrub(w, x.id);
+    }
+    const answer = json(200, { errors, items: items.map((x) => (x.fault ? { status: x.fault.status, id: x.id, error: { ...x.fault, status: undefined, type: 'invalid_request' } } : x.done)) });
+    if (slot) idem.set(slot, { bytes: raw, answer, inFlight: false });
+    return answer;
+  }
+
   function route(m, p, u, req, entry, reader = null) {
     const key = req.headers['api-key'];
     const bearer = (req.headers.authorization ?? '').replace(/^Bearer /, '') || null;
@@ -356,6 +621,13 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       for (const t of TYPES) types[t] = w.rows.get(t).size;
       return json(200, { id: w.id, name: w.name, counts: { total: Object.values(types).reduce((a, b) => a + b, 0), types } });
     }
+    if (parts[0] === 'media' || parts[0] === 'bulk') {
+      if (!k) return json(401, envelope('invalid_credentials', 'A key is required.'));
+      if (k.scope !== 'write') return json(403, envelope('permission_error', 'This key reads only.'));
+      const wrong = pinCheck(k, w, req.headers['api-pin']);
+      if (wrong) return wrong;
+      return parts[0] === 'media' ? mediaRoute(m, parts, req, k, w) : m === 'POST' ? bulk(u, req, k, w) : json(405, envelope('method_not_allowed', 'Not here.'));
+    }
     const type = parts[0];
     if (!TYPES.includes(type)) return json(404, envelope('not_found', 'No such type.'));
     const table = w.rows.get(type);
@@ -371,13 +643,17 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       }
       let list = [...table.values()];
       const ids = u.searchParams.get('ids');
+      if (ids && ids.split(',').length > IDS_MAX) return json(422, envelope('invalid_request', `ids takes at most ${IDS_MAX} ids.`, { param: 'ids' }));
       if (ids) list = list.filter((r) => ids.split(',').includes(r.id));
       const mapF = u.searchParams.get('map');
       if (mapF) list = list.filter((r) => r.map === mapF);
       const el = u.searchParams.get('element');
       if (el) list = list.filter((r) => r.element_id === el);
       if (u.searchParams.get('expand') === 'map') list = list.map((r) => ({ ...r, map: r.map ? { id: r.map, name: w.rows.get('map').get(r.map)?.name ?? null } : null }));
-      return json(200, { data: list, has_more: false, next_cursor: null });
+      // Pages of at most 1,000, as asked; the cursor is this server's own.
+      const from = Number(u.searchParams.get('cursor') ?? 0);
+      const to = from + Math.min(1000, Number(u.searchParams.get('limit')) || 1000);
+      return json(200, { data: list.slice(from, to), has_more: to < list.length, next_cursor: to < list.length ? String(to) : null });
     }
 
     // A write.
@@ -488,7 +764,8 @@ export function keelFetch(keel, { onLanded } = {}) {
     const h = init.headers ?? {};
     if (h instanceof Headers) h.forEach((v, k) => (headers[k.toLowerCase()] = v));
     else for (const [k, v] of Object.entries(h)) headers[k.toLowerCase()] = v;
-    const a = keel.handle({ method: init.method ?? 'GET', url, headers, body: typeof init.body === 'string' ? init.body : init.body ?? null });
+    const body = init.body instanceof Blob ? new Uint8Array(await init.body.arrayBuffer()) : init.body instanceof ArrayBuffer ? new Uint8Array(init.body) : init.body ?? null;
+    const a = keel.handle({ method: init.method ?? 'GET', url, headers, body });
     if (a.abort) {
       if (a.landed) onLanded?.(a.landed);
       throw new TypeError('Failed to fetch');
@@ -503,6 +780,13 @@ export function keelFetch(keel, { onLanded } = {}) {
 
 /** Route www.onlyworlds.com through the played keel in a Playwright context. */
 export async function routeKeel(ctx, keel, { origin = 'https://www.onlyworlds.com', other } = {}) {
+  await ctx.route(`${UPLOAD_ORIGIN}/**`, async (route) => {
+    const req = route.request();
+    const a = keel.handle({ method: req.method(), url: req.url(), headers: req.headers(), body: req.postDataBuffer() });
+    if (a.abort) return route.abort('failed').catch(() => {});
+    if (a.hang) return;
+    return route.fulfill({ status: a.status, headers: a.headers, body: a.body }).catch(() => {});
+  });
   await ctx.route(`${origin}/**`, async (route) => {
     const req = route.request();
     const a = keel.handle({ method: req.method(), url: req.url(), headers: req.headers(), body: req.postData() });

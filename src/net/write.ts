@@ -8,9 +8,14 @@
 // those exact bytes (keel compares a replay's raw bytes). Requests go through the page's queue, one
 // at a time with the reads. Errors come back whole (a 412's `current`, a 202's `proposal`); an
 // answer that never came (the time limit, the network) is a `LostAnswer`: the write may have landed.
-import { OwNetworkError, OwV2Client, type OwElement, type OwMe } from '@onlyworlds/sdk';
+// A picture's upload goes to the media host, not through the queue, with a time limit of its own: it may
+// take minutes on a slow line, and the page's reads go on meanwhile.
+import { OwNetworkError, OwV2Client, type OwBulkItem, type OwBulkResponse, type OwElement, type OwMe, type OwMediaTicket } from '@onlyworlds/sdk';
 import { BASE_URL, ReadQueue, TimeLimitError, TIME_LIMIT_MS } from './api';
 import type { Row } from '../core/types';
+
+/** How long a picture's upload may take. */
+export const UPLOAD_LIMIT_MS = 5 * 60_000;
 
 /** The write's answer never came: it may or may not have landed, and only a read can tell. */
 export class LostAnswer extends Error {
@@ -53,16 +58,18 @@ export interface WriteOptions {
   queue: ReadQueue;
   baseUrl?: string;
   timeoutMs?: number;
+  /** The time limit of a picture's upload. */
+  uploadTimeoutMs?: number;
   /** Called while a 429 of the request budget is waited out, with the seconds left (0 when sending again). */
   onWait?: (seconds: number) => void;
   fetch?: typeof globalThis.fetch;
 }
 
-/** The 429 is the PIN wall's: its body names `API-Pin`. */
-function isPinWall(body: ArrayBuffer): boolean {
+/** A 429 no short wait ends: the PIN wall's (its body names `API-Pin`), or a day's count used up (`quota_exceeded`). */
+function isLongWait(body: ArrayBuffer): boolean {
   try {
-    const j = JSON.parse(new TextDecoder().decode(body)) as { param?: unknown; error?: { param?: unknown } };
-    return (j?.param ?? j?.error?.param) === 'API-Pin';
+    const j = JSON.parse(new TextDecoder().decode(body)) as { param?: unknown; code?: unknown; error?: { param?: unknown; code?: unknown } };
+    return (j?.param ?? j?.error?.param) === 'API-Pin' || (j?.code ?? j?.error?.code) === 'quota_exceeded';
   } catch {
     return false;
   }
@@ -106,7 +113,7 @@ export function writeFetch(o: Pick<WriteOptions, 'timeoutMs' | 'onWait' | 'fetch
       } finally {
         clearTimeout(timer);
       }
-      if (res.status !== 429 || attempt >= 3 || isPinWall(got)) return res;
+      if (res.status !== 429 || attempt >= 3 || isLongWait(got)) return res;
       const reset = Number(res.headers.get('RateLimit-Reset') ?? res.headers.get('Retry-After') ?? '10');
       let left = Math.min(70, Math.max(1, Number.isFinite(reset) ? Math.ceil(reset) : 10));
       while (left > 0) {
@@ -136,6 +143,7 @@ export class WriteClient {
   #client: OwV2Client | null = null;
   readonly #o: WriteOptions;
   readonly #fetch: typeof fetch & { calls: number };
+  readonly #uploads: typeof fetch & { calls: number };
   #pin: string | null;
   /** The key now, and its id when a sign-in made it. */
   #key: string | null;
@@ -146,6 +154,7 @@ export class WriteClient {
     this.#o = o;
     this.#pin = o.pin;
     this.#fetch = writeFetch(o);
+    this.#uploads = writeFetch({ fetch: o.fetch, timeoutMs: o.uploadTimeoutMs ?? UPLOAD_LIMIT_MS });
     this.#key = typeof o.key === 'string' ? o.key : null;
     if (this.#key) this.#client = this.make();
   }
@@ -200,7 +209,7 @@ export class WriteClient {
 
   /** Requests sent, 429 waits included. */
   get calls(): number {
-    return this.#fetch.calls;
+    return this.#fetch.calls + this.#uploads.calls;
   }
 
   get hasPin(): boolean {
@@ -259,6 +268,61 @@ export class WriteClient {
   /** A list's atomic add or remove on keel (`POST /{type}/{id}/links/{field}`), tied to a seq like a patch. */
   editLinks(type: string, id: string, field: string, edit: { add?: string[]; remove?: string[] }, ifMatch: number): Promise<Row> {
     return this.run((c) => c.editLinks(type, id, field, edit, { ifMatch })) as unknown as Promise<Row>;
+  }
+
+  /** Every row of a type that a filter keeps, read on the key: what the world holds after a save. */
+  async list(type: string, filter: Record<string, string>): Promise<Row[]> {
+    const rows: Row[] = [];
+    let cursor: string | undefined;
+    do {
+      const p = await this.run((c) => c.list(type, { limit: 1000, cursor, filter }));
+      rows.push(...(p.data as unknown as Row[]));
+      cursor = p.has_more && p.next_cursor ? p.next_cursor : undefined;
+    } while (cursor);
+    return rows;
+  }
+
+  /** The rows of a type the world holds among these ids, 200 ids a call. */
+  async byIds(type: string, ids: readonly string[]): Promise<Row[]> {
+    const rows: Row[] = [];
+    for (let i = 0; i < ids.length; i += 200) {
+      const part = ids.slice(i, i + 200);
+      const p = await this.run((c) => c.list(type, { ids: part, limit: 1000 }));
+      rows.push(...(p.data as unknown as Row[]));
+    }
+    return rows;
+  }
+
+  /**
+   * Rows made together: all of them or none, and never one over a row whose id is held. No
+   * Idempotency-Key goes with it: the server keeps an answer that says "nothing was written" under its
+   * key for a day, and would say it again after the world had changed. The rows' own ids are what makes
+   * a second send safe.
+   */
+  createAll(items: readonly OwBulkItem[]): Promise<OwBulkResponse> {
+    return this.run((c) => c.bulk([...items], { atomic: true, createOnly: true }));
+  }
+
+  /** Permission to upload one picture into this world. */
+  ticket(): Promise<OwMediaTicket> {
+    return this.run((c) => c.createMediaTicket());
+  }
+
+  /** A picture's bytes sent on a ticket, under a name of the caller's: answers its address. */
+  async upload(picture: ArrayBuffer, key: string, ticket: OwMediaTicket): Promise<{ url: string }> {
+    if (this.#ended || !this.#key) throw new KeyEnded();
+    // The upload goes on the ticket alone; the key never leaves for the media host.
+    const c = new OwV2Client({ apiKey: this.#key, baseUrl: this.#o.baseUrl ?? BASE_URL, fetch: this.#uploads, client: 'mapper' });
+    try {
+      return await c.uploadImage(picture, { key, ticket });
+    } catch (e) {
+      throw lostOr(e);
+    }
+  }
+
+  /** A picture taken off the media host, by its name there. */
+  async removePicture(key: string): Promise<void> {
+    await this.run((c) => c.removeImage(key));
   }
 }
 

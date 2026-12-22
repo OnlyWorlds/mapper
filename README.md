@@ -66,12 +66,16 @@ src/core/    the pure part: kinds of map and a world's own order of them (map-or
              a world's count on the home, its words and the home's two orders (home.ts), the demo worlds
              built into the page (demos.ts, written by walk/demos.mjs), the 3D layout's answer
              as a made-up Map and Pins and its words (links3d.ts), the kept layout's key and
-             form (hold.ts), and what its worker runs (layout3d.ts, links3d.worker.ts)
+             form (hold.ts), and what its worker runs (layout3d.ts, links3d.worker.ts);
+             a map made on this computer (draft.ts: its acts, and what of it is kept) and
+             what saving it writes (draft-save.ts: the rows' order, the batches, their answers)
 src/net/     reads: one at a time (a page that reads several worlds shares one queue), each with
              its own time limit over the whole answer, a 429 waited out, stopped when their
              page is left; on the account token, the first 401 is the sign-in ending, said once;
              a world's writes (write.ts): the same limit and 429 wait, never stopped by the page,
-             the PIN wall's 429 handed back at once, a key's first body kept for any resend
+             the PIN wall's 429 handed back at once, a key's first body kept for any resend, a
+             picture's upload on a limit of its own; the maps made on this computer, in an
+             IndexedDB of their own (drafts.ts)
 src/work/    the board's writes on a world's state (board.ts): one at a time, tied to the seq
              read, a lost answer settled by one read, Undo, the first write held for the PIN;
              its sketches (page memory only), a sketch made an element then placed, a link
@@ -79,13 +83,16 @@ src/work/    the board's writes on a world's state (board.ts): one at a time, ti
              for a sign-in, the write key made at the first change (mint.ts: one mint per world
              at a time, each key bound to the token, a lost mint found by its key and revoked) and
              the order a sign-in is taken back in (ending.ts: the write in flight, then the token,
-             which takes its keys, then each key by its id)
+             which takes its keys, then each key by its id);
+             a map made on this computer saved to its world, or that save given up
+             (save-draft.ts: pressed again after any cut, it ends in one map)
 src/auth/    Sign in with OnlyWorlds (the round trip's record in localStorage with a stamp, swept
              after an hour; the callback taken at load, before any other request) and the
              token's revoke (keepalive, once more without on refusal); net/holds.ts keeps the 3D
              layout's pictures in IndexedDB
 src/view/    the canvas renderer, the picture's downscaled copies, and the 3D surface (three3d.ts,
-             three.js, in a chunk of its own fetched only when a 3D map opens)
+             three.js, in a chunk of its own fetched only when a 3D map opens), and a
+             person's own picture made ready to be a map (ready-picture.ts)
 src/ui/      the map view, the home's world cards, the one pointer mode, small DOM helpers,
              the page's side of the 3D layout's worker (layout-worker.ts), the board's list and
              lines (board.ts)
@@ -125,6 +132,8 @@ The played walk's section `board` (`walk/board.mjs`, also run alone: `node walk/
 `node walk/picture-a.mjs [chromium|webkit]` walks picture maps against the same played keel, on rows and pictures of its own (no recording needed), in both engines unless one is named: a Pin placed by a press and by a drag, moved, undone, refused and taken out on a picture, and a take off undone (every field, the hidden mark and the extension keys) and redone; a picture with no written size before and after it loads; Go in, the double press where the view has moved and where the card covers the Pin, a place with two maps; the path of parents and a loop; the link lines on a picture, a layout and a plan; and on a phone the room left for the map (at least 70% of the height), the first tap, a double tap and a Pin placed by finger. `SHOTS=<folder>` also takes its pictures.
 
 `node walk/picture-edges.mjs [chromium|webkit]` walks the same made-up world at its edges: an element chosen while the map's Pins are still arriving, a double click on Go in, the path, a map's row, Undo and Back, a choice put down, a second press that slips, a press on the sign, a phone's room with long names, a failed picture and a failed save, a long path, and maps whose size cannot be known. `npm run walk:picture` runs both.
+
+`node walk/picture-b-core.mjs [chromium|webkit]` walks what lies under a map made from a person's own picture, which no page offers yet: on a tiny page of its own, under the host's own policy, a photo's camera and place data gone from the picture made ready, a picture 9000 wide brought to 8192, the map and its picture there after a reload, a full store said, two tabs on one map, and the save cut at each of its calls in turn, the page reloaded and Save pressed again, ending in one map with every row once.
 
 The played walk's section `board-link` (`walk/board-link.mjs`, also run alone: `node walk/board-link.mjs [chromium|firefox]`) walks sketches (made by a double-click and by New sketch, moved, clamped, deleted, never in storage, an address or a request, dropped by a reload), a sketch made a Character (two writes, the Pin only once the element landed; a refused Pin and Place it; an element whose answer and read were lost, settled by Try again; undo of it, the element staying) and links (Character with Location offering the SDK's three, a single link set, replaced and already linked, a list's add and its undo, Location with Location's five and Swap, Construct with Location's filter, Law with Species, a Relation for Character with Creature, a proposed target, a 412), against the same played keel, which also plays element creates with a client id, the links route, link checks with `invalid_link` and keel's bar on link ids. The pure part (`src/core/link.ts`) has its units beside it.
 

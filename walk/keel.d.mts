@@ -13,12 +13,17 @@ export interface MintedRow {
   scope: string;
 }
 export interface PlayedKeel {
+  worlds: Map<string, { rows: Map<string, Map<string, Record<string, unknown>>> }>;
   log: { m: string; path: string; q: string; pin: string | null; key: string | null; bearer: string | null; ifMatch: string | null; idem: string | null; body: string | null; at: number }[];
   writes: string[];
   counted: number;
   keys: Record<string, { world: string; scope: string; kind: string; role: string; account: string; membership?: string | null; revoked?: boolean }>;
   tokens: Map<string, { id: string; account: string; client: string; revoked: boolean; ended?: boolean }>;
   minted: MintedRow[];
+  /** What the media host holds, by object key. */
+  media: Map<string, { bytes: number; type: string; world: string; body: Uint8Array }>;
+  tickets: Map<string, { world: string; account: string; spent: boolean; reported: boolean; key: string | null }>;
+  holdReports: boolean;
   newToken(account: string, client?: string): { token: string; id: string };
   endToken(token: string): void;
   liveKeys(): MintedRow[];
@@ -31,7 +36,7 @@ export interface PlayedKeel {
   deleteDirect(world: string, type: string, id: string): void;
 }
 export function playedKeel(o: {
-  worlds?: { id: string; name?: string; pin?: string | null; proposals?: boolean; seqStart?: number; linkBar?: number; owner?: string; members?: Record<string, { role: string; membership?: string }>; rows?: Record<string, Record<string, unknown>[]> }[];
+  worlds?: { id: string; name?: string; pin?: string | null; proposals?: boolean; seqStart?: number; linkBar?: number; ticketsPerDay?: number; imageRoom?: number; owner?: string; members?: Record<string, { role: string; membership?: string }>; rows?: Record<string, Record<string, unknown>[]> }[];
   keys?: Record<string, { world: string; scope: string; kind: string; role: string; account: string; membership?: string | null }>;
   accounts?: Record<string, { pin?: string | null }>;
 }): PlayedKeel;
