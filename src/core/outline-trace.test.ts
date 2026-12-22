@@ -34,7 +34,7 @@ describe('a traced stroke', () => {
     expect(trace(raw, FRAME, 8).length).toBeGreaterThan(trace(raw, FRAME, 1).length);
   });
   it('is at most 60 points, however rough and however many corners', () => {
-    const zigzag = Array.from({ length: 200 }, (_, i) => line({ x: i * 5, y: i % 2 ? 900 : 100 }, { x: (i + 1) * 5, y: i % 2 ? 100 : 900 }, 40)).flat();
+    const zigzag = Array.from({ length: 200 }, (_, i) => line({ x: i * 5, y: i % 2 ? 900 : 100 }, { x: (i + 1) * 5, y: i % 2 ? 100 : 900 }, 10)).flat();
     const t = trace(zigzag, FRAME, 1);
     expect(t.length).toBeLessThanOrEqual(TRACE_MAX);
     expect(t.length).toBeGreaterThan(40);

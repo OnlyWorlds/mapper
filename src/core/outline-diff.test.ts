@@ -1,7 +1,7 @@
 import { kindFaults } from '@onlyworlds/sdk';
 import { describe, expect, it } from 'vitest';
 import { applied, difference, inverse, isEmpty, stands, unmoved, writes, zoneChanged, zoneMade, zoneRemoved } from './outline-diff';
-import { changeShape, insertPoint, movePoint, readOutline, removePoint, type Outline } from './outline';
+import { changeShape, insertPoint, ORDER_MAX, movePoint, readOutline, removePoint, type Outline } from './outline';
 import type { Row } from './types';
 
 const FRAME = { w: 1000, h: 800 };
@@ -36,24 +36,61 @@ describe('the difference between two states of an outline', () => {
   it('is refused between two outlines', () => {
     expect(() => difference(before, { ...before, map: 'other' })).toThrow();
   });
-  it('renumbers so that a run stopped anywhere leaves the points in their order', () => {
-    for (const orders of [[5, 5, 5, 5], [null, null, null, null], [1, 150, 150, 900], [900, 901, 902, 903], [-4, -4, 250, null]]) {
-      let now = [zone, ...markers.map((m, i) => ({ ...m, order: orders[i] }))] as Row[];
-      const o = read(now);
-      const d = difference(o, movePoint(o, 'b', { x: 301, y: 100 }, FRAME, null));
-      for (const way of [d, inverse(d)]) {
-        for (const w of writes(way)) {
-          if (w.op !== 'patch') throw new Error('only patches here');
-          now = now.map((r) => (r.id === w.id ? { ...r, ...w.fields } : r));
-          expect(read(now).points.map((p) => p.id)).toEqual(['a', 'b', 'c', 'd']);
-        }
-      }
-    }
+});
+
+/** The outline a, b, c, d with these numbers stored. */
+const numbered = (orders: unknown[]) => read([zone, ...markers.map((m, i) => ({ ...m, order: orders[i] }))]);
+const put = (o: Outline, x: number, y: number, id = 'n') => insertPoint(o, { x, y }, FRAME, () => id).outline;
+const said = (o: Outline, after: Outline) => writes(difference(o, after)).map((w) => `${w.op} ${w.id}${w.op === 'delete' ? '' : ` ${(w.op === 'create' ? w.body : w.fields).order}`}`);
+
+describe('the numbers of an outline', () => {
+  it('stay, a new point taking the one halfway, or a step past the last', () => {
+    expect(said(before, put(before, 300, 180))).toEqual(['create n 150']);
+    expect(said(before, put(before, 100, 200))).toEqual(['create n 400']);
+    expect(said(before, put(put(before, 300, 160), 300, 220, 'o'))).toEqual(['create n 133', 'create o 166']);
+  });
+  it('are given afresh above the highest stored where none is left between, sent from the last point to the first', () => {
+    const atlas = numbered([0, 1, 2, 3]);
+    expect(said(atlas, put(atlas, 300, 180))).toEqual(['patch d 500', 'patch c 400', 'patch b 200', 'patch a 100', 'create n 300']);
+    const high = numbered([200, 201, 202, 300]);
+    expect(said(high, put(high, 300, 180))).toEqual(['patch d 800', 'patch c 700', 'patch b 500', 'patch a 400', 'create n 600']);
+  });
+  it('carry a moved point’s place, and a point to be removed keeps its place until it goes', () => {
+    const atlas = numbered([0, 1, 2, 3]);
+    const o = removePoint(movePoint(put(atlas, 300, 180), 'd', { x: 90, y: 310 }, FRAME, null), 'c');
+    expect(writes(difference(atlas, o))).toEqual([
+      { op: 'patch', type: 'marker', id: 'd', fields: { x: 90, y: 310, order: 500 } },
+      { op: 'patch', type: 'marker', id: 'c', fields: { order: 400 } },
+      { op: 'patch', type: 'marker', id: 'b', fields: { order: 200 } },
+      { op: 'patch', type: 'marker', id: 'a', fields: { order: 100 } },
+      expect.objectContaining({ op: 'create', id: 'n' }),
+      { op: 'delete', type: 'marker', id: 'c' },
+    ]);
+  });
+  it('repeated or missing are given afresh at the first change: missing ones from the first to the last', () => {
+    const move = (o: Outline) => said(o, movePoint(o, 'a', { x: 120, y: 90 }, FRAME, null));
+    expect(move(numbered([5, 5, 5, 5]))).toEqual(['patch d 400', 'patch c 300', 'patch b 200', 'patch a 100']);
+    expect(move(numbered([null, null, null, null]))).toEqual(['patch a 0', 'patch b 100', 'patch c 200', 'patch d 300']);
+    expect(move(numbered([7, 7, null, 'x']))).toEqual(['patch b 200', 'patch a 100', 'patch c 300', 'patch d 400']);
+  });
+  it('start from 0 again only when they would pass the largest the server stores', () => {
+    const last = ORDER_MAX - 47; // 2147483600: five numbers above it would end past the largest
+    const full = numbered([10, 11, 12, last]);
+    expect(said(full, put(full, 200, 100))).toEqual(['patch c 300', 'patch b 200', 'patch a 0', 'patch d 400', 'create n 100']);
+    const fits = numbered([10, 11, 12, last - 500]);
+    expect(said(fits, put(fits, 200, 100))[0]).toBe(`patch d ${last}`);
   });
 });
 
 describe('the difference turned round', () => {
   const after = removePoint(insertPoint(changeShape(before, 'line'), { x: 200, y: 100 }, FRAME, () => 'n').outline, 'a');
+  it('sends the same writes turned round, from the last to the first', () => {
+    const atlas = numbered([0, 1, 2, 3]);
+    const there = difference(atlas, removePoint(put(atlas, 300, 180), 'c'));
+    const w = writes(there).map((x) => `${x.op} ${x.id}`);
+    const turned: Record<string, string> = { create: 'delete', delete: 'create', patch: 'patch' };
+    expect(writes(inverse(there)).map((x) => `${x.op} ${x.id}`)).toEqual(w.reverse().map((x) => x.replace(/^\w+/, (op) => turned[op])));
+  });
   const d = difference(before, after);
   it('brings the rows back as they were, a removed one with all it held', () => {
     const back = applied(applied(rows, d), inverse(d));

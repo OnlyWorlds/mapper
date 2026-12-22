@@ -4,6 +4,7 @@
 //   Every point an edit puts down is a whole number inside the Map's frame, from its bottom left.
 //   A point keeps its Marker's id; a new one is named by the function the caller passes.
 //   A region never falls under 3 points, a line never under 2.
+//   The list is the order; the numbers that say it in the world are given when it is written.
 // Drawing a new one is outline-draw.ts, what an edit writes is outline-diff.ts.
 import { clampDrop } from './board';
 import { segDist } from './hit';
@@ -28,7 +29,7 @@ export const ORDER_MAX = 2147483647;
 /** One point of an outline: its Marker. */
 export interface Vertex extends XY {
   id: string;
-  /** The Marker's `order`, or null when it has no whole one. */
+  /** The Marker's `order` as stored, or null when it has no whole one: a new point's is given when it is written. */
   order: number | null;
   /** The Marker as served (its other fields come back with it when its removal is undone); null for a new one. */
   row: Row | null;
@@ -131,20 +132,6 @@ export function ascending(points: readonly { order: number | null }[]): boolean 
   return points.every((p, i) => p.order !== null && (i === 0 || p.order > (points[i - 1].order ?? Infinity)));
 }
 
-/** The outline with these points, numbered afresh when their orders do not ascend. */
-function settled(o: Outline, points: readonly Vertex[]): Outline {
-  if (ascending(points)) return { ...o, points };
-  const orders = freshOrders(points.length);
-  return { ...o, points: points.map((p, i) => (p.order === orders[i] ? p : { ...p, order: orders[i] })) };
-}
-
-/** The whole number halfway between two (a step on from the last when `b` is null), or null past the largest. With none left between, it repeats `a`, and the outline is numbered afresh for it. */
-function orderBetween(a: number | null, b: number | null): number | null {
-  if (a === null) return null;
-  const mid = b === null ? a + ORDER_STEP : a + Math.floor((b - a) / 2);
-  return mid <= ORDER_MAX ? mid : null;
-}
-
 export interface Edge {
   /** The edge runs from this point to the next; on a region the last one runs back to the first. */
   index: number;
@@ -184,12 +171,9 @@ export function insertPoint(o: Outline, at: XY, frame: Size, newId: () => string
   const b = o.points[(e.index + 1) % o.points.length];
   const p = landing(e.foot, frame, null);
   if ((p.x === a.x && p.y === a.y) || (p.x === b.x && p.y === b.y)) return { outline: o, id: null };
-  const next = o.points[e.index + 1] as Vertex | undefined;
   const id = newId();
-  // A next point with no order leaves no number between: the whole outline is numbered afresh.
-  const order = next && next.order === null ? null : orderBetween(a.order, next ? next.order : null);
-  const points = [...o.points.slice(0, e.index + 1), { id, ...p, order, row: null }, ...o.points.slice(e.index + 1)];
-  return { outline: settled(o, points), id };
+  const points = [...o.points.slice(0, e.index + 1), { id, ...p, order: null, row: null }, ...o.points.slice(e.index + 1)];
+  return { outline: { ...o, points }, id };
 }
 
 /** One point moved, landing as a drawn one does (snapped, else rounded and clamped to the frame). */
@@ -198,7 +182,7 @@ export function movePoint(o: Outline, id: string, to: XY, frame: Size, snap: Sna
   if (i < 0 || !finite(to)) return o;
   const p = landing(to, frame, snap);
   if (p.x === o.points[i].x && p.y === o.points[i].y) return o;
-  return settled(o, o.points.map((v, k) => (k === i ? { ...v, ...p } : v)));
+  return { ...o, points: o.points.map((v, k) => (k === i ? { ...v, ...p } : v)) };
 }
 
 /** Whether a point can go: the shape keeps its fewest points. */
@@ -209,7 +193,7 @@ export function canRemove(o: Outline): boolean {
 /** One point taken out; nothing changes when the shape would fall under its fewest points. */
 export function removePoint(o: Outline, id: string): Outline {
   if (!canRemove(o) || !o.points.some((p) => p.id === id)) return o;
-  return settled(o, o.points.filter((p) => p.id !== id));
+  return { ...o, points: o.points.filter((p) => p.id !== id) };
 }
 
 /**
@@ -230,7 +214,7 @@ export function moveShape(o: Outline, by: XY, frame: Size): Outline {
   const dx = room(by.x, Math.min(...xs), Math.max(...xs), frame.w);
   const dy = room(by.y, Math.min(...ys), Math.max(...ys), frame.h);
   if (!dx && !dy) return o;
-  return settled(o, o.points.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })));
+  return { ...o, points: o.points.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })) };
 }
 
 /** A region made a line, or a line a region; nothing changes when it has too few points for it. */

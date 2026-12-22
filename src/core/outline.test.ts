@@ -1,7 +1,7 @@
 import { mapSpace } from '@onlyworlds/sdk';
 import { describe, expect, it } from 'vitest';
 import {
-  ascending, canRemove, changeShape, insertPoint, landing, movePoint, moveShape, nearestEdge, ORDER_MAX, readOutline, removePoint, sameOutline, snapPoints, type Outline, type Shape, type Snap,
+  canRemove, changeShape, insertPoint, landing, movePoint, moveShape, nearestEdge, readOutline, removePoint, sameOutline, snapPoints, type Outline, type Shape, type Snap,
 } from './outline';
 import { zoneItem } from './scene';
 import type { Row } from './types';
@@ -14,7 +14,6 @@ const of = (shape: Shape, pts: [number, number][], orders?: unknown[]): Outline 
   readOutline(zone(shape), pts.map(([x, y], i) => mk(String.fromCharCode(97 + i), x, y, orders ? orders[i] : i * 100)), 'm');
 const ids = (o: Outline) => o.points.map((p) => p.id).join('');
 const at = (o: Outline) => o.points.map((p) => [p.x, p.y]);
-const orders = (o: Outline) => o.points.map((p) => p.order);
 const never = () => {
   throw new Error('no id is asked for');
 };
@@ -66,50 +65,22 @@ describe('where a point lands', () => {
 });
 
 describe('a point put into an edge', () => {
-  it('goes into the nearest edge, on the edge, numbered halfway', () => {
+  it('goes into the nearest edge, on the edge', () => {
     const { outline, id } = insertPoint(square, { x: 310, y: 180 }, FRAME, () => 'n');
     expect(id).toBe('n');
     expect(ids(outline)).toBe('abncd');
-    expect(outline.points[2]).toMatchObject({ x: 300, y: 180, order: 150, row: null });
-    expect(orders(outline)).toEqual([0, 100, 150, 200, 300]);
+    expect(outline.points[2]).toMatchObject({ x: 300, y: 180, order: null, row: null });
   });
   it('goes after the last point on the edge that closes a region, and a line has no such edge', () => {
     const r = insertPoint(square, { x: 100, y: 200 }, FRAME, () => 'n').outline;
     expect(ids(r)).toBe('abcdn');
-    expect(orders(r)).toEqual([0, 100, 200, 300, 400]);
     expect(nearestEdge('line', road.points, { x: 40, y: 45 })).toMatchObject({ index: 0, distance: 45 });
     expect(nearestEdge('polygon', road.points, { x: 40, y: 45 })?.index).toBe(2);
-  });
-  it('numbers the outline afresh where no whole number is left', () => {
-    const o = of('line', [[0, 0], [100, 0], [200, 0]], [0, 1, 2]);
-    const r = insertPoint(o, { x: 50, y: 0 }, FRAME, () => 'n').outline;
-    expect(ids(r)).toBe('anbc');
-    expect(orders(r)).toEqual([0, 100, 200, 300]);
-    const top = of('polygon', [[0, 0], [100, 0], [100, 100]], [0, 1, ORDER_MAX - 5]);
-    expect(orders(insertPoint(top, { x: 50, y: 50 }, FRAME, () => 'n').outline)).toEqual([0, 100, 200, 300]);
   });
   it('is nothing on an end of the edge, or with no edge near enough', () => {
     expect(insertPoint(square, { x: 90, y: 90 }, FRAME, never).outline).toBe(square);
     expect(insertPoint(square, { x: 200, y: 130 }, FRAME, never, 20).outline).toBe(square);
     expect(insertPoint(of('line', [[5, 5]]), { x: 9, y: 9 }, FRAME, never).outline.points).toHaveLength(1);
-  });
-});
-
-describe('an outline whose orders cannot be kept', () => {
-  it.each([
-    ['missing', [undefined, undefined, undefined, undefined], 'abcd'],
-    ['repeated', [3, 3, 1, 1], 'cdab'],
-    ['not whole', [0.5, '2', 4, 7], 'cdab'],
-  ])('is numbered afresh in the order it was read, at its first change: %s', (_, given, read) => {
-    const o = of('polygon', [[100, 100], [300, 100], [300, 300], [100, 300]], given);
-    expect(ids(o)).toBe(read);
-    const moved = movePoint(o, 'a', { x: 120, y: 90 }, FRAME, null);
-    expect(ids(moved)).toBe(read);
-    expect(orders(moved)).toEqual([0, 100, 200, 300]);
-    expect(orders(removePoint(o, read[0]))).toEqual([0, 100, 200]);
-    const grown = insertPoint(o, { x: (o.points[0].x + o.points[1].x) / 2, y: (o.points[0].y + o.points[1].y) / 2 }, FRAME, () => 'n').outline;
-    expect(ids(grown)).toBe(read[0] + 'n' + read.slice(1));
-    expect(ascending(grown.points)).toBe(true);
   });
 });
 
