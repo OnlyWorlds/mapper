@@ -103,7 +103,8 @@ export class Renderer {
   private pinsByStyle = new Map<string, PinItem[]>();
   /** The Pins of places that have a map of their own. */
   private places: PinItem[] = [];
-  private readonly mapSign = new Path2D(TYPE_ICON_PATHS.map);
+  /** Made at the first place drawn, so a browser without paths still opens a map that has none. */
+  private mapSign: Path2D | null = null;
   /** Draw calls made, and the last one's duration. */
   draws = 0;
   lastDrawMs = 0;
@@ -367,7 +368,9 @@ export class Renderer {
       };
       // Under every dot, so a sign never hides a Pin beside it. The icon's box is 0 -960 960 960.
       const k = MAP_SIGN.side / 960;
+      const sign = this.places.length ? (this.mapSign ??= new Path2D(TYPE_ICON_PATHS.map)) : null;
       for (const p of this.places) {
+        if (!sign) break;
         const [sx, sy] = at(p);
         if (sx < -20 || sy < -20 || sx > view.w + 20 || sy > view.h + 20) continue;
         ctx.save();
@@ -376,9 +379,9 @@ export class Renderer {
         ctx.lineJoin = 'round';
         ctx.strokeStyle = theme.halo;
         ctx.lineWidth = 3.5 / k;
-        ctx.stroke(this.mapSign);
+        ctx.stroke(sign);
         ctx.fillStyle = theme.label;
-        ctx.fill(this.mapSign);
+        ctx.fill(sign);
         ctx.restore();
       }
       ctx.lineWidth = 1.25;

@@ -400,7 +400,7 @@ export class MapView implements ModeHost {
     const readout = host.measure ? h('div', { class: 'readout', 'aria-live': 'off' }) : null;
     // The 3D view's labels: text nodes over its canvas (the list view is what a screen reader reads).
     this.labelBox = h('div', { class: 'labels3d', 'aria-hidden': 'true', hidden: true });
-    this.root = h('div', { class: 'mapview' }, this.canvas, this.labelBox, head, zoom, panel, tip, lost, readout);
+    this.root = h('div', { class: `mapview${this.unsaved ? ' unsaved' : ''}` }, this.canvas, this.labelBox, head, zoom, panel, tip, lost, readout);
     this.els = { title, head, quiet, counts, extra, lines, linesBtn, listBtn, panel, card, list, tip, readout, lost, tools };
     parent.append(this.root);
     this.foldPath();

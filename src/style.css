@@ -323,9 +323,10 @@ button.signin { background: var(--accent); color: var(--on-accent); border-color
   /* On a phone the card is a sheet from the bottom (at most 55% of the height): the top block ends
      above it, so the sheet never covers the bar either. */
   /* The map keeps 70% of the height whatever is said over it: past that, the lines under the name scroll
-     in their place. Only a PIN being asked for may take more, and only until it is given. */
+     in their place. A PIN being asked for, or a read waiting its turn, may take more until it is over; so may a layout drawn here, a
+     picture of the world and no map to work on, whose lines are read whole. */
   .top, .mapview.panel-open .top { right: 6px; max-height: calc(30% - 12px); }
-  .top:has(.pin-ask:not([hidden])), .top:has(.path.opened), .mapview.panel-open .top:has(.pin-ask:not([hidden])) { max-height: calc(45% - 14px); }
+  .top:has(.pin-ask:not([hidden])), .top:has(.status .wait), .top:has(.path.opened), .mapview.unsaved .top, .mapview.panel-open .top:has(.pin-ask:not([hidden])) { max-height: calc(45% - 14px); }
   .extra, .status { min-height: 1.9rem; max-height: 22vh; font-size: 0.8rem; }
   .extra, .status { padding: 0.15rem 0.55rem; }
   /* A step is a finger's 44 px tall. */
