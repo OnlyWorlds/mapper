@@ -59,6 +59,26 @@ export const DOUBLE_MS = 500;
 export const DOUBLE_PX = 24;
 
 /**
+ * A double click on a button: its second half counts only on that same button. Where the first half put
+ * something else under the pointer (another page, a card, a list, Redo where Undo stood), the second is
+ * no press on it, whatever the first one opened and however late that was drawn.
+ */
+export class SecondHalf {
+  private was: { on: unknown; x: number; y: number; t: number } | null = null;
+
+  /** A press was made on this button or link (null: on anything else, whose double presses are its own). */
+  pressed(on: unknown | null, x: number, y: number, t: number): void {
+    this.was = on === null ? null : { on, x, y, t };
+  }
+
+  /** Whether a press here is the second half of that one, come to lie on something else. */
+  astray(on: unknown | null, x: number, y: number, t: number): boolean {
+    const w = this.was;
+    return !!w && w.on !== on && t - w.t <= DOUBLE_MS && Math.hypot(x - w.x, y - w.y) <= DOUBLE_PX;
+  }
+}
+
+/**
  * A double press on a place. The first press can move the view (the card opens, and the Pin is kept
  * clear of it), so the second is read against the first press's own place on screen and what that
  * press was on, never against what lies under it by then.

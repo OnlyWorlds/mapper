@@ -165,8 +165,8 @@ function inTextField(el: Element | null): boolean {
 }
 
 /**
- * After a press has opened another map: the click it still leaves behind, or the second half of a
- * double click, would land on whatever stands there on the new page, so it is let go.
+ * After a double press on the canvas has opened another map: the click it still leaves behind would land
+ * on whatever stands there on the new page, so it is let go. (A button's is let go by ui/second-half.ts.)
  */
 function dropClickAt(x: number, y: number): void {
   const drop = (e: MouseEvent) => {
@@ -1252,9 +1252,8 @@ export class MapView implements ModeHost {
     this.els.extra.before(this.goInNote);
   }
 
-  private goIn(mapId: string, e?: MouseEvent): void {
+  private goIn(mapId: string): void {
     keepGoInSaid();
-    if (e?.detail) dropClickAt(e.clientX, e.clientY);
     this.host.goIn(mapId);
   }
 
@@ -2198,7 +2197,7 @@ export class MapView implements ModeHost {
 
   /** Go in, on the card of a place that has a map of its own; a place with several lists them, each a press. */
   private waysIn(maps: readonly string[]): HTMLElement {
-    const go = (id: string, text: string) => button(text, (e) => this.goIn(id, e), { class: 'go-in', 'data-keep': `go-in-${id}`, 'data-map': id });
+    const go = (id: string, text: string) => button(text, () => this.goIn(id), { class: 'go-in', 'data-keep': `go-in-${id}`, 'data-map': id });
     if (maps.length === 1) return h('p', { class: 'ways-in' }, go(maps[0], 'Go in'), ' ', h('span', { class: 'hint' }, `Opens the map ${this.host.mapName(maps[0])}.`));
     const ul = h('ul', { class: 'rows' });
     for (const id of maps) ul.append(h('li', {}, go(id, this.host.mapName(id))));
@@ -2222,10 +2221,7 @@ export class MapView implements ModeHost {
         }, { class: 'path-more', 'aria-label': `Show the ${plural(path.length - 2, 'map')} between`, title: `${plural(path.length - 2, 'map')} between` });
         row.append(more, mark(' path-more-mark'));
       }
-      row.append(button(s.name, (e) => {
-        if (e.detail) dropClickAt(e.clientX, e.clientY);
-        this.host.goIn(s.id);
-      }, { class: `path-step${middle}`, title: s.name, 'data-map': s.id }), mark(middle));
+      row.append(button(s.name, () => this.host.goIn(s.id), { class: `path-step${middle}`, title: s.name, 'data-map': s.id }), mark(middle));
     });
     return row;
   }

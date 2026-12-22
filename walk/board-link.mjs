@@ -186,6 +186,8 @@ export async function boardLinkWalk({ browser, which, vp, opts, check, base, onl
     const targets = await page.evaluate(() => [...document.querySelectorAll('.card .link-target')].map((b) => b.getAttribute('data-el')));
     await page.click(`.card .link-target[data-el="${other}"]`);
     await page.waitForSelector('.card .offer, .card .link-none', { timeout: 5000 });
+    // A person's pace: within half a second a press where the target stood is the second half of a double click.
+    await page.waitForTimeout(550);
     const offers = await page.evaluate(() => [...document.querySelectorAll('.card .offer')].map((b) => ({ field: b.getAttribute('data-field'), holder: b.getAttribute('data-holder'), text: b.querySelector('.row-name').textContent, linked: b.classList.contains('linked'), disabled: b.disabled, marks: [...b.parentElement.querySelectorAll('.mark')].map((m) => m.textContent), desc: b.getAttribute('aria-describedby') })));
     const heads = await page.evaluate(() => [...document.querySelectorAll('.card .offer-head')].map((h) => h.textContent));
     return { targets, offers, heads };

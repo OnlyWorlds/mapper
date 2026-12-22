@@ -493,6 +493,8 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     if (await saltCard.count()) await saltCard.click();
     await page.waitForSelector('.map-row', { timeout: 15_000 }).catch(() => {});
     const saltPage = await page.evaluate(() => location.search);
+    // A person's pace: a press at the same place within half a second is the second half of a double click.
+    await page.waitForTimeout(550);
     if (await page.locator('.map-row:has(.row-name:text-is("Harbour plan"))').count()) await page.click('.map-row:has(.row-name:text-is("Harbour plan"))');
     await page.waitForFunction(() => window.__mapper.scene?.complete, null, { timeout: 15_000 }).catch(() => {});
     const salt = keel.calls.slice(n0).filter((c) => c.world === SALT);
@@ -533,6 +535,8 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     await page.waitForSelector('.element-maps .map-row');
     const el = await page.evaluate(() => ({ text: document.querySelector('main').innerText, rows: [...document.querySelectorAll('.element-maps .row-name')].map((e) => e.textContent) }));
     check(`${vp} an element on no map keeps its line and lists the world's maps`, el.text.includes('The Drowned Bell') && el.text.includes('No pin places this element on any map this reader can see.') && el.rows.join('|') === 'Harbour plan|Old town', JSON.stringify(el));
+    // The same pace: this row stands where the last page's press was.
+    await page.waitForTimeout(550);
     await page.click('.element-maps .map-row:has(.row-name:text-is("Old town"))');
     await page.waitForFunction(() => window.__mapper.scene?.complete, null, { timeout: 15_000 });
     check(`${vp} one press opens any of them`, (await page.textContent('.map-name')) === 'Old town' && (await page.evaluate(() => location.search)) === `?world=${SALT}&map=${S2}`);

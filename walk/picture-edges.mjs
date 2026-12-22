@@ -1,5 +1,5 @@
 // Picture maps at their edges, played on the same made-up world as walk/picture-a.mjs: an element that is
-// already on a map whose Pins are still arriving, a double click that would run on into the next page, a
+// already on a map whose Pins are still arriving, a double click that would run on into the next page or button, a
 // phone's room with long names and things going wrong, a choice put down, a second press that slips, what
 // a press on the sign and on the bar's buttons reaches, a path too long for its row, and maps whose size
 // cannot be known. No recording is needed.
@@ -100,6 +100,111 @@ export async function edgesWalk({ browser, which, check: count, base, only = nul
     await until(r.page, () => document.querySelector('.map-name')?.textContent === 'The Long East Coast', null, 4000);
     check('twice: a double press on a place’s name goes in', (await nameNow(r.page)) === 'The Long East Coast', await nameNow(r.page));
     await r.ctx.close();
+  });
+
+  // doors. A double click on what opens another page, or puts another button in its place, does what one does.
+  await part('doors', async () => {
+    const charts = (rows) => {
+      for (let i = 0; i < 30; i++) rows.map.push({ id: id(700 + i), name: `Aa chart ${i}`, width: 1000, height: 1000, image_url: PIC('town') });
+    };
+    for (const width of [800, 1000]) {
+      const { keel, ctx, page } = await session(OWNER, { viewport: { width, height: 900 } }, { mod: charts });
+      const boxes = (q) => page.evaluate((s) => [...document.querySelectorAll(s)].map((e) => { const r = e.getBoundingClientRect(); return { x0: r.left, y0: r.top, x1: r.right, y1: r.bottom }; }), q);
+      const more = page.locator('.part-more button').last();
+      // Where the elements stand on a map, and a map's row that stands there on the world's page.
+      await page.click('button.map-row >> nth=2');
+      await page.waitForSelector('.board-row');
+      await settled(page);
+      const list = await boxes('.board-row');
+      await page.goBack();
+      await page.waitForSelector('.world-page .map-row');
+      await sleep(300);
+      if (await more.count()) await more.click();
+      await sleep(600);
+      let spot = null;
+      for (const m of await boxes('button.map-row')) for (const r of list) {
+        const [x0, x1, y0, y1] = [Math.max(m.x0, r.x0), Math.min(m.x1, r.x1), Math.max(m.y0, r.y0), Math.min(m.y1, r.y1)];
+        if (!spot && x1 - x0 > 20 && y1 - y0 > 12 && y1 < 900) spot = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+      }
+      await page.mouse.dblclick(spot.x, spot.y, { delay: 40 });
+      await page.waitForSelector('.board-row');
+      await settled(page);
+      await sleep(800);
+      const picked = await chosen(page);
+      const middle = await page.evaluate(() => { const f = window.__mapper.scene.frame; return window.__mapper.pointOf(f.w * 0.3, f.h * 0.2, 0); });
+      await page.mouse.click(middle.x, middle.y);
+      await sleep(600);
+      check(`doors: a map's row double-clicked in a window ${width} wide opens it and chooses no one, and the next press saves nothing`, picked === null && posts(keel).length === 0, JSON.stringify({ spot, picked, posts: posts(keel) }));
+      await ctx.close();
+    }
+    for (const [how, opts, gap, delayMs] of [['at a desk', DESK, 150, 0], ['at a desk, the answer slow', DESK, 300, 120], ['on a phone', PHONE, 200, 0]]) {
+      const { keel, ctx, page } = await session(OWNER, opts);
+      await openMap(page, ISLE, 'The Low Isles');
+      await click(page, 760, 660);
+      await sleep(700);
+      await page.click('.card .take-off');
+      await sleep(600);
+      await page.click('.card .take-off-yes');
+      await sleep(900);
+      const off = pinsOf(keel, ISLE, C.ada).length;
+      if (delayMs) keel.fault({ on: (r) => r.m === 'POST', delayMs });
+      const b = await page.locator('.board-bar .undo').boundingBox();
+      for (const wait of [gap, 900]) {
+        await page.mouse.click(b.x + 20, b.y + b.height / 2);
+        await sleep(wait);
+      }
+      check(`doors: Undo double-clicked undoes once, ${how}`, off === 0 && pinsOf(keel, ISLE, C.ada).length === 1 && posts(keel).map((w) => w.split(' ')[0]).join() === 'DELETE,POST' && (await page.locator('.board-bar .redo').isVisible()), posts(keel).join(' | '));
+      await ctx.close();
+    }
+    // Back, and the press that opens a long path: the next page's own Back, and a step, stand in their places.
+    const mod = (rows) => {
+      for (let i = 0; i < 60; i++) rows.map.push({ id: id(1000 + i), name: `Deep ${i}`, width: 1200, height: 900, image_url: PIC('coast'), parent_map: i ? id(999 + i) : COAST });
+    };
+    const { ctx, page } = await session(READER, DESK, { mod });
+    await page.locator('.part-more button').last().click();
+    await openMap(page, id(1059), 'Deep 59');
+    const fold = await page.locator('.path-more').boundingBox();
+    await page.mouse.dblclick(fold.x + fold.width / 2, fold.y + fold.height / 2, { delay: 40 });
+    await sleep(700);
+    check('doors: the press that opens a long path, double-clicked, only opens it', (await nameNow(page)) === 'Deep 59' && (await page.locator('.path.opened').count()) === 1, await nameNow(page));
+    for (const step of ['Deep 58', 'The Low Isles']) {
+      await page.locator('.path-step', { hasText: new RegExp(`^${step}$`) }).click();
+      await until(page, (n) => document.querySelector('.map-name')?.textContent === n, step);
+      await settled(page);
+      await sleep(700);
+    }
+    const back = await page.locator('.bar .back').boundingBox();
+    await page.mouse.dblclick(back.x + 14, back.y + back.height / 2, { delay: 40 });
+    await sleep(1000);
+    check('doors: Back double-clicked goes back once', (await nameNow(page)) === 'Deep 58', await nameNow(page));
+    await ctx.close();
+  });
+
+  // placed. An element made from a sketch whose Pin was refused, then placed from the list: once is enough.
+  await part('placed', async () => {
+    const { keel, ctx, page } = await session(OWNER, DESK);
+    await openMap(page, ISLE, 'The Low Isles');
+    keel.fault({ on: (r) => r.m === 'POST' && r.path === '/pin/', then: { status: 500, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' }, body: '{"error":{"code":"internal","message":"x"}}' } });
+    const p = await at(page, 400, 800);
+    await page.mouse.dblclick(p.x, p.y);
+    await page.waitForSelector('#sketch-name');
+    await page.fill('#sketch-name', 'Dora');
+    await page.keyboard.press('Enter');
+    await page.click('.sketch-card .type-row[data-type="character"]');
+    await page.waitForSelector('.board-made .place-it');
+    await sleep(700);
+    await page.selectOption('#board-type', 'location');
+    await page.selectOption('#board-type', 'character');
+    await row(page, 'Dora').click();
+    await sleep(100);
+    await click(page, 500, 250);
+    await sleep(900);
+    const dora = keel.rows(WORLD, 'character').find((r) => r.name === 'Dora');
+    const offered = await page.locator('.place-it').count();
+    if (offered) await page.click('.place-it');
+    await sleep(700);
+    check('placed: an element placed from the list is no more offered by Place it, and stands once', offered === 0 && pinsOf(keel, ISLE, dora.id).length === 1, JSON.stringify({ offered, pins: pinsOf(keel, ISLE, dora.id).length }));
+    await ctx.close();
   });
 
   // choice. An element chosen and put down again, or out of sight, is not placed by a later press.

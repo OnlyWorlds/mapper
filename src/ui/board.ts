@@ -686,7 +686,9 @@ export class BoardPanel implements BoardHooks {
     this.sketchNote.hidden = !(this.notedHere && sketched);
     this.sketchBtn.disabled = !b.takesActs;
     // The made line says "this map": it is drawn on that Map's board only, and Place it places there.
-    const made = b.madeLine && b.madeLine.mapId === this.o.mapId ? b.madeLine : null;
+    // Placed meanwhile by another way (the list), it is not said, and Place it is not offered: one Pin is enough.
+    const line = b.madeLine && b.madeLine.mapId === this.o.mapId ? b.madeLine : null;
+    const made = line?.place && this.onThisMap(line.place.el.id) ? null : line;
     clear(this.madeBox);
     this.madeBox.hidden = !made;
     if (made) {

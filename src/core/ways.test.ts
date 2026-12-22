@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DOUBLE_MS, DoublePress, mapsOfPlaces, NO_MAP_NAME, pathTo } from './ways';
+import { DOUBLE_MS, DoublePress, SecondHalf, mapsOfPlaces, NO_MAP_NAME, pathTo } from './ways';
 
 const names = (steps: { name: string }[]) => steps.map((s) => s.name);
 
@@ -36,6 +36,25 @@ describe('the path of parents', () => {
 
   it('a parent this reader is not served ends it, and a Map with no name says so', () => {
     expect(names(pathTo([{ id: '2', parent_map: 'gone' }, { id: '3', name: 'Town', parent_map: '2' }], '3'))).toEqual([NO_MAP_NAME]);
+  });
+});
+
+describe('the second half of a double click on a button', () => {
+  it('counts on the same button, and on nothing the first half put in its place', () => {
+    const s = new SecondHalf();
+    s.pressed('undo', 100, 100, 0);
+    expect(s.astray('undo', 101, 100, 150)).toBe(false);
+    expect(s.astray('redo', 101, 100, 150)).toBe(true);
+    expect(s.astray(null, 101, 100, 150)).toBe(true);
+  });
+
+  it('a later press, one elsewhere, or one after a press on no button is a press of its own', () => {
+    const s = new SecondHalf();
+    s.pressed('row', 100, 100, 0);
+    expect(s.astray('other', 100, 100, DOUBLE_MS + 1)).toBe(false);
+    expect(s.astray('other', 140, 100, 100)).toBe(false);
+    s.pressed(null, 100, 100, 0);
+    expect(s.astray('other', 100, 100, 100)).toBe(false);
   });
 });
 

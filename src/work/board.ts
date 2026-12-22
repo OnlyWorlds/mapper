@@ -657,6 +657,9 @@ export class Board {
 
   private landed(pinId: string, row: Row, entry: UndoEntry | null, opening: number): void {
     this.saves++;
+    // The element made but not placed has its Pin now: the line that offered Place it is over.
+    const m = this.madeLine?.place;
+    if (m && linkId(row.element_id) === m.el.id && linkId(row.map) === m.mapId) this.madeLine = null;
     this.forgetElement(row);
     this.w.store.put('pin', [row]);
     const seq = seqOf(row);

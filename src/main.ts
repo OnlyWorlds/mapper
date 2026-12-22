@@ -2,11 +2,14 @@ import '@onlyworlds/sdk/waymark.css';
 import './style.css';
 import { isSignInCallback, startSignInCallback, sweepStaleRecord } from './auth/signin';
 import { App } from './app';
+import { guardSecondHalves } from './ui/second-half';
 
 // The callback's code leaves the address before any other request to OnlyWorlds, and the first route
 // waits for its outcome; on any other load, a round trip nobody came back from is dropped.
 const callback = isSignInCallback() ? startSignInCallback() : null;
 if (!callback) sweepStaleRecord();
+
+guardSecondHalves();
 
 const root = document.getElementById('app')!;
 const app = new App(root);

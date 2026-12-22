@@ -1331,6 +1331,8 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
         await page.locator('.board-row:not(.on-map)').first().tap();
         await page.locator('.board-row[aria-pressed="true"]').press('Enter');
         await idle(page);
+        // A person's pace: within half a second the next tap here is the second half of a double tap.
+        await sleep(550);
       }
       const placed = keel.rows(SEED_W, 'pin').filter((r) => r.map === SEED_PLAN);
       check(L('notes2: twenty Places, all inside the plan'), placed.length === 20 && placed.every((r) => r.x > 0 && r.x < 2000 && r.y > 0 && r.y < 2000), JSON.stringify(placed.map((r) => [r.x, r.y])));

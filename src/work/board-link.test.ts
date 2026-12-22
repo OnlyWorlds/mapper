@@ -152,6 +152,20 @@ describe('a sketch made an element, then placed', () => {
     expect(keel.row(W, 'pin', id)).toMatchObject({ element_id: made.id, x: 640, y: 480 });
     expect(board.madeLine).toBeNull();
   });
+  it('placed another way after step 2 was refused: the line that offered Place it is over', async () => {
+    const { board, keel, idle } = setup();
+    keel.fault({ on: (r) => r.m === 'POST' && r.path === '/pin/', then: { status: 400, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ error: { code: 'invalid_request', message: 'No.' } }) } });
+    const k = board.addSketch(MAP, 'Wren', 640, 480)!;
+    board.promote(MAP, k.id, 'character', FRAME);
+    await idle();
+    board.place(MAP, { id: ADA, type: 'character', name: 'Ada' }, 1, 1);
+    await idle();
+    expect(board.madeLine).not.toBeNull();
+    board.place(MAP, board.madeLine!.place!.el, 10, 10);
+    await idle();
+    expect(board.madeLine).toBeNull();
+    expect(board.placeMade()).toBe('');
+  });
   it('step 2 refused because the Map is gone: said, no press, and the Map known gone', async () => {
     const { board, keel, idle } = setup();
     const k = board.addSketch(MAP, 'Wren', 1, 1)!;

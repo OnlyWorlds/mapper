@@ -370,6 +370,8 @@ for (const [vp, opts] of [
     } else check(`${vp} Back from a world keeps the home's order`, false, 'no card');
     const card2 = page.locator(`.demos .world-card[data-world="${M}"] a.wc-link`);
     if (await card2.count()) {
+      // A person's pace: a press at the same place within half a second is the second half of a double click.
+      await page.waitForTimeout(550);
       await card2.click();
       await page.waitForSelector('.crumb a', { timeout: 15_000 }).catch(() => {});
       const crumbHref = await page.locator('.crumb a').getAttribute('href').catch(() => null);
@@ -1239,6 +1241,8 @@ for (const [vp, opts] of [
     check(`${vp} a part with nothing in it says so in its own words, of what this reader can see`, empty.maps === null && empty.layouts === 'No layouts you can see.', JSON.stringify(empty));
     await page.click('.map-row');
     await complete();
+    // A person's pace: a press at the same place within half a second is the second half of a double click.
+    await page.waitForTimeout(550);
     const hp = await mapper(() => window.__mapper.pins());
     const hpt = await mapper((id) => window.__mapper.screenOf(id), hp[0].id);
     await press(hpt.x, hpt.y);
