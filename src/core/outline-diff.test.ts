@@ -49,36 +49,47 @@ describe('the numbers of an outline', () => {
     expect(said(before, put(before, 100, 200))).toEqual(['create n 400']);
     expect(said(before, put(put(before, 300, 160), 300, 220, 'o'))).toEqual(['create n 133', 'create o 166']);
   });
-  it('are given afresh above the highest stored where none is left between, sent from the last point to the first', () => {
+  it('are given above the highest stored where none is left between: to the points after it alone, from the last to the first', () => {
     const atlas = numbered([0, 1, 2, 3]);
-    expect(said(atlas, put(atlas, 300, 180))).toEqual(['patch d 500', 'patch c 400', 'patch b 200', 'patch a 100', 'create n 300']);
+    expect(said(atlas, put(atlas, 300, 180))).toEqual(['patch d 300', 'patch c 200', 'create n 100']);
+    expect(said(atlas, put(atlas, 100, 200))).toEqual(['create n 103']);
     const high = numbered([200, 201, 202, 300]);
-    expect(said(high, put(high, 300, 180))).toEqual(['patch d 800', 'patch c 700', 'patch b 500', 'patch a 400', 'create n 600']);
+    expect(said(high, put(high, 300, 180))).toEqual(['patch d 600', 'patch c 500', 'create n 400']);
   });
   it('carry a moved point’s place, and a point to be removed keeps its place until it goes', () => {
     const atlas = numbered([0, 1, 2, 3]);
     const o = removePoint(movePoint(put(atlas, 300, 180), 'd', { x: 90, y: 310 }, FRAME, null), 'c');
     expect(writes(difference(atlas, o))).toEqual([
-      { op: 'patch', type: 'marker', id: 'd', fields: { x: 90, y: 310, order: 500 } },
-      { op: 'patch', type: 'marker', id: 'c', fields: { order: 400 } },
-      { op: 'patch', type: 'marker', id: 'b', fields: { order: 200 } },
-      { op: 'patch', type: 'marker', id: 'a', fields: { order: 100 } },
+      { op: 'patch', type: 'marker', id: 'd', fields: { x: 90, y: 310, order: 300 } },
+      { op: 'patch', type: 'marker', id: 'c', fields: { order: 200 } },
       expect.objectContaining({ op: 'create', id: 'n' }),
       { op: 'delete', type: 'marker', id: 'c' },
     ]);
   });
-  it('repeated or missing are given afresh at the first change: missing ones from the first to the last', () => {
-    const move = (o: Outline) => said(o, movePoint(o, 'a', { x: 120, y: 90 }, FRAME, null));
-    expect(move(numbered([5, 5, 5, 5]))).toEqual(['patch d 400', 'patch c 300', 'patch b 200', 'patch a 100']);
-    expect(move(numbered([null, null, null, null]))).toEqual(['patch a 0', 'patch b 100', 'patch c 200', 'patch d 300']);
-    expect(move(numbered([7, 7, null, 'x']))).toEqual(['patch b 200', 'patch a 100', 'patch c 300', 'patch d 400']);
+  const untidy: [string, unknown[]][] = [['missing', [null, null, null, null]], ['repeated', [5, 5, 5, 5]], ['mixed', [7, 7, null, 'x']]];
+  it.each(untidy)('stay however untidy when a point is moved or removed, there and back: %s', (_, orders) => {
+    const o = numbered(orders);
+    const moved = difference(o, movePoint(o, 'b', { x: 310, y: 90 }, FRAME, null));
+    expect(writes(moved)).toEqual([{ op: 'patch', type: 'marker', id: 'b', fields: { x: 310, y: 90 } }]);
+    expect(writes(inverse(moved))).toEqual([{ op: 'patch', type: 'marker', id: 'b', fields: { x: 300, y: 100 } }]);
+    const removed = difference(o, removePoint(o, 'b'));
+    expect(writes(removed)).toEqual([{ op: 'delete', type: 'marker', id: 'b' }]);
+    expect(writes(inverse(removed))).toMatchObject([{ op: 'create', id: 'b', body: { x: 300, y: 100 } }]);
+  });
+  it('missing or repeated are given to the points in a new one’s way alone, missing ones from the first to the last', () => {
+    const [none, same, mixed] = untidy.map(([, orders]) => numbered(orders));
+    expect(said(none, put(none, 300, 180))).toEqual(['patch a 0', 'patch b 100', 'create n 200']);
+    expect(said(same, put(same, 300, 180))).toEqual(['patch d 300', 'patch c 200', 'create n 100']);
+    expect(said(mixed, put(mixed, 200, 100))).toEqual(['patch b 200', 'create n 100']);
+    expect(said(mixed, put(mixed, 300, 180))).toEqual(['create n 107']);
+    expect(said(mixed, put(mixed, 200, 300))).toEqual(['patch c 100', 'create n 200']);
   });
   it('start from 0 again only when they would pass the largest the server stores', () => {
     const last = ORDER_MAX - 47; // 2147483600: five numbers above it would end past the largest
     const full = numbered([10, 11, 12, last]);
     expect(said(full, put(full, 200, 100))).toEqual(['patch c 300', 'patch b 200', 'patch a 0', 'patch d 400', 'create n 100']);
     const fits = numbered([10, 11, 12, last - 500]);
-    expect(said(fits, put(fits, 200, 100))[0]).toBe(`patch d ${last}`);
+    expect(said(fits, put(fits, 200, 100))[0]).toBe(`patch d ${last - 100}`);
   });
 });
 
@@ -126,6 +137,9 @@ describe('a Zone made and removed', () => {
     expect(w.map((x) => `${x.op} ${x.id}`)).toEqual(['create z', 'create a', 'create b', 'create c', 'create d']);
     expect(w[0]).toMatchObject({ body: { name: 'The Fens', supertype: 'Marsh', atlas_color: '#123456', linked_zones: ['y'] } });
     for (const x of w) if (x.op === 'create') for (const k of ['type', ...Object.keys(served)]) expect(x.body).not.toHaveProperty(k);
+  });
+  it('comes back without `known_of`, which the server refuses in a write', () => {
+    expect(writes(inverse(zoneRemoved({ ...zone, known_of: true }, markers, 'm').difference))[0]).not.toHaveProperty('body.known_of');
   });
   it('comes back hidden when it was hidden', () => {
     expect(writes(inverse(zoneRemoved({ ...zone, hidden: true }, markers, 'm').difference))[0]).toMatchObject({ body: { hidden: true } });

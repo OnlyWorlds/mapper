@@ -2,7 +2,7 @@
 // line, the middle of its length. And whether the text has room there. All in Map units: the screen
 // divides its pixels by the scale first.
 import { inside, segDist } from './hit';
-import type { Shape, XY } from './outline';
+import { boxOf, type Shape, type XY } from './outline';
 
 export interface NameSpot extends XY {
   /** How far the nearest edge of a region is from here (0 on a line). */
@@ -11,8 +11,9 @@ export interface NameSpot extends XY {
 
 /** How near the best a region's spot is, as a share of the region's shorter side. */
 const PRECISION = 1 / 100;
-/** At most this many squares are looked into, whatever the shape. */
-const LOOKS = 1500;
+/** At most this many spots are measured, and no more than EDGES edges in all: a longer outline gets a rougher spot, in time. */
+const LOOKS = 6000;
+const EDGES = 2e7;
 
 /** The middle of a line's length. */
 function middle(p: readonly XY[]): XY {
@@ -32,9 +33,7 @@ function middle(p: readonly XY[]): XY {
 /** Where the name stands, or null for an outline with no point. A region with no area is read as its line. */
 export function nameSpot(shape: Shape, points: readonly XY[]): NameSpot | null {
   if (!points.length) return null;
-  const xs = points.map((p) => p.x);
-  const ys = points.map((p) => p.y);
-  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const { x0, y0, x1, y1 } = boxOf(points);
   const side = Math.min(x1 - x0, y1 - y0);
   if (shape === 'line' || points.length < 3 || !(side > 0)) return { ...middle(points), room: 0 };
 
@@ -48,8 +47,10 @@ export function nameSpot(shape: Shape, points: readonly XY[]): NameSpot | null {
   };
   type Square = { x: number; y: number; h: number; most: number };
   const queue: Square[] = [];
+  let left = Math.min(LOOKS, EDGES / ring.length);
   const best: NameSpot = { x: 0, y: 0, room: 0 };
   const look = (x: number, y: number, h: number) => {
+    left--;
     const d = depth(x, y);
     if (d > best.room) Object.assign(best, { x, y, room: d });
     const most = d + h * Math.SQRT2;
@@ -65,7 +66,7 @@ export function nameSpot(shape: Shape, points: readonly XY[]): NameSpot | null {
   };
   const cell = Math.max(side, Math.max(x1 - x0, y1 - y0) / 32);
   for (let x = x0; x < x1; x += cell) for (let y = y0; y < y1; y += cell) look(x + cell / 2, y + cell / 2, cell / 2);
-  for (let n = 0; n < LOOKS && queue.length; n++) {
+  while (left > 0 && queue.length) {
     const c = queue.pop()!;
     if (c.most <= best.room + side * PRECISION) break;
     const h = c.h / 2;

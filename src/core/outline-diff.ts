@@ -7,12 +7,13 @@
 // check is on the rows that live, never on the record of deletes. So an earlier act on the same Zone
 // or Marker can still be undone after it, and a link back to it can be put again. What the server
 // clears at a delete does not come back with the row: other elements' links to it, its files, its
-// review marks.
+// review marks. (`known_of` is not one of them: the server works it out for each reader from the links on
+// their Character, serves it on a row that reader sees only in part, and takes it from nobody.)
 //
 // The writes go one at a time, and any of them may be the last that lands. So they are ordered for an
 // outline to read right after each: the points in their order, none lost, each new one in its place.
 import { isOwnField } from '@onlyworlds/sdk';
-import { ascending, byOrder, freshOrders, ORDER_MAX, ORDER_STEP, readOutline, sameOutline, type Outline, type Vertex } from './outline';
+import { byOrder, freshOrders, ORDER_MAX, ORDER_STEP, readOutline, sameOutline, type Outline, type Vertex } from './outline';
 import { whole } from './rows';
 import type { Row } from './types';
 
@@ -95,47 +96,53 @@ function together(before: Outline, after: Outline): Vertex[] {
     if (i === undefined) out.push(p);
     else {
       if (i < next) throw new Error('a difference keeps the points that stay in their order');
-      out.push(...before.points.slice(next, i + 1));
-      next = i + 1;
+      while (next <= i) out.push(before.points[next++]);
     }
   }
   return [...out, ...before.points.slice(next)];
 }
 
-/**
- * Numbers for the new points among stored ones that ascend: halfway between their neighbours (evenly,
- * for several in one gap), a step on from the last; null where no whole number is left for one.
- */
-function between(all: readonly Vertex[], stored: ReadonlySet<string>): Map<string, number> | null {
-  const out = new Map<string, number>();
-  let i = 0;
-  while (i < all.length) {
-    if (stored.has(all[i].id)) {
-      i++;
-      continue;
-    }
-    let end = i;
-    while (end < all.length && !stored.has(all[end].id)) end++;
-    const gap = end - i + 1;
-    const hi = end < all.length ? all[end].order! : null;
-    const lo = i > 0 ? all[i - 1].order! : hi === null ? -ORDER_STEP : hi - ORDER_STEP * gap;
-    const width = hi === null ? ORDER_STEP * gap : hi - lo;
-    if (width < gap || lo < -ORDER_MAX || lo + width > ORDER_MAX) return null;
-    for (let k = 1; k < gap; k++) out.set(all[i + k - 1].id, lo + Math.floor((width * k) / gap));
-    i = end;
-  }
-  return out;
-}
+/** The first multiple of 100 past a number, 0 past none. */
+const past = (n: number) => (n === -Infinity ? 0 : (Math.floor(n / ORDER_STEP) + 1) * ORDER_STEP);
 
 /**
- * Numbers for a whole outline afresh, all above the highest stored: from the first multiple of 100
- * past it, in steps of 100. From 0 only when those would pass the largest number the server stores.
+ * The numbers an edit gives. Only a new point asks for one: halfway between its neighbours (evenly, for
+ * several in one gap), or a step on where the next has none or there is no next. Where that cannot be,
+ * the stored points in its way are numbered with it, all above the highest number there is, in steps of
+ * 100, and the rest stay as they are:
+ *   no whole number left between its neighbours: the numbered points after it;
+ *   the point before it has no number: the points with none, up to the last new one.
+ * From 0, and from the first point, only when those would pass the largest number the server stores.
  */
-function afresh(all: readonly Vertex[], stored: ReadonlySet<string>): Map<string, number> {
-  const high = all.reduce<number | null>((h, p) => (stored.has(p.id) && p.order !== null && (h === null || p.order > h) ? p.order : h), null);
-  const above = high === null ? 0 : (Math.floor(high / ORDER_STEP) + 1) * ORDER_STEP;
-  const first = above + ORDER_STEP * (all.length - 1) > ORDER_MAX ? 0 : above;
-  return new Map(all.map((p, i) => [p.id, first + i * ORDER_STEP]));
+function given(all: readonly Vertex[], stored: ReadonlySet<string>): Map<string, number> {
+  const out = new Map<string, number>();
+  let high = -Infinity;
+  let last = -1;
+  all.forEach((p, i) => {
+    if (p.order !== null && p.order > high) high = p.order;
+    if (p.order !== null || !stored.has(p.id)) last = i;
+  });
+  let from = -1;
+  for (let i = 0, end = 0; i < all.length && from < 0; i = end + 1) {
+    end = i;
+    while (end < all.length && !stored.has(all[end].id)) end++;
+    if (end === i) continue;
+    const gap = end - i + 1;
+    const next = end < all.length ? all[end].order : null;
+    const before = i > 0 ? all[i - 1].order : next === null ? -ORDER_STEP : next - ORDER_STEP * gap;
+    if (before === null) from = all.findIndex((p) => stored.has(p.id) && p.order === null);
+    else {
+      const width = next === null ? ORDER_STEP * gap : next - before;
+      if (width < gap || before < -ORDER_MAX || before + width > ORDER_MAX) from = i;
+      else for (let k = 1; k < gap; k++) out.set(all[i + k - 1].id, before + Math.floor((width * k) / gap));
+    }
+  }
+  if (from < 0) return out;
+  for (const n of out.values()) if (n > high) high = n;
+  let n = past(high);
+  if (n + ORDER_STEP * (last - from) > ORDER_MAX) n = from = 0;
+  for (let i = from; i <= last; i++, n += ORDER_STEP) out.set(all[i].id, n);
+  return out;
 }
 
 /** Rows with the Zone first, the Markers after it in the outline's order. */
@@ -155,9 +162,9 @@ export function isEmpty(d: Difference): boolean {
 
 /**
  * What turns one state of an outline into another: its Markers, and the Zone's `shape` when it changed.
- * `before` holds the numbers as stored. They stay, and a new point takes one between its neighbours,
- * unless none is left there or the stored ones do not ascend: then every Marker is numbered afresh, one
- * that is to be removed too, so it keeps its place until it goes.
+ * `before` holds the numbers as stored, in whatever state: the outline reads in one order all the same,
+ * so a point moved is one patch and one removed is one delete. Only a new point may need others numbered
+ * (`given`), one that is to be removed too, so it keeps its place until it goes.
  */
 export function difference(before: Outline, after: Outline): Difference {
   if (before.zone !== after.zone || before.map !== after.map) throw new Error('a difference is between two states of one outline');
@@ -166,9 +173,7 @@ export function difference(before: Outline, after: Outline): Difference {
   const is = new Map(after.points.map((p) => [p.id, p]));
   const all = together(before, after);
   if (all.every((p) => stored.has(p.id) && is.has(p.id) && is.get(p.id)!.x === p.x && is.get(p.id)!.y === p.y)) return make([], shape, []);
-  const ids = new Set(stored.keys());
-  const some = ascending(before.points) ? between(all, ids) : null;
-  const order = some ?? afresh(all, ids);
+  const order = given(all, new Set(stored.keys()));
   const patch: Patch[] = [];
   for (const old of before.points) {
     const p = { ...(is.get(old.id) ?? old), order: order.get(old.id) ?? old.order };

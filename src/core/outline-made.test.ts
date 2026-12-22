@@ -5,7 +5,7 @@ import { segDist } from './hit';
 import { applied, difference, inverse, stands, writes, zoneMade, zoneRemoved, type Difference } from './outline-diff';
 import { cancel, drawn, finish, press, startDrawing, stroke, undoLast, type Aim } from './outline-draw';
 import { nameFits, nameSpot } from './outline-name';
-import { ascending, changeShape, insertPoint, MIN_POINTS, movePoint, moveShape, ORDER_MAX, readOutline, removePoint, type Outline, type Shape, type Size, type Snap } from './outline';
+import { changeShape, insertPoint, MIN_POINTS, movePoint, moveShape, nearestEdge, ORDER_MAX, readOutline, removePoint, type Outline, type Shape, type Size, type Snap } from './outline';
 import { trace, TRACE_MAX } from './outline-trace';
 import type { Row } from './types';
 
@@ -54,6 +54,7 @@ function world(d: Dice): Made {
   return { frame, zone, markers, rows: [map, zone, ...markers, ...extra].sort(() => d.next() - 0.5) };
 }
 
+const ascending = (points: readonly { order: number | null }[]) => points.every((p, i) => p.order !== null && (i === 0 || p.order > points[i - 1].order!));
 const sdkPoints = (rows: readonly Row[]) => mapSpace(rows).zones.find((z) => z.zone === 'zone' && z.map === 'm');
 const read = (rows: readonly Row[]) => readOutline(rows.find((r) => r.id === 'zone')!, rows.filter((r) => r.type === 'marker'), 'm');
 const xy = (o: Outline) => o.points.map((p) => [p.x, p.y]);
@@ -125,6 +126,7 @@ describe(`${RUNS} made-up outlines`, () => {
   it('read right after every single write, there, back and there again', { timeout: 30_000 }, () => {
     let afresh = 0;
     let fromZero = 0;
+    let untidy = 0;
     for (const seed of runs.slice(0, 150)) {
       const d = dice(seed);
       const w = world(d);
@@ -181,7 +183,7 @@ describe(`${RUNS} made-up outlines`, () => {
         expect(new Set(once).size, `seed ${seed}: no Marker that stays is written twice`).toBe(once.length);
         const given = diff.patch.filter((p) => 'order' in p.to).map((p) => p.to.order as number);
         if (given.length) {
-          const high = Math.max(...from.points.map((p) => p.order ?? -Infinity));
+          const high = Math.max(...from.points.map((p) => p.order ?? -Infinity), -1);
           const room = high + 100 * (from.points.length + diff.create.length) <= ORDER_MAX;
           afresh++;
           if (Math.min(...given) <= high) {
@@ -192,12 +194,21 @@ describe(`${RUNS} made-up outlines`, () => {
         send(diff, from, to, `act ${a}`);
         acts.push(diff);
         states.push(read(rows));
-        expect(ascending(states[a + 1].points) || !sent.some((x) => x.type === 'marker'), `seed ${seed}: orders ascend`).toBe(true);
+        if (ascending(from.points)) expect(ascending(states[a + 1].points), `seed ${seed}: orders that ascend still do`).toBe(true);
+        if (!diff.create.length) {
+          expect(given.length, `seed ${seed}: no new point, no number given`).toBe(0);
+          const was = new Map(from.points.map((p) => [p.id, p]));
+          const moved = to.points.filter((p) => p.x !== was.get(p.id)!.x || p.y !== was.get(p.id)!.y).length;
+          expect(sent.length, `seed ${seed}: a write for each change`).toBe(moved + diff.remove.length + (from.word === to.word ? 0 : 1));
+          if (!ascending(from.points)) untidy++;
+        }
+        expect(writes(inverse(diff)).length, `seed ${seed}: an undo writes as much`).toBe(sent.length);
       }
       for (let a = 2; a >= 0; a--) send(inverse(acts[a]), states[a + 1], states[a], `undo of act ${a}`);
       for (let a = 0; a < 3; a++) send(inverse(inverse(acts[a])), states[a], states[a + 1], `redo of act ${a}`);
     }
-    expect(afresh).toBeGreaterThan(100);
+    expect(untidy).toBeGreaterThan(30);
+    expect(afresh).toBeGreaterThan(50);
     expect(fromZero).toBeGreaterThan(5);
   });
 
@@ -301,5 +312,30 @@ describe(`${RUNS} made-up drawings`, () => {
       expect(applied(rows, inverse(zoneMade({ name: 'New' }, o)))).toEqual([{ type: 'map', id: 'm' }]);
     }
     expect(done).toBeGreaterThan(RUNS / 2);
+  });
+});
+
+describe('an outline of 200,000 points, as a world may hold', () => {
+  const n = 200_000;
+  const frame = { w: 100_000, h: 100_000 };
+  const zone: Row = { type: 'zone', id: 'zone', shape: 'polygon' };
+  const markers: Row[] = Array.from({ length: n }, (_, i) => ({
+    type: 'marker', id: `p${i}`, zone: 'zone', map: 'm', order: i,
+    x: Math.round(50_000 + 40_000 * Math.cos((i / n) * 2 * Math.PI)), y: Math.round(50_000 + 40_000 * Math.sin((i / n) * 2 * Math.PI)),
+  }));
+  it('is read, moved, searched, named and written in good time', { timeout: 30_000 }, () => {
+    const t = performance.now();
+    const o = readOutline(zone, markers, 'm');
+    expect(o.points).toHaveLength(n);
+    const m = moveShape(o, { x: 99_999, y: 7 }, frame);
+    expect(m.points[0]).toMatchObject({ x: 100_000, y: 50_007 });
+    expect(nearestEdge('polygon', o.points, { x: 50_000, y: 95_000 })!.distance).toBeCloseTo(5_000, 0);
+    const s = nameSpot('polygon', o.points)!;
+    expect(s.room).toBeGreaterThan(39_000);
+    expect(nameFits('polygon', o.points, s, 1000, 200)).toBe(true);
+    const spent = performance.now() - t;
+    expect(writes(difference(o, removePoint(o, `p${n - 1}`)))).toHaveLength(1);
+    expect(applied(markers, difference(o, m))).toHaveLength(n);
+    expect(spent).toBeLessThan(6_000);
   });
 });

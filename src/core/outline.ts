@@ -127,11 +127,6 @@ export function freshOrders(n: number): number[] {
   return Array.from({ length: n }, (_, i) => i * ORDER_STEP);
 }
 
-/** Whether every point has an `order` and each is above the one before. */
-export function ascending(points: readonly { order: number | null }[]): boolean {
-  return points.every((p, i) => p.order !== null && (i === 0 || p.order > (points[i - 1].order ?? Infinity)));
-}
-
 export interface Edge {
   /** The edge runs from this point to the next; on a region the last one runs back to the first. */
   index: number;
@@ -206,13 +201,24 @@ function room(by: number, lo: number, hi: number, size: number): number {
   return Math.min(max, Math.max(min, Math.round(by)));
 }
 
+/** The box round some points. A loop, not `Math.min(...)`: a world may hold more points than a call takes arguments. */
+export function boxOf(points: readonly XY[]): { x0: number; y0: number; x1: number; y1: number } {
+  const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  for (const { x, y } of points) {
+    if (x < b.x0) b.x0 = x;
+    if (y < b.y0) b.y0 = y;
+    if (x > b.x1) b.x1 = x;
+    if (y > b.y1) b.y1 = y;
+  }
+  return b;
+}
+
 /** The whole shape moved: the movement is clamped, never a point, so its form is kept at the frame's edge. */
 export function moveShape(o: Outline, by: XY, frame: Size): Outline {
   if (!o.points.length || !finite(by)) return o;
-  const xs = o.points.map((p) => p.x);
-  const ys = o.points.map((p) => p.y);
-  const dx = room(by.x, Math.min(...xs), Math.max(...xs), frame.w);
-  const dy = room(by.y, Math.min(...ys), Math.max(...ys), frame.h);
+  const b = boxOf(o.points);
+  const dx = room(by.x, b.x0, b.x1, frame.w);
+  const dy = room(by.y, b.y0, b.y1, frame.h);
   if (!dx && !dy) return o;
   return { ...o, points: o.points.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })) };
 }
