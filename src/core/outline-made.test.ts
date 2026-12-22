@@ -1,0 +1,227 @@
+// Made-up outlines by the hundred, from a seeded generator, held to what must always be true of them.
+import { mapSpace } from '@onlyworlds/sdk';
+import { describe, expect, it } from 'vitest';
+import { segDist } from './hit';
+import { applied, difference, inverse, stands, zoneMade, zoneRemoved } from './outline-diff';
+import { cancel, drawn, finish, press, startDrawing, stroke, undoLast, type Aim } from './outline-draw';
+import { nameFits, nameSpot } from './outline-name';
+import { ascending, changeShape, insertPoint, MIN_POINTS, movePoint, moveShape, readOutline, removePoint, type Outline, type Shape, type Size, type Snap } from './outline';
+import { trace, TRACE_MAX } from './outline-trace';
+import type { Row } from './types';
+
+const RUNS = 400;
+
+/** The same numbers for the same seed (mulberry32). */
+function dice(seed: number) {
+  let s = seed;
+  const next = () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const whole = (lo: number, hi: number) => lo + Math.floor(next() * (hi - lo + 1));
+  const one = <T>(of: readonly T[]): T => of[whole(0, of.length - 1)];
+  const id = () => `${one(['a', 'B', 'z', '0', 'é'])}${whole(0, 1e9).toString(36)}`;
+  return { next, whole, one, id };
+}
+type Dice = ReturnType<typeof dice>;
+
+interface Made {
+  frame: Size;
+  zone: Row;
+  markers: Row[];
+  rows: Row[];
+}
+
+/** A Zone's rows on Map m as a world may hold them, tidy or not, with other rows among them. */
+function world(d: Dice): Made {
+  const frame = { w: d.whole(20, 4000), h: d.whole(20, 4000) };
+  const shape = d.one<unknown>(['polygon', 'line', 'line', undefined, 'Line', '']);
+  const zone: Row = { type: 'zone', id: 'zone', name: 'Z', shape };
+  const orders = d.one<(i: number) => unknown>([
+    (i) => i, (i) => i * 100, (i) => i * 100, () => undefined, () => 7, () => d.whole(-3, 3), (i) => (d.next() < 0.3 ? null : i), () => d.one([1.5, '2', 3, 4]),
+  ]);
+  const n = d.whole(shape === 'line' ? 2 : 3, 40);
+  const markers: Row[] = Array.from({ length: n }, (_, i) => ({ type: 'marker', id: d.id(), name: '', zone: 'zone', map: 'm', x: d.whole(0, frame.w), y: d.whole(0, frame.h), order: orders(i), description: `p${i}` }));
+  const extra: Row[] = [
+    { type: 'marker', id: 'no-point', name: '', zone: 'zone', map: 'm', x: null, y: 3, order: 1 },
+    { type: 'marker', id: 'other-zone', name: '', zone: 'zone2', map: 'm', x: 1, y: 1, order: 1 },
+    { type: 'zone', id: 'zone2', name: 'Y' },
+  ];
+  const map: Row = { type: 'map', id: 'm', width: frame.w, height: frame.h };
+  return { frame, zone, markers, rows: [map, zone, ...markers, ...extra].sort(() => d.next() - 0.5) };
+}
+
+const sdkPoints = (rows: readonly Row[]) => mapSpace(rows).zones.find((z) => z.zone === 'zone' && z.map === 'm');
+const read = (rows: readonly Row[]) => readOutline(rows.find((r) => r.id === 'zone')!, rows.filter((r) => r.type === 'marker'), 'm');
+const xy = (o: Outline) => o.points.map((p) => [p.x, p.y]);
+const inFrame = (pts: readonly { x: number; y: number }[], f: Size) => pts.every((p) => Number.isInteger(p.x) && Number.isInteger(p.y) && p.x >= 0 && p.y >= 0 && p.x <= f.w && p.y <= f.h);
+/** Rows by id with only what they say: a missing field and a null one are the same. */
+const said = (rows: readonly Row[]) => Object.fromEntries(rows.map((r) => [r.id, Object.fromEntries(Object.entries(r).filter(([, v]) => v !== null && v !== undefined).sort())]));
+
+/** One change by hand, anywhere, inside the frame or out of it. */
+function change(d: Dice, o: Outline, frame: Size): Outline {
+  const at = () => ({ x: d.next() * frame.w * 1.6 - frame.w * 0.3, y: d.next() * frame.h * 1.6 - frame.h * 0.3 });
+  const p = d.one(o.points);
+  const snap: Snap = { points: [[3, 3], [frame.w + 5, 2], [frame.w, frame.h]], px: 40, scale: 0.5, free: d.next() < 0.5 };
+  switch (d.whole(0, 5)) {
+    case 0: case 1: return insertPoint(o, at(), frame, d.id).outline;
+    case 2: return movePoint(o, p.id, at(), frame, snap);
+    case 3: return removePoint(o, p.id);
+    case 4: return moveShape(o, at(), frame);
+    default: return changeShape(o, d.one<Shape>(['polygon', 'line']));
+  }
+}
+
+const runs = Array.from({ length: RUNS }, (_, i) => i + 1);
+
+describe(`${RUNS} made-up outlines`, () => {
+  it('are read as the SDK reads them', () => {
+    for (const seed of runs) {
+      const { rows } = world(dice(seed));
+      const o = read(rows);
+      const sdk = sdkPoints(rows)!;
+      expect({ shape: o.shape, points: xy(o) }, `seed ${seed}`).toEqual({ shape: sdk.shape, points: sdk.points.map(([x, y]) => [x, y]) });
+    }
+  });
+
+  it('after any run of changes, hold their order, their frame and their fewest points', () => {
+    for (const seed of runs) {
+      const d = dice(seed);
+      const w = world(d);
+      const start = read(w.rows);
+      let o = start;
+      for (let i = 0; i < 12; i++) {
+        const next = change(d, o, w.frame);
+        if (next.points !== o.points) expect(ascending(next.points), `seed ${seed}: orders ascend`).toBe(true);
+        o = next;
+        expect(inFrame(o.points, w.frame), `seed ${seed}: inside the frame`).toBe(true);
+        expect(o.points.length, `seed ${seed}`).toBeGreaterThanOrEqual(MIN_POINTS[o.shape]);
+        expect(new Set(o.points.map((p) => p.id)).size).toBe(o.points.length);
+      }
+    }
+  });
+
+  it('take a difference to what the SDK then reads, and its inverse back', () => {
+    for (const seed of runs) {
+      const d = dice(seed);
+      const w = world(d);
+      const before = read(w.rows);
+      let after = before;
+      for (let i = d.whole(1, 8); i > 0; i--) after = change(d, after, w.frame);
+      const diff = difference(before, after);
+      expect(stands(w.rows, diff), `seed ${seed}`).toBe(true);
+      const rows = applied(w.rows, diff);
+      const sdk = sdkPoints(rows)!;
+      expect({ shape: sdk.shape, points: sdk.points.map(([x, y]) => [x, y]) }, `seed ${seed}`).toEqual({ shape: after.shape, points: xy(after) });
+      const back = inverse(diff);
+      expect(stands(rows, back), `seed ${seed}`).toBe(true);
+      // An order that was no whole number is gone from a patched row: it reads as none, as it did.
+      expect(sdkPoints(applied(rows, back)), `seed ${seed}`).toEqual(sdkPoints(w.rows));
+      expect(inverse(back), `seed ${seed}`).toEqual(diff);
+    }
+  });
+
+  it('come back whole after the Zone is removed', () => {
+    for (const seed of runs) {
+      const w = world(dice(seed));
+      const gone = zoneRemoved(w.zone, w.rows.filter((r) => r.type === 'marker'), 'm').difference;
+      const rows = applied(w.rows, gone);
+      expect(rows.some((r) => r.id === 'zone' || r.zone === 'zone'), `seed ${seed}`).toBe(false);
+      expect(said(applied(rows, inverse(gone))), `seed ${seed}`).toEqual(said(w.rows));
+    }
+  });
+
+  it('keep every distance between their points when moved whole', () => {
+    for (const seed of runs) {
+      const d = dice(seed);
+      const w = world(d);
+      const o = read(w.rows);
+      const m = moveShape(o, { x: (d.next() - 0.5) * 3 * w.frame.w, y: (d.next() - 0.5) * 3 * w.frame.h }, w.frame);
+      expect(inFrame(m.points, w.frame), `seed ${seed}`).toBe(true);
+      const from = (q: Outline) => q.points.map((p) => [p.id, p.x - q.points[0].x, p.y - q.points[0].y]);
+      expect(from(m), `seed ${seed}`).toEqual(from(o));
+    }
+  });
+
+  it('have a name’s place inside them, and a small box there fits', () => {
+    for (const seed of runs) {
+      const w = world(dice(seed));
+      const o = read(w.rows);
+      const s = nameSpot(o.shape, o.points)!;
+      if (o.shape === 'line' || s.room === 0) continue;
+      expect(nameFits('polygon', o.points, s, s.room, s.room), `seed ${seed}`).toBe(true);
+      expect(nameFits('polygon', o.points, s, w.frame.w * 2, 1), `seed ${seed}`).toBe(false);
+    }
+  });
+});
+
+/** A hand's stroke: a walk that turns, now and then sharply, with a wobble. */
+function scrawl(d: Dice, frame: Size) {
+  let x = d.next() * frame.w;
+  let y = d.next() * frame.h;
+  let way = d.next() * 7;
+  const step = Math.max(frame.w, frame.h) / d.whole(50, 400);
+  return Array.from({ length: d.whole(2, 900) }, () => {
+    way += d.next() < 0.03 ? d.next() * 4 : (d.next() - 0.5) * 0.6;
+    x += Math.cos(way) * step;
+    y += Math.sin(way) * step;
+    return { x, y };
+  });
+}
+
+describe(`${RUNS} made-up drawings`, () => {
+  it('trace to at most 60 whole points inside the frame, no two neighbours equal', () => {
+    let most = 0;
+    for (const seed of runs) {
+      const d = dice(seed);
+      const frame = { w: d.whole(20, 4000), h: d.whole(20, 4000) };
+      const raw = scrawl(d, frame);
+      const t = trace(raw, frame, d.one([0.1, 0.5, 1, 4, 30]));
+      most = Math.max(most, t.length);
+      expect(t.length, `seed ${seed}`).toBeLessThanOrEqual(TRACE_MAX);
+      expect(inFrame(t, frame), `seed ${seed}`).toBe(true);
+      expect(t.some((p, i) => i > 0 && p.x === t[i - 1].x && p.y === t[i - 1].y), `seed ${seed}`).toBe(false);
+      const end = (p: { x: number; y: number }) => ({ x: Math.round(Math.min(frame.w, Math.max(0, p.x))), y: Math.round(Math.min(frame.h, Math.max(0, p.y))) });
+      expect([t[0], t[t.length - 1]], `seed ${seed}`).toEqual([end(raw[0]), end(raw[raw.length - 1])]);
+    }
+    expect(most).toBe(TRACE_MAX);
+  });
+
+  it('of presses, strokes and undos end in an outline the SDK reads as drawn', () => {
+    let done = 0;
+    for (const seed of runs) {
+      const d = dice(seed);
+      const frame = { w: d.whole(200, 4000), h: d.whole(200, 4000) };
+      const shape = d.one<Shape>(['polygon', 'line']);
+      const aim: Aim = { points: [[50, 50], [frame.w + 9, 9]], px: 10, closePx: 12, scale: d.one([0.25, 1, 4]), free: d.next() < 0.3 };
+      let s = startDrawing(shape, frame);
+      for (let i = d.whole(1, 12); i > 0; i--) {
+        const was = s;
+        const k = d.next();
+        if (k < 0.65) s = press(s, { x: d.next() * frame.w * 1.2, y: d.next() * frame.h * 1.2 }, aim);
+        else if (k < 0.85) s = undoLast(s);
+        else s = stroke(s, scrawl(d, frame), aim);
+        if (k < 0.65 && s.points.length > was.points.length) expect(undoLast(s), `seed ${seed}`).toEqual(was);
+        expect(inFrame(s.points, frame), `seed ${seed}`).toBe(true);
+      }
+      s = finish(s);
+      const o = drawn(s, 'zone', 'm', d.id);
+      expect(o !== null, `seed ${seed}`).toBe(s.state === 'done');
+      if (!o) {
+        expect(s.points.length, `seed ${seed}`).toBeLessThan(MIN_POINTS[shape]);
+        expect(cancel(s).points).toEqual([]);
+        continue;
+      }
+      done++;
+      expect(ascending(o.points)).toBe(true);
+      const ring = shape === 'polygon' ? [...o.points, o.points[0]] : o.points;
+      expect(ring.some((p, i) => i > 0 && segDist(p.x, p.y, ring[i - 1].x, ring[i - 1].y, ring[i - 1].x, ring[i - 1].y) === 0), `seed ${seed}: equal neighbours`).toBe(false);
+      const rows = applied([{ type: 'map', id: 'm' }], zoneMade({ name: 'New' }, o));
+      expect(sdkPoints(rows)!.points.map(([x, y]) => [x, y]), `seed ${seed}`).toEqual(xy(o));
+      expect(applied(rows, inverse(zoneMade({ name: 'New' }, o)))).toEqual([{ type: 'map', id: 'm' }]);
+    }
+    expect(done).toBeGreaterThan(RUNS / 2);
+  });
+});
