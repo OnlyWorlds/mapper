@@ -1,5 +1,6 @@
 // Picture maps already in a world, played: Pins placed, moved and taken out on a picture; the way into
-// a place's own map and the path back up; the link lines behind one button; a phone's room for the map.
+// a place's own map and the path back up; the link lines behind one button; a phone's room for the map;
+// a take off undone and redone; and the words over the map, at a desk and on a phone.
 // Every row and picture is made up here, against walk/keel.mjs; none reaches the real server.
 //   npm run build && node walk/picture-a.mjs [chromium|webkit]     (both when neither is named)
 // MAPPER_DIST serves another build, MAPPER_PORT another port, SHOW=1 prints every check, PART=pins,ways
@@ -11,16 +12,16 @@ import { engineOwn, engineOwnError } from './engine-lines.mjs';
 import { playedKeel, routeKeel } from './keel.mjs';
 import { serve } from './serve.mjs';
 
-const id = (n) => `0196b0a3-0000-7000-8000-${String(n).padStart(12, '0')}`;
-const WORLD = id(1);
-const [ISLE, COAST, TOWN, HARBOUR, TOWN_OLD, LOOP_A, LOOP_B, UNSIZED, LAYOUT, PLAN] = Array.from({ length: 10 }, (_, i) => id(10 + i));
-const L = { coast: id(40), town: id(41), mill: id(42), harbour: id(43), inn: id(44) };
+export const id = (n) => `0196b0a3-0000-7000-8000-${String(n).padStart(12, '0')}`;
+export const WORLD = id(1);
+export const [ISLE, COAST, TOWN, HARBOUR, TOWN_OLD, LOOP_A, LOOP_B, UNSIZED, LAYOUT, PLAN] = Array.from({ length: 10 }, (_, i) => id(10 + i));
+export const L = { coast: id(40), town: id(41), mill: id(42), harbour: id(43), inn: id(44) };
 const FEN = id(60);
-const C = { ada: id(50), ben: id(51), cy: id(52) };
-const OWNER = 'ow_w_owner0000000000000000000000000011';
-const READER = 'ow_r_owner0000000000000000000000000012';
+export const C = { ada: id(50), ben: id(51), cy: id(52) };
+export const OWNER = 'ow_w_owner0000000000000000000000000011';
+export const READER = 'ow_r_owner0000000000000000000000000012';
 const PIN_CODE = '2468';
-const PIC = (name) => `https://media.onlyworlds.com/made-up/${name}.png`;
+export const PIC = (name) => `https://media.onlyworlds.com/made-up/${name}.png`;
 const SIZE_WAIT = 'This map has no written size, so pins can be placed on it only once its picture has loaded.';
 
 /** A made-up island, as a PNG: sea, a shore, and land that darkens inland. */
@@ -66,9 +67,10 @@ function island(w, h, seed) {
 }
 const pictures = { isle: island(1600, 1000, 1), coast: island(1200, 900, 2.4), town: island(1000, 1000, 4), harbour: island(1200, 800, 5.2), unsized: island(900, 600, 3) };
 
-function makeKeel() {
-  const pin = (n, map, type, el, x, y) => ({ id: id(n), name: '', map, element_type: type, element_id: el, x, y });
-  return playedKeel({
+/** The played world; `mod` changes what it holds before it is made. */
+function makeKeel(mod = null) {
+  const pin = (n, map, type, el, x, y, more = {}) => ({ id: id(n), name: '', map, element_type: type, element_id: el, x, y, ...more });
+  const spec = {
     worlds: [{
       id: WORLD, name: 'Low Isles', pin: PIN_CODE, rows: {
         map: [
@@ -91,7 +93,7 @@ function makeKeel() {
         marker: [[430, 540], [570, 540], [570, 660], [430, 660]].map(([x, y], i) => ({ id: id(70 + i), name: '', map: ISLE, zone: FEN, x, y, order: i })),
         character: [{ id: C.ada, name: 'Ada', birthplace: L.town }, { id: C.ben, name: 'Ben' }, { id: C.cy, name: 'Cy' }],
         pin: [
-          pin(100, ISLE, 'location', L.coast, 1080, 560), pin(101, ISLE, 'location', L.mill, 620, 420), pin(102, ISLE, 'character', C.ada, 760, 660), pin(103, ISLE, 'location', L.town, 940, 380),
+          pin(100, ISLE, 'location', L.coast, 1080, 560), pin(101, ISLE, 'location', L.mill, 620, 420), pin(102, ISLE, 'character', C.ada, 760, 660, FULL), pin(103, ISLE, 'location', L.town, 940, 380),
           pin(110, COAST, 'location', L.town, 600, 500), pin(111, COAST, 'location', L.mill, 420, 380),
           pin(120, TOWN, 'location', L.harbour, 620, 420), pin(121, TOWN, 'location', L.inn, 420, 560),
           pin(130, HARBOUR, 'location', L.inn, 620, 420), pin(131, HARBOUR, 'location', L.harbour, 500, 380),
@@ -105,28 +107,24 @@ function makeKeel() {
       [OWNER]: { world: WORLD, scope: 'write', kind: 'owner', role: 'owner', account: 'acc' },
       [READER]: { world: WORLD, scope: 'read', kind: 'owner', role: 'owner', account: 'acc' },
     },
-  });
+  };
+  mod?.(spec.worlds[0].rows);
+  return playedKeel(spec);
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const DESK = { viewport: { width: 1689, height: 950 } };
-const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 };
+/** Everything a Pin may hold beside its place: what a take off undone must bring back. */
+const FULL = { name: 'Ada, at the ford', description: 'Waiting', supertype: 'camp', z: 4, hidden: true, x_note: { by: 'hand', n: [1, 2] }, atlas_color: '#aa3300' };
+const GO_IN_LINE = 'Places with a map of their own open on a double press.';
 
-export async function pictureWalk({ browser, which, check: count, base, only = null, shots = null }) {
-  if (shots) mkdirSync(shots, { recursive: true });
-  const check = (label, ok, detail = '') => count(`${which} ${label}`, ok, detail);
-  const part = async (name, fn) => {
-    if (only && !only.includes(name)) return;
-    try {
-      await fn();
-    } catch (e) {
-      check(`part ${name} ran to its end`, false, String(e?.stack ?? e).split('\n').slice(0, 12).join(' ').slice(0, 1400));
-    }
-  };
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export const DESK = { viewport: { width: 1689, height: 950 } };
+export const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 };
 
+/** The made-up world's pages in a browser, and what the walks ask of them. */
+export function pages({ browser, which, base }) {
   /** A page on the world, opened with a key; `hold(name)` keeps a picture back until `free()` (or fails it). */
-  async function session(key, opts, { held = null } = {}) {
-    const keel = makeKeel();
+  async function session(key, opts, { held = null, mod = null } = {}) {
+    const keel = makeKeel(mod);
     const ctx = await browser.newContext(opts);
     await routeKeel(ctx, keel);
     let free;
@@ -142,6 +140,7 @@ export async function pictureWalk({ browser, which, check: count, base, only = n
     const errors = [];
     page.on('pageerror', (e) => engineOwnError(which, e) || errors.push(String(e)));
     page.on('console', (m) => m.type() === 'error' && !engineOwn(which, m.text()) && !/^Failed to load resource/.test(m.text()) && errors.push(m.text()));
+    const enter = async () => {
     await page.goto(`${base}/`);
     await page.fill('#world-key', key);
     await page.click('.key-form .open-key');
@@ -151,7 +150,9 @@ export async function pictureWalk({ browser, which, check: count, base, only = n
       await page.click('.key-form .open-pin');
     }
     await page.waitForSelector('.world-page .map-row', { timeout: 10_000 });
-    return { keel, ctx, page, errors, free: (fate = 'send') => { free?.(fate); waits = null; } };
+    };
+    await enter();
+    return { keel, ctx, page, errors, enter, free: (fate = 'send') => { free?.(fate); waits = null; } };
   }
   const until = (page, fn, arg, ms = 10_000) => page.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
   const opened = (page, name) => until(page, (n) => document.querySelector('.map-name')?.textContent === n && window.__mapper.scene?.complete === true && !/is being/.test(document.querySelector('.status')?.textContent ?? ''), name, 15_000);
@@ -184,12 +185,58 @@ export async function pictureWalk({ browser, which, check: count, base, only = n
     const k = c.width / r.width;
     return [...c.getContext('2d').getImageData(Math.round((p.x - r.left + ox) * k), Math.round((p.y - r.top + oy) * k), 1, 1).data].slice(0, 3).join(',');
   }, [x, y, dx, dy]);
+  /** How much of the icon's place beside a Pin is drawn in the names' colour: the Map icon's ink, or none. */
+  const signInk = (page, x, y) => page.evaluate(([a, b]) => {
+    const p = window.__mapper.pointOf(a, b, 0);
+    const c = document.querySelector('canvas.surface-flat');
+    const r = c.getBoundingClientRect();
+    const k = c.width / r.width;
+    const d = c.getContext('2d').getImageData(Math.round((p.x - r.left + 3) * k), Math.round((p.y - r.top - 19) * k), Math.round(12 * k), Math.round(9 * k)).data;
+    let ink = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i] < 90 && d[i + 1] < 90 && d[i + 2] < 100) ink++;
+    return Math.round((ink / (d.length / 4)) * 100) / 100;
+  }, [x, y]);
   /** A short upright strip of the drawing through a point: what a line crossing it changes. */
   const strip = async (page, x, y) => (await Promise.all([-4, -3, -2, -1, 0, 1, 2, 3, 4].map((d) => drawn(page, x, y, 0, d)))).join(' ');
   const goBack = async (page) => {
     await page.goBack();
     await page.waitForSelector('.world-page .map-row', { timeout: 10_000 });
   };
+  /** The share of the height with nothing over the map but the zoom column, and of its points that are bare map. */
+  const room = (page) => page.evaluate(() => {
+    const canvas = document.querySelector('canvas.surface-flat');
+    const H = innerHeight;
+    let clear = 0;
+    let bare = 0;
+    let all = 0;
+    for (let y = 1; y < H; y += 3) {
+      let free = true;
+      for (let x = 2; x < innerWidth; x += 9) {
+        const e = document.elementFromPoint(x, y);
+        all++;
+        if (e === canvas) bare++;
+        else if (!e?.closest('.zoom')) free = false;
+      }
+      if (free) clear++;
+    }
+    return { clear: Math.round((clear / Math.ceil((H - 1) / 3)) * 1000) / 1000, bare: Math.round((bare / all) * 1000) / 1000, rows: new Set([...document.querySelectorAll('.bar .back-to, .bar .tools button')].map((b) => Math.round(b.getBoundingClientRect().top))).size, wide: document.documentElement.scrollWidth <= innerWidth, cut: [...document.querySelectorAll('.top button')].filter((b) => b.offsetParent && !b.closest('.path')).filter((b) => { const r = b.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth + 0.5; }).map((b) => b.textContent) };
+  });
+  return { session, until, opened, openMap, idle, text, at, nameNow, path, posts, pinOf, near, drag, row, drawn, signInk, strip, goBack, room };
+}
+
+export async function pictureWalk({ browser, which, check: count, base, only = null, shots = null }) {
+  if (shots) mkdirSync(shots, { recursive: true });
+  const check = (label, ok, detail = '') => count(`${which} ${label}`, ok, detail);
+  const part = async (name, fn) => {
+    if (only && !only.includes(name)) return;
+    try {
+      await fn();
+    } catch (e) {
+      check(`part ${name} ran to its end`, false, String(e?.stack ?? e).split('\n').slice(0, 12).join(' ').slice(0, 1400));
+    }
+  };
+
+  const { session, until, opened, openMap, idle, text, at, nameNow, path, posts, pinOf, near, drag, row, drawn, signInk, strip, goBack, room: roomOf } = pages({ browser, which, base });
 
   // pins (A1). On a picture: an element chosen and the map pressed, one dragged from the list, a Pin
   // moved, undone and taken out, a Pin changed elsewhere refused; nothing but Pins is ever written.
@@ -200,7 +247,7 @@ export async function pictureWalk({ browser, which, check: count, base, only = n
     await page.selectOption('#board-type', 'character');
     await row(page, 'Ben').waitFor();
     await row(page, 'Ben').click();
-    check('A1 once an element is chosen, the list says to press the map', (await text(page, '.place-hint')) === 'Press the map where it goes, or Place for the middle.', await text(page, '.place-hint'));
+    check('A1 once an element is chosen, the list says to press the map', (await text(page, '.place-hint')) === 'Press the map to place Ben.' && (await page.locator('.board-list button.place').count()) === 0, await text(page, '.place-hint'));
     const spot = await at(page, 500, 600);
     await page.mouse.click(spot.x, spot.y);
     await idle(page);
@@ -246,6 +293,52 @@ export async function pictureWalk({ browser, which, check: count, base, only = n
     await page.click('.card .take-off-yes');
     await idle(page);
     check('A1 Take off this map takes the Pin out, the element stays', pinOf(keel, ISLE, C.ben) === null && keel.row(WORLD, 'character', C.ben) !== null);
+    // A Pin with every field, taken off and put back: the same Pin, under its own id.
+    const whole = (r) => r && Object.fromEntries(Object.entries(r).filter(([k]) => !['change_seq', 'created_by', 'type'].includes(k)));
+    const before = pinOf(keel, ISLE, C.ada);
+    const ford = await at(page, 760, 660);
+    await page.mouse.click(ford.x, ford.y);
+    const said = await page.locator('.card').innerText();
+    check('take off: the card says the element stays, no more that it cannot be undone', said.includes('The element stays in the world.') && !/cannot be undone/.test(said), said.slice(0, 300));
+    await page.click('.card .take-off');
+    check('take off: nor does its question', (await text(page, '.take-off-q')) === 'Take Ada off this map?', await text(page, '.take-off-q'));
+    await page.click('.card .take-off-yes');
+    await idle(page);
+    const gone = pinOf(keel, ISLE, C.ada);
+    check('take off: Undo names it', gone === null && (await text(page, '.board-bar .undo')) === 'Undo taking Ada off', await text(page, '.board-bar .undo'));
+    await page.click('.board-bar .undo');
+    await idle(page);
+    const restored = pinOf(keel, ISLE, C.ada);
+    const made = keel.log.filter((r) => r.m === 'POST').at(-1);
+    check('take off undone: the same Pin under its own id, every field, its hidden mark and its extension keys', JSON.stringify(Object.entries(whole(restored) ?? {}).sort()) === JSON.stringify(Object.entries(whole(before)).sort()) && restored.change_seq > before.change_seq && !!made.idem, JSON.stringify({ before, restored }));
+    check('take off undone: it is drawn again, and Redo names the take off', (await page.evaluate((el) => window.__mapper.pins().some((p) => p.element === el), C.ada)) && (await text(page, '.board-bar .redo')) === 'Redo taking Ada off', await text(page, '.board-bar .redo'));
+    await page.locator('canvas.surface-flat').focus();
+    await page.keyboard.press('Control+Shift+z');
+    await idle(page);
+    const again = keel.log.filter((r) => r.m === 'DELETE').at(-1);
+    check('take off redone: off again, on the seq that put it back', pinOf(keel, ISLE, C.ada) === null && again.ifMatch === `"${restored.change_seq}"`, JSON.stringify([again.ifMatch, restored.change_seq]));
+    // Someone puts it back first, elsewhere: theirs stays.
+    keel.handle({ method: 'POST', url: 'https://www.onlyworlds.com/api/v2/pin/', headers: { 'api-key': OWNER, 'api-pin': PIN_CODE }, body: JSON.stringify({ id: before.id, name: 'Theirs', map: ISLE, element_type: 'character', element_id: C.ada, x: 800, y: 300 }) });
+    await page.click('.board-bar .undo');
+    await idle(page);
+    check('take off undone after someone else put it back: theirs stays, and it is said', pinOf(keel, ISLE, C.ada)?.x === 800 && /someone put it back first/.test((await text(page, '.board-status')) ?? ''), await text(page, '.board-status'));
+    // By keyboard: Space chooses and says so, Enter places in the middle of the view.
+    await row(page, 'Ben').focus();
+    await page.keyboard.press('Space');
+    check('a choice made by keyboard says its own way to place', (await text(page, '.place-hint')) === 'Press the map to place Ben, or Enter for the middle of the view.', await text(page, '.place-hint'));
+    await page.locator('canvas.surface-flat').focus();
+    await page.keyboard.press('Enter');
+    await idle(page);
+    const mid = pinOf(keel, ISLE, C.ben);
+    const view = mid ? await at(page, mid.x, mid.y) : null;
+    const free = await page.evaluate(() => ({ x: document.querySelector('.panel').getBoundingClientRect().left / 2, y: (document.querySelector('.top').getBoundingClientRect().bottom + innerHeight) / 2 }));
+    check('Enter then places it in the middle of the view', !!view && Math.hypot(view.x - free.x, view.y - free.y) < 60, JSON.stringify({ mid, view, free }));
+    // One bar at a desk: the counts and the save line in one row under the name.
+    const bar = await page.evaluate(() => {
+      const r = (q) => { const e = document.querySelector(q); const b = e?.getBoundingClientRect(); return b && b.height ? { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), mid: Math.round((b.top + b.bottom) / 2) } : null; };
+      return { name: r('.map-name'), counts: r('.top .counts'), saves: r('.top .saves-line'), saved: r('.top .saved'), top: r('.top'), bar: r('.top > .bar'), words: document.querySelector('.quiet-row').innerText };
+    });
+    check('one bar at a desk: the counts and the save line in one row under the name', !!bar.counts && !!bar.saves && Math.abs(bar.counts.mid - bar.saves.mid) <= 2 && bar.counts.top >= bar.name.bottom - 2 && bar.counts.left === bar.name.left && /4 pins|5 pins|6 pins/.test(bar.words) && bar.words.includes('Changes save to the world as you make them.') && bar.saved === null && bar.bar.bottom - bar.counts.bottom < 14, JSON.stringify(bar));
     check('A1 only Pins were written, never the Map', posts(keel).every((w) => / \/pin\//.test(w)), posts(keel).join(' | '));
     check('pins: no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close();
@@ -290,16 +383,39 @@ export async function pictureWalk({ browser, which, check: count, base, only = n
     const opens = await page.evaluate(() => Object.fromEntries(window.__mapper.pins().map((p) => [p.element, p.opens])));
     check('A2 the Pins of places with a map of their own carry it, the others none', opens[L.coast].join() === COAST && opens[L.town].join() === [TOWN, TOWN_OLD].join() && opens[L.mill].length === 0 && opens[C.ada].length === 0, JSON.stringify(opens));
     // The sign's sheet fills its corner in one colour; the picture shows at the corner of a plain Pin.
-    const sheet = [await drawn(page, 1080, 560, 5, 5), await drawn(page, 940, 380, 5, 5), await drawn(page, 620, 420, 5, 5)];
-    check('A2 the sign is drawn under those Pins only', sheet[0] === sheet[1] && sheet[2] !== sheet[0], sheet.join(' / '));
+    const signs = [await signInk(page, 1080, 560), await signInk(page, 940, 380), await signInk(page, 620, 420)];
+    check('A2 the Map icon hangs at the top right of those Pins only', signs[0] > 0.05 && signs[1] > 0.05 && signs[2] === 0, signs.join(' / '));
+    check('A2 the Pins themselves look like any other', (await drawn(page, 1080, 560, -7, 0)) !== (await drawn(page, 1080, 560)) && (await drawn(page, 1080, 560)) === (await drawn(page, 620, 420)));
     const coast = await at(page, 1080, 560);
+    await page.mouse.move(coast.x, coast.y);
+    await sleep(120);
+    const tip = await text(page, '.tip');
+    if (shots) await page.screenshot({ path: `${shots}/${which}-desk-1689-pointer-over-place.png` });
+    const windy = await at(page, 620, 420);
+    await page.mouse.move(windy.x, windy.y);
+    await sleep(120);
+    check('A2 under the pointer the name of such a place says go in, any other its name alone', tip === 'East Coast · go in' && (await text(page, '.tip')) === 'Windy Mill', JSON.stringify([tip, await text(page, '.tip')]));
+    check('A2 the first map with such places says once how they open', (await text(page, '.go-in-note p')) === GO_IN_LINE, await text(page, '.go-in-note'));
+    if (shots) await page.screenshot({ path: `${shots}/${which}-desk-1689-first-time.png` });
+    await page.mouse.click(coast.x + 9, coast.y - 13);
+    check('A2 a press on the icon is a press on its Pin', (await page.evaluate(() => window.__mapper.selection)).join() === `pin:${id(100)}`);
+    const card = await page.locator('.card').innerText();
+    await page.click('.list-toggle');
+    const rowOf = await page.evaluate(() => [...document.querySelectorAll('.list-rows .row')].map((b) => b.innerText.replace(/\s+/g, ' ')).find((t) => t.startsWith('East Coast')));
+    await page.click('.list-toggle');
+    check('where a Pin stands is in the List, no more on its card', !/1080|At /.test(card) && /1080, 560/.test(rowOf ?? ''), JSON.stringify([card.slice(0, 160), rowOf]));
+    await page.keyboard.press('Escape');
+    await sleep(600);
     await page.mouse.click(coast.x, coast.y);
     check('A2 the card offers Go in, and says what it opens', (await text(page, '.card .go-in')) === 'Go in' && (await text(page, '.card .ways-in .hint')) === 'Opens the map The Long East Coast.');
     await page.click('.card .go-in');
     check('A2 Go in opens the place’s map', await opened(page, 'The Long East Coast'));
     check('A2 the address names it, and Back is one step', (await page.evaluate(() => location.search)).includes(`map=${COAST}`));
-    await page.goBack();
+    check('the way back names the map it leads to', (await text(page, '.back .back-name')) === 'The Low Isles', await text(page, '.back .back-name'));
+    await page.click('button.back');
     await opened(page, 'The Low Isles');
+    check('after the first going in the line is gone, and that is all this device keeps', (await page.locator('.go-in-note').count()) === 0 && (await page.evaluate(() => Object.keys(localStorage).join())) === 'mapper:go-in-said', await page.evaluate(() => Object.keys(localStorage).join()));
+    check('the way back to the world’s page says All maps', (await text(page, '.back .back-name')) === 'All maps', await text(page, '.back .back-name'));
     await sleep(700);
     const again = await at(page, 1080, 560);
     await page.mouse.dblclick(again.x, again.y);
@@ -366,7 +482,21 @@ export async function pictureWalk({ browser, which, check: count, base, only = n
     const went = await opened(o.page, 'The Long East Coast');
     await sleep(400);
     check('A2 on a board the double press goes in, asks no name there and writes nothing', went && (await o.page.locator('#sketch-name').count()) === 0 && posts(o.keel).length === 0, JSON.stringify([await nameNow(o.page), posts(o.keel)]));
+    check('the line comes on a device that has not seen it, on a board too, and is gone once gone in', (await o.page.locator('.go-in-note').count()) === 0);
     await o.ctx.close();
+    // Pressed away, it is remembered through a reload.
+    const n = await session(READER, DESK);
+    await openMap(n.page, ISLE, 'The Low Isles');
+    await n.page.click('.go-in-note .go-in-known');
+    const away = (await n.page.locator('.go-in-note').count()) === 0;
+    await n.page.click('button.back');
+    await n.page.waitForSelector('.world-page .map-row');
+    check('All maps leads to the world’s page', (await n.page.locator('.world-page .map-row').count()) >= 10);
+    await n.page.reload();
+    await n.enter();
+    await openMap(n.page, ISLE, 'The Low Isles');
+    check('pressed away, the line stays away through a reload', away && (await n.page.locator('.go-in-note').count()) === 0);
+    await n.ctx.close();
   });
 
   // path (A3). The maps this one stands in, each a press; a loop ends it.
@@ -413,25 +543,7 @@ export async function pictureWalk({ browser, which, check: count, base, only = n
   // phone (A5). The map keeps at least 70% of the height; the first tap selects, a double tap goes in.
   await part('phone', async () => {
     const { keel, ctx, page, errors } = await session(OWNER, PHONE);
-    /** The share of the height with nothing over the map but the zoom column, and of its points that are bare map. */
-    const room = () => page.evaluate(() => {
-      const canvas = document.querySelector('canvas.surface-flat');
-      const H = innerHeight;
-      let clear = 0;
-      let bare = 0;
-      let all = 0;
-      for (let y = 1; y < H; y += 3) {
-        let free = true;
-        for (let x = 2; x < innerWidth; x += 9) {
-          const e = document.elementFromPoint(x, y);
-          all++;
-          if (e === canvas) bare++;
-          else if (!e?.closest('.zoom')) free = false;
-        }
-        if (free) clear++;
-      }
-      return { clear: Math.round((clear / Math.ceil((H - 1) / 3)) * 1000) / 1000, bare: Math.round((bare / all) * 1000) / 1000, rows: new Set([...document.querySelectorAll('.bar .back-to, .bar .tools button')].map((b) => Math.round(b.getBoundingClientRect().top))).size, wide: document.documentElement.scrollWidth <= innerWidth, cut: [...document.querySelectorAll('.top button')].filter((b) => b.offsetParent && !b.closest('.path')).filter((b) => { const r = b.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth + 0.5; }).map((b) => b.textContent) };
-    });
+    const room = () => roomOf(page);
     for (const [mapId, name] of [[ISLE, 'The Low Isles'], [HARBOUR, 'The Old Harbour'], [LAYOUT, 'By kin'], [PLAN, 'Cellar plan']]) {
       await openMap(page, mapId, name);
       const r = await room();
@@ -445,6 +557,11 @@ export async function pictureWalk({ browser, which, check: count, base, only = n
     await sleep(150);
     check('the first tap selects, with no hover label under the finger', (await page.evaluate(() => window.__mapper.selection)).join() === `pin:${id(101)}` && (await page.locator('.tip').isHidden()));
     check('the tap presses nothing on the card it opens', (await page.locator('.card .ow-waymark__row').filter({ visible: true }).count()) === 0 && (await page.locator('.card .take-off').count()) === 1);
+    const rows = await page.evaluate(() => {
+      const seen = (q) => [...document.querySelectorAll(q)].some((e) => e.getClientRects().length && getComputedStyle(e).display !== 'none');
+      return { kind: seen('.kind'), counts: seen('.counts'), saves: seen('.saves-line'), extra: seen('.top > .extra'), status: seen('.top > .status'), sketch: seen('.top .new-sketch') };
+    });
+    check('the phone’s bar has no kind, no counts, no save line and no sketch press', Object.values(rows).every((v) => !v), JSON.stringify(rows));
     const small = await page.evaluate(() => [...document.querySelectorAll('.mapview button')].filter((b) => b.getClientRects().length).map((b) => [b.textContent.slice(0, 20), Math.round(b.getBoundingClientRect().height)]).filter((b) => b[1] < 44));
     check('every press is 44 px tall', small.length === 0, JSON.stringify(small));
     await page.click('.card .close');
@@ -469,10 +586,15 @@ export async function pictureWalk({ browser, which, check: count, base, only = n
     await page.selectOption('#board-type', 'character');
     await row(page, 'Ben').tap();
     await sleep(300);
-    const spot = await page.evaluate(() => ({ x: 195, y: (document.querySelector('.top').getBoundingClientRect().bottom + document.querySelector('.panel').getBoundingClientRect().top) / 2 }));
+    // Open sea, clear of the Pins and their names.
+    const spot = await at(page, 950, 200);
     if (shots) await page.screenshot({ path: `${shots}/${which}-phone-390-placing.png` });
     await page.touchscreen.tap(spot.x, spot.y);
     await idle(page);
+    const said = await until(page, () => { const s = document.querySelector('.saved'); return s?.textContent === 'Saved' && s.getClientRects().length > 0; }, null, 1500);
+    const quietAgain = await until(page, () => document.querySelector('.saved').textContent === '', null, 4000);
+    check('after a change that saved, the bar says Saved for a moment', said && quietAgain, JSON.stringify([said, quietAgain]));
+    check('New sketch element is inside Elements', await page.locator('.board-list .new-sketch').isVisible());
     const ben = pinOf(keel, COAST, C.ben);
     const on = ben ? await at(page, ben.x, ben.y) : null;
     check('A1 on a phone: an element chosen, the map tapped, its Pin saved there', !!on && Math.hypot(on.x - spot.x, on.y - spot.y) < 4 && posts(keel).join() === 'POST /pin/', JSON.stringify({ ben, on, spot, hint: await text(page, '.place-hint'), board: await page.evaluate(() => window.__mapper.board), under: await page.evaluate((s) => document.elementFromPoint(s.x, s.y)?.className, spot) }));
@@ -480,7 +602,15 @@ export async function pictureWalk({ browser, which, check: count, base, only = n
     await sleep(300);
     const undo = await room();
     if (shots) await page.screenshot({ path: `${shots}/${which}-phone-390-undo.png` });
+    const two = await page.evaluate(() => { const y = (q) => { const r = document.querySelector(q).getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2); }; return { path: y('.path'), name: y('.map-name'), undo: y('.board-bar .undo'), back: y('.back'), lines: document.querySelector('.map-name').getBoundingClientRect().height, h: Math.round(document.querySelector('.top').getBoundingClientRect().height), shown: document.querySelector('.board-bar .undo').getBoundingClientRect().width }; });
+    check('two rows on a phone: the presses, then the path with the map’s name, Undo at its end', Math.abs(two.path - two.name) <= 3 && Math.abs(two.undo - two.name) <= 3 && two.name - two.back > 30 && two.h < 120 && two.lines < 30 && two.shown < 70, JSON.stringify(two));
     check('A5 with Undo in the bar after a change, the map still keeps 70%', (await page.locator('.board-bar .undo').isVisible()) && undo.clear >= 0.7 && undo.bare >= 0.7, JSON.stringify(undo));
+    // A save that fails keeps its words, and nothing says Saved.
+    keel.fault({ on: (r) => r.m === 'DELETE', then: { status: 500, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' }, body: '{"error":{"code":"internal","message":"x"}}' } });
+    await page.tap('.board-bar .undo');
+    await idle(page);
+    await sleep(100);
+    check('a save that failed is said in words, never as Saved', /was not taken off: OnlyWorlds could not answer/.test((await text(page, '.board-status')) ?? '') && (await page.locator('.board-status').isVisible()) && (await page.evaluate(() => document.querySelector('.saved').textContent)) === '', await text(page, '.board-status'));
     check('phone: no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close();
   });

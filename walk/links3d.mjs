@@ -256,7 +256,7 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
   check(`${vp} links3d while it reads, the running line counts elements and time, with Cancel`, running && (await page.locator('button.cancel3d').count()) === 1, String(await page.locator('.running3d').textContent().catch(() => null)));
   check(`${vp} links3d the page's head names it, and says it is not saved`, (await page.locator('.links3d h1').innerText()) === HEAD && (await page.locator('.links3d').innerText()).includes(UNSAVED));
   const drawEdge = await edgeOf('.links3d h1');
-  check(`${vp} links3d the running page keeps the world page's left edge, and its way back is the map views' back press, named for the world's page (notes6)`, worldEdge > 0 && Math.abs(drawEdge - worldEdge) <= 1 && (await page.locator('.links3d button.back .back-name').innerText()) === 'Linkwater' && (await page.locator('.links3d .crumb a').count()) === 0 && !(await page.locator('.links3d').innerText()).includes('method is not final'), JSON.stringify({ worldEdge, drawEdge }));
+  check(`${vp} links3d the running page keeps the world page's left edge, and its way back is the map views' back press, named for the world's page (notes6)`, worldEdge > 0 && Math.abs(drawEdge - worldEdge) <= 1 && (await page.locator('.links3d button.back .back-name').innerText()) === 'All maps' && (await page.locator('.links3d .crumb a').count()) === 0 && !(await page.locator('.links3d').innerText()).includes('method is not final'), JSON.stringify({ worldEdge, drawEdge }));
   if (phone) {
     const fit = await page.evaluate(() => {
       const r = (s) => document.querySelector(s)?.getBoundingClientRect();
@@ -270,7 +270,7 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
   state.slow = null;
   const first = await info();
   const reads1 = wholeReads(from);
-  check(`${vp} links3d the picture is drawn: one Pin per element this reader sees (11 of 12, the hidden one cut; 9 placed by the method, 2 on the floor), with links`, ok1 && first?.nodes === 9 && (await page.evaluate(() => window.__mapper.scene.counts.pins)) === 11 && (await page.evaluate(() => window.__mapper.scene.counts.lines)) === 12 && (await page.locator('.status .counts').innerText()) === '11 elements · 12 link lines', JSON.stringify({ nodes: first?.nodes, counts: await page.evaluate(() => window.__mapper.scene?.counts) }));
+  check(`${vp} links3d the picture is drawn: one Pin per element this reader sees (11 of 12, the hidden one cut; 9 placed by the method, 2 on the floor), with links`, ok1 && first?.nodes === 9 && (await page.evaluate(() => window.__mapper.scene.counts.pins)) === 11 && (await page.evaluate(() => window.__mapper.scene.counts.lines)) === 12 && (await page.locator('.top .counts').textContent()) === '11 elements · 12 link lines', JSON.stringify({ nodes: first?.nodes, counts: await page.evaluate(() => window.__mapper.scene?.counts) }));
   const floor1 = await page.evaluate(() => window.__mapper.floor3d);
   const drawnPins = await page.evaluate(() => window.__mapper.pins());
   const placedAt = new Set(drawnPins.filter((p) => !UNPLACED.includes(p.element)).map((p) => `${p.x},${p.y},${p.z}`));
@@ -395,11 +395,7 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
       await page.mouse.up();
       await page.waitForTimeout(400);
       const sel = await page.evaluate(() => window.__mapper.selection);
-      // A layout opens with its lines off: shown here, so the focus can be read with them, then off again.
-      await page.click('button.lines-toggle');
-      await page.waitForTimeout(200);
       const focus = (await page.evaluate(() => window.__mapper.view3d))?.focus;
-      await page.click('button.lines-toggle');
       const near = NEAR[target.element] ?? [];
       check(`${vp} links3d a press selects it, and its focus is it and the Pins its links reach`, JSON.stringify(sel) === JSON.stringify([target.id]) && !!focus && focus.pins === 1 + near.length && focus.lines === near.length, JSON.stringify({ sel, focus, want: near.length }));
       await page.keyboard.press('Escape');

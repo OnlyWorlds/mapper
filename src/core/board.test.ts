@@ -135,6 +135,7 @@ describe('Undo: ownSeq and the refusal', () => {
   it('words', () => {
     expect(undoWords({ act: 'move', name: 'Host C', from: { x: 1000, y: 2000 } })).toBe('Undo moving Host C back to 1000, 2000');
     expect(undoWords({ act: 'place', name: 'Ada' })).toBe('Undo placing Ada');
+    expect(undoWords({ act: 'take off', name: 'Ada' })).toBe('Undo taking Ada off');
   });
 });
 
@@ -151,7 +152,7 @@ describe('the PIN, one name per road', () => {
     expect(mapNeedsPinWords(true)).toBe('The map was not made: saving it needs your OnlyWorlds PIN.');
   });
   it('a wrong one says what to do', () => expect(PIN_WRONG_LINE).toBe('That PIN is not right. Type it again.'));
-  it('a take off says its cost', () => expect(STAYS_LINE).toBe('The element stays in the world. This cannot be undone.'));
+  it('a take off says its cost', () => expect(STAYS_LINE).toBe('The element stays in the world.'));
 });
 
 describe('Place’s steps stay half a Pin inside the plan', () => {
@@ -283,9 +284,10 @@ describe('the board’s words from a reader’s close walk', () => {
     expect(accountHeadWords({ role: 'member' }, 'a member')).toBe('Read with your sign-in, as a member.');
   });
   it('(5) Take off asks once, naming what goes', () => {
-    expect(offAskWords(['Ada'])).toBe('Take Ada off this map? This cannot be undone.');
-    expect(offAskWords(['Ada', 'Ben'])).toBe('Take Ada and Ben off this map? This cannot be undone.');
-    expect(offAskWords(['Ada', 'Ben', 'Cy'])).toBe('Take Ada, Ben and Cy off this map? This cannot be undone.');
+    expect(offAskWords(['Ada'])).toBe('Take Ada off this map?');
+    expect(offAskWords(['Ada'], false)).toBe('Take Ada off this map? This cannot be undone.');
+    expect(offAskWords(['Ada', 'Ben'])).toBe('Take Ada and Ben off this map?');
+    expect(offAskWords(['Ada', 'Ben', 'Cy'])).toBe('Take Ada, Ben and Cy off this map?');
     expect(TAKE_OFF_YES).toBe('Take off');
   });
   it('(11) New map says it makes a plan; (22) Swap shows the direction; (16) a sketch row says what it is', () => {

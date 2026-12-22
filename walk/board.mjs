@@ -12,12 +12,12 @@ import { serve } from './serve.mjs';
 import { engineOwn, engineOwnError } from './engine-lines.mjs';
 
 const SAVES = 'Changes save to the world as you make them.';
-const EMPTY = 'Drag elements here from the list, or pick one and press Place.';
+const EMPTY = 'Drag an element here from the list, or pick one and press the map.';
 const PIN_ASK = 'Type the OnlyWorlds PIN of the world’s owner to save changes.';
 const PIN_WRONG = 'That PIN is not right. Type it again.';
 const PIN_PERSON = 'Your OnlyWorlds PIN';
 const PIN_OWNER = 'The OnlyWorlds PIN of the world’s owner, if one is set';
-const STAYS = 'The element stays in the world. This cannot be undone.';
+const STAYS = 'The element stays in the world.';
 
 /** The card's name and its Waymark glyph: the middle of each box, in CSS pixels from the top of the window. */
 export function waymarkLevel(page, sel = '.card .block h2.el-name') {
@@ -38,7 +38,7 @@ const WRITE_NOTE = 'This is a write key. On a picture or a plan, your changes sa
 const NOT_WRITER_NOTE = 'This write key cannot place pins in this world: only its owner and its co-builders can. The maps here are read only.';
 const KEY_ERROR = 'This does not look like a world key. A world key starts with ow_r_ or ow_w_.';
 const PLAN_LINE = 'This map has no written size; it is drawn at least 2,000 wide and 2,000 high, larger where its pins and zones reach.';
-const TOUCH_EMPTY = 'Press Elements, choose an element and press Place.';
+const TOUCH_EMPTY = 'Press Elements, choose an element and press the map.';
 const LEAVE_HELD = 'A change waiting for the PIN is not saved if you leave.';
 const MAP_BEHIND = 'A change on a map is waiting for the PIN.';
 const elsewhere = (n, takeOut = false) => `${n} was changed somewhere else since this page read it (another tab, Atlas or someone else). It is shown as it is now; ${takeOut ? 'it was not taken off.' : 'your change was not saved.'}`;
@@ -459,7 +459,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await page.click('.card .take-off');
       await page.waitForSelector('.card .take-off-yes', { timeout: 5000 }).catch(() => {});
       const ask = await page.evaluate(() => ({ q: document.querySelector('.card .take-off-q')?.textContent ?? null, yes: document.querySelector('.card .take-off-yes')?.textContent ?? null, danger: document.querySelector('.card .take-off-yes')?.classList.contains('danger') ?? false, no: document.querySelector('.card .take-off-no')?.textContent ?? null, focus: document.activeElement?.classList.contains('take-off-yes') ?? false }));
-      check(L('Take off this map asks once: "Take Ben off this map? This cannot be undone.", Take off in the danger colour and Cancel, focus on Take off, nothing sent'), ask.q === 'Take Ben off this map? This cannot be undone.' && ask.yes === 'Take off' && ask.danger && ask.no === 'Cancel' && ask.focus && keel.log.filter((r) => r.m === 'DELETE').length === deletesBefore && keelPinOf(keel, PLAN, C(1)) !== null, JSON.stringify(ask));
+      check(L('Take off this map asks once: "Take Ben off this map?", Take off in the danger colour and Cancel, focus on Take off, nothing sent'), ask.q === 'Take Ben off this map?' && ask.yes === 'Take off' && ask.danger && ask.no === 'Cancel' && ask.focus && keel.log.filter((r) => r.m === 'DELETE').length === deletesBefore && keelPinOf(keel, PLAN, C(1)) !== null, JSON.stringify(ask));
       await snap('take-off-ask');
       await page.click('.card .take-off-no');
       const cancelled = await page.evaluate(() => ({ ask: !!document.querySelector('.card .take-off-yes'), off: document.querySelector('.card .take-off')?.textContent ?? null, focus: document.activeElement?.classList.contains('take-off') ?? false }));
@@ -469,15 +469,24 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await idle(page);
       check(L('Take off this map deletes the Pin, and the element stays in the world'), keelPinOf(keel, PLAN, C(1)) === null && keel.row(BW, 'character', C(1)) !== null && keel.log.some((r) => r.m === 'DELETE' && r.ifMatch));
       check(L('the Pin left the drawing and the card closed'), (await pinsDrawn(page)).length === 5 && (await page.evaluate(() => window.__mapper.selection)).length === 0);
-      // Undo of a place: the top of the stack now is Cy's... no: Cy's undo landed (not undoable), Ben is gone; the top is Ada's move.
-      const top = await text(page, '.board-bar .undo');
-      check(L('after a take out its entries are gone from Undo'), /^Undo moving Ada back to \d+, \d+$/.test(top ?? ''), top);
+      // Undo puts Ben back as he was; Redo takes him off again.
+      const offWords = await text(page, '.board-bar .undo');
+      await page.click('.board-bar .undo');
+      await idle(page);
+      const benBack = keelPinOf(keel, PLAN, C(1));
+      check(L('Undo of a take off puts the same Pin back, under its own id'), offWords === 'Undo taking Ben off' && benBack?.id === ben.id && benBack.x === ben.x && benBack.y === ben.y && benBack.name === ben.name, JSON.stringify({ offWords, benBack }));
+      await page.click('.board-bar .redo');
+      await idle(page);
+      check(L('Redo takes it off again'), keelPinOf(keel, PLAN, C(1)) === null);
+      await page.click('.board-bar .undo');
+      await idle(page);
+      // Under it: Cy's undo landed (not undoable), so Ada's move.
       await page.click('.board-bar .undo'); // Ada's move
       await idle(page);
       await page.click('.board-bar .undo'); // Eve's place
       await idle(page);
       const eve = keelPinOf(keel, PLAN, C(4));
-      check(L('Undo of a place takes the Pin out of the world'), eve === null && (await pinsDrawn(page)).length === 4 && !(await board(page)).status, JSON.stringify((await board(page)).status));
+      check(L('Undo of a place takes the Pin out of the world'), eve === null && (await pinsDrawn(page)).length === 5 && !(await board(page)).status, JSON.stringify((await board(page)).status));
       // Ctrl+Z undoes too (Dee's place).
       await page.locator('canvas.surface-flat').focus();
       await page.keyboard.press('Control+z');
@@ -1041,7 +1050,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await page.keyboard.press('Delete');
       await sleep(200);
       const delAsk = await page.evaluate(() => ({ q: document.querySelector('.card .take-off-q')?.textContent ?? null, focus: document.activeElement?.classList.contains('take-off-yes') ?? false }));
-      check(L('Delete asks as the card’s press does, its focus on Take off, nothing sent'), delAsk.q === 'Take Ben off this map? This cannot be undone.' && delAsk.focus && keelPinOf(keel, PLAN, C(1)) !== null, JSON.stringify(delAsk));
+      check(L('Delete asks as the card’s press does, its focus on Take off, nothing sent'), delAsk.q === 'Take Ben off this map?' && delAsk.focus && keelPinOf(keel, PLAN, C(1)) !== null, JSON.stringify(delAsk));
       // Cancel gives the keyboard back to the map the Delete came from.
       await page.locator('.card .take-off-no').focus();
       await page.keyboard.press('Enter');
@@ -1150,7 +1159,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await page.selectOption('#board-type', 'location');
       await until(page, () => [...document.querySelectorAll('.board-row')].some((b) => b.textContent.includes('Mill')));
       await page.locator('.board-row', { hasText: 'Mill' }).first().click();
-      await page.click('.place');
+      await page.locator('.board-row[aria-pressed="true"]').press('Enter');
       await idle(page);
       await sleep(300);
       const after = await said();
@@ -1165,7 +1174,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       const g2 = keelPinOf(keel, PLAN, GUS);
       await pressAt(page, g2.x, g2.y);
       await page.waitForSelector('.card .take-off');
-      check(L('notes1: the card’s take off says the element stays and that it cannot be undone'), (await text(page, '.card .take-off-row .hint')) === STAYS, await text(page, '.card .take-off-row .hint'));
+      check(L('notes1: the card’s take off says the element stays, and no more that it cannot be undone'), (await text(page, '.card .take-off-row .hint')) === STAYS, await text(page, '.card .take-off-row .hint'));
       await ctx.close();
     });
 
@@ -1211,7 +1220,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await openKey(page, KEYS.OWN, WORLD_PIN);
       await openMap(page, PLAN);
       check(L('on a phone the list starts closed'), (await board(page))?.listOpen === false);
-      check(L('the empty board on a phone says to press Elements and Place, the toggle named Elements'), (await text(page, '.board-empty')) === TOUCH_EMPTY && (await text(page, '.board-toggle')) === 'Elements', await text(page, '.board-empty'));
+      check(L('the empty board on a phone says to press Elements and the map, the toggle named Elements'), (await text(page, '.board-empty')) === TOUCH_EMPTY && (await text(page, '.board-toggle')) === 'Elements', await text(page, '.board-empty'));
       await page.click('.board-toggle');
       await until(page, () => document.querySelectorAll('.board-row').length > 0);
       const sheet = await page.evaluate(() => {
@@ -1223,13 +1232,13 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       check(L('nothing pressable in the sheet or the bar is cut'), cut === 0, `${cut} cut`);
       await snap('sheet');
       await page.locator('.board-row', { hasText: 'Ada' }).first().tap();
-      await page.click('.place');
+      await page.locator('.board-row[aria-pressed="true"]').press('Enter');
       await idle(page);
       await page.locator('.board-row', { hasText: 'Ben' }).first().tap();
-      await page.click('.place');
+      await page.locator('.board-row[aria-pressed="true"]').press('Enter');
       await idle(page);
       const two = [keelPinOf(keel, PLAN, C(0)), keelPinOf(keel, PLAN, C(1))];
-      check(L('two placed by Place: at the middle, the second stepped clear of the first'), two.every(Boolean) && (two[0].x !== two[1].x || two[0].y !== two[1].y), JSON.stringify(two.map((r) => r && [r.x, r.y])));
+      check(L('two placed by Enter: at the middle, the second stepped clear of the first'), two.every(Boolean) && (two[0].x !== two[1].x || two[0].y !== two[1].y), JSON.stringify(two.map((r) => r && [r.x, r.y])));
       // Close the sheet to drag on the map.
       await page.click('.board-toggle');
       const cam0 = await page.evaluate(() => window.__mapper.camera);
@@ -1279,7 +1288,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await page.click('.board-toggle');
       await until(page, () => document.querySelectorAll('.board-row').length > 0);
       await page.locator('.board-row', { hasText: 'Ada' }).first().tap();
-      await page.click('.place');
+      await page.locator('.board-row[aria-pressed="true"]').press('Enter');
       await idle(page);
       const ada = keelPinOf(keel, PLAN, C(0));
       const at = ada ? await screenOf(page, ada.x, ada.y) : null;
@@ -1320,7 +1329,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await until(page, () => document.querySelectorAll('.board-row').length >= 20);
       for (let i = 0; i < 20; i++) {
         await page.locator('.board-row:not(.on-map)').first().tap();
-        await page.locator('.place').tap();
+        await page.locator('.board-row[aria-pressed="true"]').press('Enter');
         await idle(page);
       }
       const placed = keel.rows(SEED_W, 'pin').filter((r) => r.map === SEED_PLAN);

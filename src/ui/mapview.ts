@@ -24,11 +24,12 @@ import type { ElementInfo, Item, ItemKind, LabelItem, LineItem, PinItem, Row, Zo
 import { DOUBLE_MS, DOUBLE_PX, DoublePress, type Step } from '../core/ways';
 import { countsLine, elementsLine, nameWords, outLine, partialCountsLine, plural, type ReadSoFar } from '../core/words';
 import { Picture } from '../view/picture';
-import { MARK_RING_R, PIN_R, readTheme, Renderer, SELECT_RING_R, SELECT_SHEET_R, SHEET_R, SKETCH_R, SKETCH_SELECTED_R, type Theme } from '../view/render';
+import { MARK_RING_R, PIN_R, readTheme, Renderer, SELECT_RING_R, MAP_SIGN, SKETCH_R, SKETCH_SELECTED_R, type Theme } from '../view/render';
 import type { Surface3D } from '../view/three3d';
 import { backButton, button, clear, h, isPhone, typeName } from './dom';
+import { goInSaid, keepGoInSaid } from './said';
 import { makeModes, SLOP, type ModeHost, type ModeName } from './modes';
-import { clampDrop, clampMove, ELEMENTS_TOGGLE, endsSketchHold, namesSketch, offAskWords, SKETCH_NAME_LABEL, SKETCH_ROW_WORDS, STAYS_LINE, TAKE_OFF, TAKE_OFF_YES, TOUCH_GAP_PX, visibleMiddle, type Sketch } from '../core/board';
+import { clampDrop, clampMove, ELEMENTS_TOGGLE, endsSketchHold, namesSketch, offAskWords, SKETCH_NAME_LABEL, SKETCH_ROW_WORDS, NO_UNDO_LINE, STAYS_LINE, TAKE_OFF, TAKE_OFF_YES, TOUCH_GAP_PX, visibleMiddle, type Sketch } from '../core/board';
 
 /**
  * A board on this Map (a plan, for a writer): the view's side of it. The writes are the board's
@@ -44,16 +45,25 @@ export interface BoardHooks {
   /** Take these Pins off the map (the selection's Pins on this map). */
   takeOut(pinIds: string[]): void;
   undo(): void;
+  redo(): void;
+  /** Whether a take off of this Pin can be undone (it was served whole). */
+  canPutBack(pinId: string): boolean;
   /** The list of the world's elements to place: in the side panel, a sheet on a phone. */
   list: HTMLElement;
-  /** The board's lines under the map's bar: it saves as you go, Undo, the PIN, what was refused. */
+  /** The board's part of the quiet row under the map's name: it saves as you go, Saved, Undo and Redo. */
+  quiet: HTMLElement;
+  /** The board's lines that ask or say more: the PIN, what was refused, what to do on an empty map. */
   bar: HTMLElement;
   /** The list was opened or closed (its rows are read when it first opens). */
   listShown?(open: boolean): void;
-  /** An element is chosen in the list, so a press on the map places it. */
+  /** An element is chosen in the list and can be placed now, so a press on the map places it. */
   choosing?(): boolean;
+  /** Nothing is chosen any more. */
+  dropChoice?(): void;
   /** The chosen element placed at a point of the frame. */
   placeAt?(x: number, y: number): void;
+  /** The chosen element placed in the middle of the view. */
+  placeMiddle?(): void;
   /** This Map's sketches now: drawn, picked, dragged; none without a board. */
   sketches?(): readonly Sketch[];
   /** A sketch made at a point of the frame (rounded and clamped), with this name: its id, or null when none was made. */
@@ -155,8 +165,8 @@ function inTextField(el: Element | null): boolean {
 }
 
 /**
- * After a second press has opened another map: the click it still leaves behind would land on
- * whatever stands there on the new page, so it is let go.
+ * After a press has opened another map: the click it still leaves behind, or the second half of a
+ * double click, would land on whatever stands there on the new page, so it is let go.
  */
 function dropClickAt(x: number, y: number): void {
   const drop = (e: MouseEvent) => {
@@ -164,9 +174,16 @@ function dropClickAt(x: number, y: number): void {
     e.preventDefault();
     e.stopImmediatePropagation();
   };
-  window.addEventListener('click', drop, true);
-  setTimeout(() => window.removeEventListener('click', drop, true), DOUBLE_MS);
+  for (const type of ['pointerdown', 'click'] as const) {
+    window.addEventListener(type, drop, true);
+    setTimeout(() => window.removeEventListener(type, drop, true), DOUBLE_MS);
+  }
 }
+
+/** Said once on a device, over the first map that has such places. */
+const GO_IN_LINE = 'Places with a map of their own open on a double press.';
+/** Under the pointer, after the name of a place that has a map of its own. */
+const GO_IN_TIP = ' · go in';
 
 function firstItem(s: Scene, ids: ReadonlySet<string>): Item | undefined {
   for (const id of ids) {
@@ -245,6 +262,10 @@ export class MapView implements ModeHost {
   private listSketchKey = '';
   /** The last press on the map: on a place that has a map of its own, a second goes in. */
   private double = new DoublePress();
+  /** The press now down began as the second half of a double press on a place. */
+  private maySecond = false;
+  /** A card opened to be read after an element was chosen: the press that closes it places nothing. */
+  private cardOverChoice = false;
   /** Presses begun on the flat canvas: a double-click counts only when both its presses began here. */
   private downs = 0;
   /** When a double press last went to a place: the browser's own double-click then asks nothing more. */
@@ -272,6 +293,9 @@ export class MapView implements ModeHost {
   private els: {
     title: HTMLElement;
     head: HTMLElement;
+    /** The row under the map's name: what it holds, and on a board that it saves. */
+    quiet: HTMLElement;
+    counts: HTMLElement;
     extra: HTMLElement;
     lines: HTMLElement;
     linesBtn: HTMLButtonElement;
@@ -358,10 +382,12 @@ export class MapView implements ModeHost {
     const listBtn = button('List', () => this.toggleList(), { class: 'toggle list-toggle', 'aria-pressed': 'false', 'aria-controls': 'panel' });
     const linesBtn = button('Show links', () => this.toggleLines(), { class: 'toggle lines-toggle', 'aria-pressed': 'false' });
     this.viewBtn = reading.kind === 'layout3d' ? button('Flat', () => this.toggleView(), { class: 'view-toggle' }) : null;
+    const counts = h('p', { class: 'counts', 'aria-live': 'polite' });
+    const quiet = h('div', { class: 'quiet-row' }, counts);
     const extra = h('div', { class: 'extra' });
     const lines = h('div', { class: 'status', 'aria-live': 'polite' });
     const tools = h('div', { class: 'tools' }, this.viewBtn, listBtn, linesBtn);
-    const head = h('div', { class: 'top' }, h('div', { class: 'bar' }, back, h('div', { class: 'titles' }, this.pathRow(), title, kind), tools), extra, lines);
+    const head = h('div', { class: 'top' }, h('div', { class: 'bar' }, back, h('div', { class: 'titles' }, this.pathRow(), title, kind), tools, quiet), extra, lines);
     const card = h('section', { class: 'card', 'aria-label': 'Selected' });
     const list = h('section', { class: 'maplist', 'aria-label': 'What this map places', hidden: true });
     const panel = h('aside', { class: 'panel', id: 'panel', hidden: true }, card, list);
@@ -375,16 +401,28 @@ export class MapView implements ModeHost {
     // The 3D view's labels: text nodes over its canvas (the list view is what a screen reader reads).
     this.labelBox = h('div', { class: 'labels3d', 'aria-hidden': 'true', hidden: true });
     this.root = h('div', { class: 'mapview' }, this.canvas, this.labelBox, head, zoom, panel, tip, lost, readout);
-    this.els = { title, head, extra, lines, linesBtn, listBtn, panel, card, list, tip, readout, lost, tools };
+    this.els = { title, head, quiet, counts, extra, lines, linesBtn, listBtn, panel, card, list, tip, readout, lost, tools };
     parent.append(this.root);
-    // A path longer than its row shows its near end; the rest is a scroll away.
-    const row = this.root.querySelector('.path');
-    if (row) row.scrollLeft = row.scrollWidth;
+    this.foldPath();
     this.listen();
     this.resize();
     if (reading.kind === 'layout3d' && !opts.flat) void this.start3d();
     this.syncViewBtn();
     this.renderStatus();
+  }
+
+  /** A path longer than its room keeps its first map and its last, the ones between behind one "…". */
+  private foldPath(): void {
+    const row = this.root.querySelector<HTMLElement>('.path');
+    if (!row?.querySelector('.path-more')) return;
+    const ro = new ResizeObserver(() => {
+      if (row.classList.contains('opened')) return;
+      row.classList.remove('folded');
+      row.classList.toggle('folded', row.scrollWidth > row.clientWidth + 1);
+    });
+    // The room, not the path: what the path shows never changes what is watched.
+    ro.observe(row.parentElement!);
+    this.disposers.push(() => ro.disconnect());
   }
 
   // ---- 3D: started, failed, left
@@ -669,6 +707,7 @@ export class MapView implements ModeHost {
     hooks.list.hidden = true;
     this.els.panel.append(hooks.list);
     this.setExtra(hooks.bar);
+    this.els.quiet.append(hooks.quiet);
     // A plan's board shows its links: there they are the drawing.
     if (!this.linesOn && linesOnOpen(this.reading.kind, true)) this.toggleLines();
     // At a desk the list stands open beside the map; on a phone it is a sheet opened by Elements.
@@ -996,6 +1035,8 @@ export class MapView implements ModeHost {
     // A picture read again after it failed: the view fitted to the Pins alone is fitted to the picture.
     if (this.scene?.frame.from === 'points' && scene.frame.from === 'picture' && !this.personMoved && !this.at) this.settled = false;
     this.scene = scene;
+    this.places = scene.items.filter((it): it is PinItem => it.kind === 'pin' && !!it.opens);
+    this.renderGoInNote();
     this.renderer.setScene(scene);
     if (this.surface) {
       this.surface.setScene(scene, this.frame3());
@@ -1178,8 +1219,43 @@ export class MapView implements ModeHost {
     }
     if (!s || !this.camera) return [];
     const [x, y] = toMap(this.camera, this.view, sx, sy);
-    const r = (touch ? 14 : 8) / this.camera.s;
-    return pick(s.grid, { x, y, r, sx, sy, hidden: this.hidden, labels: this.labels, many });
+    const reach = touch ? 14 : 8;
+    const ids = pick(s.grid, { x, y, r: reach / this.camera.s, sx, sy, hidden: this.hidden, labels: this.labels, many });
+    if (ids.length && s.byId.get(ids[0])?.kind === 'pin') return ids;
+    // The sign beside a Pin is that Pin's: a press on it is a press on the Pin.
+    const half = MAP_SIGN.side / 2 + (touch ? 8 : 2);
+    for (const it of this.places) {
+      const [px, py] = toScreen(this.camera, this.view, it.x, it.y);
+      if (Math.abs(px + MAP_SIGN.x - sx) <= half && Math.abs(py + MAP_SIGN.y - sy) <= half) return [it.id];
+    }
+    return ids;
+  }
+
+  /** The Pins of places that have a map of their own. */
+  private places: PinItem[] = [];
+
+  /** The first map with such places opened on this device: one line says how they open, until it is pressed away or one is gone into. */
+  private goInNote: HTMLElement | null = null;
+
+  private renderGoInNote(): void {
+    const want = this.places.length > 0 && !goInSaid();
+    if (want === !!this.goInNote) return;
+    this.goInNote?.remove();
+    this.goInNote = null;
+    if (!want) return;
+    this.goInNote = h('div', { class: 'go-in-note' }, h('p', {}, GO_IN_LINE), button('Got it', () => {
+      keepGoInSaid();
+      this.renderGoInNote();
+      this.layoutChanged();
+      this.canvas.focus({ preventScroll: true });
+    }, { class: 'quiet go-in-known' }));
+    this.els.extra.before(this.goInNote);
+  }
+
+  private goIn(mapId: string, e?: MouseEvent): void {
+    keepGoInSaid();
+    if (e?.detail) dropClickAt(e.clientX, e.clientY);
+    this.host.goIn(mapId);
   }
 
   press(cx: number, cy: number, touch: boolean, main = true): void {
@@ -1193,7 +1269,10 @@ export class MapView implements ModeHost {
       this.selectSketch(k.id);
       return this.double.first(null, cx, cy, performance.now());
     }
-    if (main && !ids.some((id) => this.scene?.byId.get(id)?.kind === 'pin') && this.placeChosenAt(sx, sy)) {
+    const onPin = ids.some((id) => this.scene?.byId.get(id)?.kind === 'pin');
+    const closes = this.cardOverChoice && this.selection.size > 0;
+    this.cardOverChoice = onPin && !!this.board?.choosing?.();
+    if (main && !onPin && !closes && this.placeChosenAt(sx, sy)) {
       // A press that places selects nothing, a zone it landed in included.
       this.clearSelection();
       return this.double.first(null, cx, cy, performance.now());
@@ -1237,7 +1316,7 @@ export class MapView implements ModeHost {
     const maps = this.opensOf(el);
     this.wentIn = performance.now();
     dropClickAt(cx, cy);
-    if (maps.length === 1) return this.host.goIn(maps[0]);
+    if (maps.length === 1) return this.goIn(maps[0]);
     this.selectElement(el);
     this.els.card.querySelector<HTMLElement>('.go-in')?.focus();
   }
@@ -1253,6 +1332,16 @@ export class MapView implements ModeHost {
     return true;
   }
 
+  /** A second press that slips a little still goes in: it is a drag only past the room a double press has. */
+  slop(): number {
+    return this.maySecond ? DOUBLE_PX : SLOP;
+  }
+
+  /** An element was chosen in the board's list. */
+  choiceMade(): void {
+    this.cardOverChoice = false;
+  }
+
   private hoverAt(e: PointerEvent): void {
     const [sx, sy] = this.local(e);
     const id = this.pickAt(sx, sy, false, false)[0] ?? null;
@@ -1266,7 +1355,8 @@ export class MapView implements ModeHost {
       (this.surface?.canvas ?? this.canvas).style.cursor = this.board?.choosing?.() ? 'crosshair' : '';
       return;
     }
-    tip.textContent = this.itemWords(id);
+    const it = this.scene?.byId.get(id);
+    tip.textContent = this.itemWords(id) + (it?.kind === 'pin' && it.opens ? GO_IN_TIP : '');
     tip.hidden = false;
     const r = this.root.getBoundingClientRect();
     tip.style.left = `${Math.min(e.clientX - r.left + 14, r.width - tip.offsetWidth - 8)}px`;
@@ -1382,9 +1472,9 @@ export class MapView implements ModeHost {
       this.invalidate();
     });
     // Any press, by pointer or by another key, ends a just-made sketch's hold on Backspace.
-    on(this.root, 'pointerdown', () => {
+    on(this.root, 'pointerdown', (e: PointerEvent) => {
       this.sketchJustMade = null;
-      this.double.down();
+      this.maySecond = this.double.down(e.clientX, e.clientY, performance.now());
     }, { capture: true });
     // The card a first press opened may stand under the second: that click is still the second press,
     // and the click a tap itself leaves behind is none, so neither reaches the card.
@@ -1410,11 +1500,20 @@ export class MapView implements ModeHost {
       const justMade = this.sketchJustMade;
       // (The Enter that made it reaches here too, from its name field: that one is not another press.)
       if (endsSketchHold(e) && (e.target as HTMLElement | null)?.id !== 'sketch-name') this.sketchJustMade = null;
+      if (e.key === 'Escape') this.board?.dropChoice?.();
       if (e.key === 'Escape' && !this.els.panel.hidden && document.activeElement !== this.canvas) this.clearSelection();
       if (!this.board || inTextField(document.activeElement)) return;
-      if ((e.key === 'z' || e.key === 'Z') && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+      const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
+      const key = e.key.toLowerCase();
+      if (ctrl && (key === 'z' || (key === 'y' && !e.shiftKey))) {
         e.preventDefault();
-        this.board.undo();
+        if (key === 'y' || e.shiftKey) this.board.redo();
+        else this.board.undo();
+        return;
+      }
+      if (e.key === 'Enter' && !e.repeat && document.activeElement === this.canvas && this.board.choosing?.()) {
+        e.preventDefault();
+        this.board.placeMiddle?.();
         return;
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -1436,7 +1535,7 @@ export class MapView implements ModeHost {
         const pins = this.selectedPins();
         if (!pins.length) return;
         e.preventDefault();
-        // Take off has no undo: Delete asks as the card's press does (once: pressed again, the ask stands).
+        // Delete asks as the card's press does (once: pressed again, the ask stands).
         if (this.offAsk) return this.els.card.querySelector<HTMLElement>('.take-off-yes')?.focus({ preventScroll: true });
         this.askOff(pins, 'map');
       }
@@ -1578,10 +1677,11 @@ export class MapView implements ModeHost {
         const marked = this.marked.has(it.id);
         const selected = this.selection.has(it.id);
         const r = sf ? reach3d(sf.iconsOn, sf.iconsOn ? sf.drawnOf(it).r : 0, marked, selected)
-          : it.opens ? (marked || selected ? SELECT_SHEET_R : SHEET_R)
           : marked ? MARK_RING_R : selected ? SELECT_RING_R : PIN_R;
         if (off(p, r + 1)) continue;
         dots.push({ anchor: it.id, sx: p[0], sy: p[1], r, firm: marked || selected });
+        // A place's sign is a point of its own to names, its own name's place above it included.
+        if (!sf && it.opens) dots.push({ anchor: `${it.id}#map`, sx: p[0] + MAP_SIGN.x, sy: p[1] + MAP_SIGN.y, r: 4 });
       }
     }
     if (!sf && this.camera) {
@@ -1603,11 +1703,7 @@ export class MapView implements ModeHost {
         [sx, sy] = p;
         // A near point is drawn wider than a dot: its name stands clear of it.
         if (sf.iconsOn) gap = Math.max(8, sf.drawnOf(a).r + 4);
-      } else {
-        [sx, sy] = toScreen(this.camera!, this.view, a.x, a.y);
-        // A place's sheet is wider than a dot, and its ring wider still.
-        if (a.opens) gap = (this.selection.has(a.id) || this.marked.has(a.id) ? SELECT_SHEET_R : SHEET_R) + 3;
-      }
+      } else [sx, sy] = toScreen(this.camera!, this.view, a.x, a.y);
       cands.push({ anchor: a.id, text: (it as LabelItem).text, sx, sy, gap, location: a.elementType?.toLowerCase() === 'location' });
     }
     const max = Math.min(40, Math.max(8, Math.floor((this.view.w * this.view.h) / 24000)));
@@ -1676,7 +1772,8 @@ export class MapView implements ModeHost {
     const line = (text: string, cls = '') => box.append(h('p', { class: cls }, text));
     const s = this.scene;
     // Until every read has landed the count line says it is partial: a Zone or a link not read yet is not none.
-    if (s) line(this.unsaved ? elementsLine(s.counts) : s.complete ? countsLine(s.counts) : partialCountsLine(s.counts, this.status.read ?? { pins: false, zones: false, stopped: false }), 'counts');
+    const counts = !s ? '' : this.unsaved ? elementsLine(s.counts) : s.complete ? countsLine(s.counts) : partialCountsLine(s.counts, this.status.read ?? { pins: false, zones: false, stopped: false });
+    if (this.els.counts.textContent !== counts) this.els.counts.textContent = counts;
     if (this.line3d) {
       const l = this.line3d;
       if (l.retry) box.append(h('p', { class: `${l.cls} line3d`, role: 'alert' }, l.text + ' ', button(l.retry, () => this.retry3d(l.how === 'reload'), { class: 'retry' })));
@@ -2023,7 +2120,7 @@ export class MapView implements ModeHost {
     const s = this.scene!;
     if (el.startsWith('none:')) {
       const pin = items.find((i) => i.id === el.slice(5)) as PinItem | undefined;
-      return h('div', { class: 'block' }, h('h2', {}, this.nameOf(null, pin?.pin)), h('p', { class: 'type' }, 'A pin that names no element'), pin ? h('p', {}, `At ${pin.x}, ${pin.y}`) : null);
+      return h('div', { class: 'block' }, h('h2', {}, this.nameOf(null, pin?.pin)), h('p', { class: 'type' }, 'A pin that names no element'));
     }
     const info = this.host.infoOf(el);
     const mine = (s.byElement.get(el) ?? []).map((id) => s.byId.get(id)).filter((x): x is PinItem | ZoneItem => !!x);
@@ -2050,19 +2147,18 @@ export class MapView implements ModeHost {
     }
     const maps = this.opensOf(el);
     if (maps.length) block.append(this.waysIn(maps));
-    if (!this.unsaved) for (const p of pins) block.append(h('p', { class: 'pos' }, p.z ? `At ${p.x}, ${p.y}, height ${p.z}` : `At ${p.x}, ${p.y}`));
     const board = this.board;
     if (board) {
       for (const p of pins) {
         if (p.source !== this.reading.id) continue;
-        // Take off has no undo: its press asks once, in place of the press.
+        // Its press asks once, in place of the press.
         if (this.offAsk?.length === 1 && this.offAsk[0] === p.pin) {
           block.append(this.offConfirm(this.offAsk));
           continue;
         }
         const off = button(TAKE_OFF, () => this.askOff([p.pin]), { class: 'danger take-off', 'data-keep': `take-off-${p.pin}` });
         off.disabled = board.saving().has(p.pin);
-        block.append(h('p', { class: 'take-off-row' }, off, ' ', h('span', { class: 'hint' }, STAYS_LINE)));
+        block.append(h('p', { class: 'take-off-row' }, off, ' ', h('span', { class: 'hint' }, board.canPutBack(p.pin) ? STAYS_LINE : `${STAYS_LINE} ${NO_UNDO_LINE}`)));
       }
       // Link to… once per element, from its first Pin on this Map.
       const first = pins.find((p) => p.source === this.reading.id);
@@ -2102,7 +2198,7 @@ export class MapView implements ModeHost {
 
   /** Go in, on the card of a place that has a map of its own; a place with several lists them, each a press. */
   private waysIn(maps: readonly string[]): HTMLElement {
-    const go = (id: string, text: string) => button(text, () => this.host.goIn(id), { class: 'go-in', 'data-keep': `go-in-${id}`, 'data-map': id });
+    const go = (id: string, text: string) => button(text, (e) => this.goIn(id, e), { class: 'go-in', 'data-keep': `go-in-${id}`, 'data-map': id });
     if (maps.length === 1) return h('p', { class: 'ways-in' }, go(maps[0], 'Go in'), ' ', h('span', { class: 'hint' }, `Opens the map ${this.host.mapName(maps[0])}.`));
     const ul = h('ul', { class: 'rows' });
     for (const id of maps) ul.append(h('li', {}, go(id, this.host.mapName(id))));
@@ -2114,13 +2210,29 @@ export class MapView implements ModeHost {
     const path = this.host.path ?? [];
     if (!path.length) return null;
     const row = h('nav', { class: 'path', 'aria-label': 'The maps this one stands in' });
-    for (const s of path) row.append(button(s.name, () => this.host.goIn(s.id), { class: 'path-step', title: s.name, 'data-map': s.id }), h('span', { class: 'path-mark', 'aria-hidden': 'true' }, '›'));
+    const mark = (cls = '') => h('span', { class: `path-mark${cls}`, 'aria-hidden': 'true' }, '›');
+    path.forEach((s, i) => {
+      const middle = i > 0 && i < path.length - 1 ? ' middle' : '';
+      if (i === 1 && middle) {
+        const more = button('…', () => {
+          row.classList.remove('folded');
+          row.classList.add('opened');
+          row.querySelector<HTMLElement>('.path-step.middle')?.focus();
+          this.layoutChanged();
+        }, { class: 'path-more', 'aria-label': `Show the ${plural(path.length - 2, 'map')} between`, title: `${plural(path.length - 2, 'map')} between` });
+        row.append(more, mark(' path-more-mark'));
+      }
+      row.append(button(s.name, (e) => {
+        if (e.detail) dropClickAt(e.clientX, e.clientY);
+        this.host.goIn(s.id);
+      }, { class: `path-step${middle}`, title: s.name, 'data-map': s.id }), mark(middle));
+    });
     return row;
   }
 
   /**
-   * Take off this map asked about (its card's press, or Delete): the card says what goes and that it
-   * cannot be undone, with Take off in the danger colour and Cancel; the keyboard's focus on Take off.
+   * Take off this map asked about (its card's press, or Delete): the card says what goes, with Take off
+   * in the danger colour and Cancel; the keyboard's focus on Take off.
    */
   private askOff(pins: string[], from: 'map' | 'press' = 'press'): void {
     if (!this.board || !pins.length) return;
@@ -2132,7 +2244,7 @@ export class MapView implements ModeHost {
 
   private offConfirm(pins: string[]): HTMLElement {
     const board = this.board!;
-    const q = h('p', { class: 'take-off-q', id: 'take-off-q' }, offAskWords([...new Set(pins.map((pin) => this.itemWords(`pin:${pin}`)))]));
+    const q = h('p', { class: 'take-off-q', id: 'take-off-q' }, offAskWords([...new Set(pins.map((pin) => this.itemWords(`pin:${pin}`)))], pins.every((pin) => board.canPutBack(pin))));
     const yes = button(TAKE_OFF_YES, () => {
       this.offAsk = null;
       board.takeOut(pins);
@@ -2200,7 +2312,7 @@ export class MapView implements ModeHost {
       const first = s.byId.get(ids[0]) as PinItem | ZoneItem;
       const info = this.host.infoOf(el);
       const type = info.type ?? (first.kind === 'pin' ? first.elementType : 'zone');
-      const where = first.kind === 'pin' ? `${first.x}, ${first.y}` : first.shape === 'line' ? 'a line' : 'an area';
+      const where = first.kind === 'pin' ? `${first.x}, ${first.y}${first.z ? `, height ${first.z}` : ''}` : first.shape === 'line' ? 'a line' : 'an area';
       const at: [number, number] = first.kind === 'pin' ? [first.x, first.y] : [Infinity, Infinity];
       return { el, name: this.called(info), type, where: this.unsaved ? null : where, unread: !info.name && !info.served && !complete, at };
     });

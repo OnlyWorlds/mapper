@@ -43,7 +43,7 @@ describe('a double press', () => {
   it('goes to what the first press was on, whatever lies under the second', () => {
     const d = new DoublePress();
     d.first('town', 100, 100, 0);
-    d.down();
+    expect(d.down(101, 100, 150)).toBe(true);
     expect(d.second(103, 98, 200, 'other')).toBe('town');
     // It is spent: a third press starts again.
     expect(d.second(103, 98, 250)).toBeNull();
@@ -71,7 +71,18 @@ describe('a double press', () => {
     expect(d.leftover(300, 100, 20)).toBe(false);
     d.first('town', 100, 100, 0);
     expect(d.leftover(100, 100, 20)).toBe(true);
-    d.down();
+    d.down(100, 100, 150);
     expect(d.leftover(100, 100, 200)).toBe(false);
+  });
+
+  it('knows at its start a press that may be the second, and times it from there', () => {
+    const d = new DoublePress();
+    d.first('town', 100, 100, 0);
+    expect(d.down(108, 103, 400)).toBe(true);
+    expect(d.second(116, 100, 400 + DOUBLE_MS)).toBe('town');
+    d.first('town', 100, 100, 0);
+    expect(d.down(300, 100, 100)).toBe(false);
+    d.first(null, 100, 100, 0);
+    expect(d.down(100, 100, 100)).toBe(false);
   });
 });

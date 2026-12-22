@@ -6,7 +6,7 @@
 // page's queue; an element already on this map says "On this map" and its press selects its Pin.
 import { ELEMENT_TYPES } from '@onlyworlds/sdk';
 import {
-  clampDrop, swapWords, DELETE_SKETCH, EMPTY_BOARD_LINE, EMPTY_BOARD_TOUCH_LINE, LINK_TO, MAKE_ELEMENT, MAKE_RELATION, NEW_SKETCH, NO_NAME, ON_THIS_MAP, PLACE, PLACE_IT, PLACE_HINT, placeSpot, SAVES_LINE, SAVES_LINE_PHONE, SKETCH_NOTE, SWAP, undoWords, type Sketch,
+  clampDrop, swapWords, DELETE_SKETCH, EMPTY_BOARD_LINE, EMPTY_BOARD_TOUCH_LINE, LINK_TO, MAKE_ELEMENT, MAKE_RELATION, NEW_SKETCH, NO_NAME, ON_THIS_MAP, PINS_WAIT_LINE, PLACE_IT, placeSpot, placeWords, redoWords, SAVED_WORD, SAVES_LINE, SKETCH_NOTE, SWAP, undoWords, type Sketch,
 } from '../core/board';
 import { linkTargets, offerSheet, PROPOSED_WORDS, relationName, type End, type Offer } from '../core/link';
 import { str } from '../core/rows';
@@ -43,27 +43,36 @@ export interface BoardPanelOptions {
   held: Map<string, Row[]>;
   /** Words for a failed read of a type. */
   failed: (err: unknown, type: string) => string;
+  /** Every Pin of this Map has been read: before that, an element already on it cannot be told. */
+  pinsRead: () => boolean;
   /** The store's row of an element now (a link's offer reads its marks from it). */
   rowOf?: (id: string) => Row | undefined;
 }
 
 export class BoardPanel implements BoardHooks {
   readonly list: HTMLElement;
+  readonly quiet: HTMLElement;
   readonly bar: HTMLElement;
   private view: MapView | null = null;
   private type: string;
   private chosen: Row | null = null;
+  /** The choice was made by keyboard: the line says its way to place too. */
+  private chosenByKeys = false;
   private filter = '';
   private reading: string | null = null;
   private readFail: { type: string; text: string } | null = null;
   private rowsBox: HTMLElement;
   private listLine: HTMLElement;
-  private placeBtn: HTMLButtonElement;
   private placeHint: HTMLElement;
   private typeSelect: HTMLSelectElement;
   private filterInput: HTMLInputElement;
   private savesLine: HTMLElement;
   private undoBtn: HTMLButtonElement;
+  private redoBtn: HTMLButtonElement;
+  /** Saved, for a moment after an act that saved (shown on a phone, where no line says that changes save). */
+  private savedEl: HTMLElement;
+  private savesSeen: number;
+  private savedTimer = 0;
   private emptyLine: HTMLElement;
   private statusLine: HTMLElement;
   private statusWords: HTMLElement;
@@ -115,18 +124,23 @@ export class BoardPanel implements BoardHooks {
     });
     this.listLine = h('p', { class: 'board-list-line note', role: 'status' });
     this.rowsBox = h('ul', { class: 'rows board-rows', 'aria-label': 'Elements to place' });
-    this.placeBtn = button(PLACE, () => this.placeChosen(), { class: 'place' });
-    this.placeHint = h('span', { class: 'hint place-hint', role: 'status' });
+    this.sketchBtn = button(NEW_SKETCH, () => this.newSketch(), { class: 'new-sketch' });
+    this.placeHint = h('p', { class: 'hint place-hint', role: 'status' });
     this.list = h('section', { class: 'board-list', 'aria-labelledby': 'board-list-h' },
       h('h2', { id: 'board-list-h' }, 'Place an element'),
       h('div', { class: 'board-pick' }, h('label', { for: 'board-type' }, 'Type'), this.typeSelect),
       h('div', { class: 'field' }, this.filterInput),
       this.listLine,
       this.rowsBox,
-      h('p', { class: 'place-row' }, this.placeBtn, this.placeHint));
+      this.placeHint,
+      h('p', { class: 'sketch-row-new' }, this.sketchBtn));
 
     this.undoBtn = button('Undo', () => this.undo(), { class: 'quiet undo' });
-    this.savesLine = h('p', { class: 'saves' }, h('span', {}, isPhone() ? SAVES_LINE_PHONE : SAVES_LINE), ' ', this.undoBtn);
+    this.redoBtn = button('Redo', () => this.redo(), { class: 'quiet redo' });
+    this.savedEl = h('span', { class: 'saved', role: 'status' });
+    this.savesSeen = o.board.saves;
+    this.savesLine = h('p', { class: 'saves' }, h('span', { class: 'saves-line' }, SAVES_LINE), ' ', this.savedEl, ' ', this.undoBtn, ' ', this.redoBtn);
+    this.quiet = h('div', { class: 'board-bar' }, this.savesLine);
     this.emptyLine = h('p', { class: 'board-empty note' }, EMPTY_BOARD_LINE);
     this.statusWords = h('span', {});
     this.statusRetry = button('Try again', () => this.o.board.retry(), { class: 'retry board-retry' });
@@ -143,12 +157,9 @@ export class BoardPanel implements BoardHooks {
       h('label', { for: 'board-pin' }, ''),
       h('div', { class: 'field' }, this.askInput, this.askSave, button('Cancel', () => this.o.board.cancelPin(), { class: 'quiet pin-cancel' })),
       this.askError);
-    this.sketchBtn = button(NEW_SKETCH, () => this.newSketch(), { class: 'new-sketch' });
     this.sketchNote = h('p', { class: 'sketch-note note' }, SKETCH_NOTE);
     this.madeBox = h('p', { class: 'board-made failure', role: 'alert' });
-    // New sketch element stands on the saves line, beside Undo: the bar keeps its height, so the board's camera fits as before.
-    this.savesLine.append(' ', this.sketchBtn);
-    this.bar = h('div', { class: 'board-bar' }, this.savesLine, this.sketchNote, this.emptyLine, this.ask, this.statusLine, this.madeBox);
+    this.bar = h('div', { class: 'board-bar board-lines' }, this.sketchNote, this.emptyLine, this.ask, this.statusLine, this.madeBox);
     this.rowsBox.addEventListener('keydown', (e) => this.rowKeys(e));
     this.render();
   }
@@ -162,6 +173,7 @@ export class BoardPanel implements BoardHooks {
 
   destroy(): void {
     this.destroyed = true;
+    clearTimeout(this.savedTimer);
     this.endDrag();
   }
 
@@ -192,8 +204,26 @@ export class BoardPanel implements BoardHooks {
     if (this.o.board.undoLast()) this.view?.boardActed();
   }
 
+  redo(): void {
+    if (this.o.board.redoLast()) this.view?.boardActed();
+  }
+
+  canPutBack(pinId: string): boolean {
+    return this.o.board.canPutBack(pinId);
+  }
+
+  placeMiddle(): void {
+    this.placeChosen();
+  }
+
   choosing(): boolean {
-    return this.chosen !== null;
+    return this.chosen !== null && this.o.pinsRead() && !this.onThisMap(this.chosen.id);
+  }
+
+  dropChoice(): void {
+    if (!this.chosen) return;
+    this.chosen = null;
+    this.renderRows();
   }
 
   placeAt(x: number, y: number): void {
@@ -201,6 +231,8 @@ export class BoardPanel implements BoardHooks {
   }
 
   listShown(open: boolean): void {
+    // A choice nobody sees must not wait for the next press.
+    if (!open) this.dropChoice();
     if (open && !this.o.held.has(this.type) && this.reading !== this.type) void this.load();
   }
 
@@ -227,6 +259,8 @@ export class BoardPanel implements BoardHooks {
     const v = this.view;
     const s = v?.scene;
     if (!v || !s) return;
+    // On a phone the list is a sheet over the map: it makes room for the name asked there.
+    if (isPhone()) v.toggleBoardList(false);
     const centre = v.freeCentre();
     if (!centre) return;
     const taken = [...s.items.flatMap((i) => (i.kind === 'pin' ? [{ x: i.x, y: i.y }] : [])), ...this.sketches()];
@@ -480,10 +514,12 @@ export class BoardPanel implements BoardHooks {
       if (!rows.length) this.listLine.textContent = `No ${many} in this world yet.`;
       else if (!shown.length) this.listLine.textContent = `No ${one} has a name with “${this.filterInput.value.trim()}” in it. Clear the filter to see them all.`;
       else if (shown.length > ROWS_SHOWN) this.listLine.textContent = `The first ${ROWS_SHOWN} of ${shown.length.toLocaleString('en-US')}; the filter finds the rest.`;
-      for (const r of shown.slice(0, ROWS_SHOWN)) this.rowsBox.append(this.row(r));
+      const drawn = shown.slice(0, ROWS_SHOWN);
+      // A choice whose row is not drawn, or that is on the map by now, is no choice.
+      if (this.chosen && (!drawn.some((r) => r.id === this.chosen!.id) || this.onThisMap(this.chosen.id))) this.chosen = null;
+      for (const r of drawn) this.rowsBox.append(this.row(r));
     }
-    this.placeBtn.disabled = !this.chosen;
-    const hint = this.chosen ? PLACE_HINT : '';
+    const hint = !this.chosen ? '' : !this.o.pinsRead() ? PINS_WAIT_LINE : placeWords(str(this.chosen, 'name') ?? NO_NAME, this.chosenByKeys);
     if (this.placeHint.textContent !== hint) this.placeHint.textContent = hint;
     if (focusEl) this.rowsBox.querySelector<HTMLElement>(`.board-row[data-el="${CSS.escape(focusEl)}"]`)?.focus({ preventScroll: true });
   }
@@ -492,10 +528,13 @@ export class BoardPanel implements BoardHooks {
     const name = str(r, 'name') ?? NO_NAME;
     const on = this.onThisMap(r.id);
     const chosen = this.chosen?.id === r.id;
-    const b = button('', () => {
+    const b = button('', (e) => {
       if (this.dragged) return;
       if (on) return this.view?.selectElement(r.id, true);
       this.chosen = chosen ? null : r;
+      // A press made by a key has no click count.
+      this.chosenByKeys = e.detail === 0;
+      this.view?.choiceMade();
       this.renderRows();
     }, { class: `row board-row${on ? ' on-map' : ''}`, 'data-el': r.id, 'aria-pressed': on ? undefined : String(chosen) });
     b.append(h('span', { class: 'row-name' }, name), h('span', { class: 'row-meta' }, on ? ON_THIS_MAP : typeName(this.type)));
@@ -525,7 +564,7 @@ export class BoardPanel implements BoardHooks {
     }
   }
 
-  /** Place: the chosen element at the middle of the free map, stepped clear of the Pins there. */
+  /** Enter: the chosen element at the middle of the free map, stepped clear of the Pins there. */
   private placeChosen(): void {
     const r = this.chosen;
     const v = this.view;
@@ -538,7 +577,13 @@ export class BoardPanel implements BoardHooks {
     this.place(r, x, y);
   }
 
+  /** Every way from the list to the map ends here: never before the Map's Pins are read, never a second Pin for one on it. */
   private place(r: Row, x: number, y: number): void {
+    if (this.onThisMap(r.id)) return this.view?.selectElement(r.id, true);
+    if (!this.o.pinsRead()) {
+      this.chosen = r;
+      return this.renderRows();
+    }
     this.view?.boardActed();
     this.o.board.place(this.o.mapId, { id: r.id, type: this.type, name: str(r, 'name') ?? '' }, x, y);
     this.chosen = null;
@@ -608,6 +653,27 @@ export class BoardPanel implements BoardHooks {
     await this.o.board.submitPin(typed);
   }
 
+  /** Undo and Redo name what they do; on a phone the word alone is drawn, and the rest is still read out. */
+  private pressWords(b: HTMLButtonElement, word: string, words: string | null, on: boolean): void {
+    b.hidden = !words;
+    b.disabled = !on;
+    if (!words || b.textContent === words) return;
+    clear(b);
+    b.append(word, h('span', { class: 'what' }, words.slice(word.length)));
+    b.title = words;
+  }
+
+  /** Saved, for two seconds, once every change made so far has landed. A line that says what went wrong stands alone. */
+  private sayWhenSaved(): void {
+    const b = this.o.board;
+    if (b.unconfirmed || b.saves === this.savesSeen) return;
+    this.savesSeen = b.saves;
+    if (b.status) return;
+    this.savedEl.textContent = SAVED_WORD;
+    clearTimeout(this.savedTimer);
+    this.savedTimer = window.setTimeout(() => (this.savedEl.textContent = ''), 2000);
+  }
+
   /** Everything the board's state says, drawn again (the typed PIN and the focus are kept). */
   render(): void {
     const b = this.o.board;
@@ -636,9 +702,10 @@ export class BoardPanel implements BoardHooks {
       if (this.view) b.madeSeen();
     }
     const top = b.undoTop;
-    this.undoBtn.hidden = !top;
-    this.undoBtn.textContent = top ? undoWords(top) : 'Undo';
-    this.undoBtn.disabled = !b.canUndo;
+    this.pressWords(this.undoBtn, 'Undo', top ? undoWords(top) : null, b.canUndo);
+    const redo = b.redoTop;
+    this.pressWords(this.redoBtn, 'Redo', redo ? redoWords(redo.name) : null, b.canRedo);
+    this.sayWhenSaved();
     const s = this.view?.scene;
     const pins = s ? s.counts.pins : null;
     this.emptyLine.hidden = pins === null || pins > 0 || !s?.complete;

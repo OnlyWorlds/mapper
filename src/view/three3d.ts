@@ -646,7 +646,8 @@ export class Surface3D implements Projector {
     this.focusShown = null;
     if (focus) {
       const { segs, near } = focus;
-      if (segs.length && !pass.hidden.has('line')) add(new LineSegments(segmentsGeometry(segs), new LineBasicMaterial({ color: css(pass.theme.accent).color, transparent: true, opacity: 0.85, depthTest: false })));
+      // Its own lines show whatever the button says: that is about every line at once.
+      if (segs.length) add(new LineSegments(segmentsGeometry(segs), new LineBasicMaterial({ color: css(pass.theme.accent).color, transparent: true, opacity: 0.85, depthTest: false })));
       const pts: [number, number, number][] = [];
       const colors: Color[] = [];
       const reached: PinItem[] = [];
@@ -668,7 +669,7 @@ export class Surface3D implements Projector {
         add(new Points(pointsGeometry(pts), new PointsMaterial({ size: RING_PX, sizeAttenuation: false, map: this.textures.dot, color: css(pass.theme.pinRing).color, transparent: true, alphaTest: 0.05, depthTest: false })));
         add(new Points(pointsGeometry(pts, colors), new PointsMaterial({ size: PIN_PX, sizeAttenuation: false, map: this.textures.dot, vertexColors: true, transparent: true, alphaTest: 0.05, depthTest: false })));
       }
-      this.focusShown = { pins: pts.length, lines: pass.hidden.has('line') ? 0 : segs.length / 6 };
+      this.focusShown = { pins: pts.length, lines: segs.length / 6 };
     }
     const hov = pass.hover && !pass.selection.has(pass.hover) ? [pass.hover] : [];
     if (this.icons && this.shared) {

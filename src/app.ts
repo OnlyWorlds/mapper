@@ -12,7 +12,7 @@ import { AddressWriter, backPlace, fromAddress, type Address, type EntryState } 
 import { DEMOS } from './core/demos';
 import { accountOrder, homeOrder, mostMapsOrder, smallPicture, mostMapsWords, nameOrder, roleWords, rungOf, worldCount, type HomeSort, type WorldCount } from './core/home';
 import { encodeHold, flatHold, holdKey, holdsFor, isPublicKey, keepHold, keyHash12, pageHolds, readHold, type HoldRead, type PageHolds, type Who } from './core/hold';
-import { elementMapOrder, partLine, placesKnown, readMap, takesPins, type MapReading } from './core/kinds';
+import { elementMapOrder, partLine, placesUnknown, readMap, takesPins, type MapReading } from './core/kinds';
 import { mapName, pathTo } from './core/ways';
 import { mapTree, type Ordered } from './core/map-order';
 import {
@@ -32,7 +32,7 @@ import { Api, asFailure, ENDED_LINE, failureWords, ReadFailure, ReadQueue } from
 import { LostAnswer, WriteClient } from './net/write';
 import { Minter } from './work/mint';
 import { revokeAfter, revokeKeysWithoutToken, type Ending } from './work/ending';
-import { accountHeadWords, keyHeadWords, newMapWords, sketchesDroppedWords, BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, SIZE_WAIT_LINE, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk, NO_MAPS_WRITER_LINE, noLayoutsWriterWords } from './core/board';
+import { accountHeadWords, keyHeadWords, newMapWords, sketchesDroppedWords, BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, NO_PLACES_LINES, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, redoWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk, NO_MAPS_WRITER_LINE, noLayoutsWriterWords } from './core/board';
 import { Board, type CreateAttempt, type MapResult } from './work/board';
 import { openHolds } from './net/holds';
 import { backButton, backWords, button, clear, h, isPhone, typeName } from './ui/dom';
@@ -44,6 +44,8 @@ import { BoardPanel } from './ui/board';
 /** The home's name on a back control: what the home is, a page of worlds. */
 const ALL_WORLDS = 'All worlds';
 /** The layout drawn here, named on a back control (its page's head without its note). */
+/** The way back to a world's page, where its maps and layouts are listed. */
+const ALL_MAPS = 'All maps';
 const LAYOUT_BACK = 'By links, in 3D';
 
 /** Pin counts per Map are read only when every Pin of the world fits one read. */
@@ -257,14 +259,14 @@ export class App {
   }
 
   /** The open map's board, for the walks: never the key or the PIN. */
-  boardState(): { on: boolean; saving: string[]; queued: boolean; undo: string | null; canUndo: boolean; status: string | null; ask: string | null; askError: string | null; listOpen: boolean; sketches: { id: string; name: string; x: number; y: number }[]; sketchCount: number; made: string | null; linking: number; unsettled: number } | null {
+  boardState(): { on: boolean; saving: string[]; queued: boolean; undo: string | null; redo: string | null; canUndo: boolean; status: string | null; ask: string | null; askError: string | null; listOpen: boolean; sketches: { id: string; name: string; x: number; y: number }[]; sketchCount: number; made: string | null; linking: number; unsettled: number } | null {
     const b = this.world?.board;
     const mv = this.map;
     if (!b || !mv) return null;
     const on = !!mv.root.classList.contains('board');
     const top = b.undoTop;
     return {
-      on, saving: [...b.busy], queued: b.unconfirmed, undo: top ? undoWords(top) : null, canUndo: b.canUndo, status: b.status, ask: b.ask?.text ?? null, askError: b.ask?.error ?? null, listOpen: mv.boardOpen,
+      on, saving: [...b.busy], queued: b.unconfirmed, undo: top ? undoWords(top) : null, redo: b.redoTop ? redoWords(b.redoTop.name) : null, canUndo: b.canUndo, status: b.status, ask: b.ask?.text ?? null, askError: b.ask?.error ?? null, listOpen: mv.boardOpen,
       sketches: b.sketchesOn(mv.reading.id), sketchCount: b.sketchCount(), made: b.madeLine?.words ?? null, linking: b.linkDrafts.size, unsettled: b.pending().unsettled,
     };
   }
@@ -1511,8 +1513,7 @@ export class App {
    * (another world, a row not held): the press then says only "Back".
    */
   private backName(ws: WorldState): string | null {
-    const worldName = ws.meta.name || 'The world';
-    if (this.writer.depth() === 0) return worldName;
+    if (this.writer.depth() === 0) return ALL_MAPS;
     const f = fromAddress(this.writer.state());
     if (!f) return null;
     if (!f.world) return ALL_WORLDS;
@@ -1520,7 +1521,7 @@ export class App {
     if (f.layout) return LAYOUT_BACK;
     if (f.element) return str(ws.store.get(f.element), 'name');
     if (f.map) return str(ws.store.get(f.map), 'name');
-    return worldName;
+    return ALL_MAPS;
   }
 
   /**
@@ -2278,7 +2279,7 @@ export class App {
       const list = h('ul', { class: 'rows maps element-maps' });
       for (const r of all) list.append(this.mapRow(ws, r, { ...HOME, world: ws.id, map: r.id }));
       this.page.append(h('section', { class: 'intro wide' },
-        h('p', { class: 'crumb' }, this.linkTo({ ...HOME, world: ws.id }, 'back-to', ...backWords(ws.meta.name || 'The world'))),
+        h('p', { class: 'crumb' }, this.linkTo({ ...HOME, world: ws.id }, 'back-to', ...backWords(ALL_MAPS))),
         h('h1', {}, name), h('p', { class: 'type' }, typeName(type)),
         h('p', {}, 'No pin places this element on any map this reader can see.'),
         h('p', { class: 'note' }, all.length ? `The world’s ${plural(all.length, 'map')}, one press into any:` : 'This world has no maps this reader can see.'),
@@ -2412,18 +2413,15 @@ export class App {
     /** The board's tools, once the frame is known: a place read before that would be written wrong. */
     const openBoard = (from: Scene['frame']['from']) => {
       if (!board || panel) return;
-      const waits = notes.indexOf(SIZE_WAIT_LINE);
-      if (!placesKnown(reading.kind, from)) {
-        if (waits < 0) {
-          notes.push(SIZE_WAIT_LINE);
-          push();
-        }
-        return;
-      }
-      if (waits >= 0) {
-        notes.splice(waits, 1);
+      const why = placesUnknown(reading, from);
+      const line = why && NO_PLACES_LINES[why];
+      if (line && notes.includes(line)) return;
+      if (why || notes.includes(NO_PLACES_LINES.waits)) {
+        if (line) notes.push(line);
+        else notes.splice(notes.indexOf(NO_PLACES_LINES.waits), 1);
         push();
       }
+      if (why) return;
       board.open();
       const p = new BoardPanel({
         board,
@@ -2438,6 +2436,7 @@ export class App {
         },
         failed: (err, type) => failureWords(asFailure(err), `${typeName(type).toLowerCase()} elements`),
         rowOf: (id) => ws.store.get(id),
+        pinsRead: () => steps[0].state === 'done',
       });
       panel = p;
       p.attach(mv);

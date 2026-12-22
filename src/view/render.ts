@@ -8,6 +8,7 @@ import type { Placed } from '../core/labels';
 import type { Scene } from '../core/scene';
 import type { Item, ItemKind, PinItem, ZoneItem } from '../core/types';
 import { levelFor, type Picture } from './picture';
+import { TYPE_ICON_PATHS } from './type-icons';
 import { toneLook } from '../core/tones';
 
 export interface Theme {
@@ -74,21 +75,19 @@ export interface ViewPass {
 }
 
 export const PIN_R = 4.5;
-/** The sign of a place that has a map of its own: a small sheet under its Pin's dot. Half its side, and its edge. */
-const SHEET = { half: 7.5, w: 1.5 };
-/** The sheet's reach from the Pin's middle, for what stands beside it. */
-export const SHEET_R = SHEET.half + SHEET.w;
+/**
+ * The sign of a place that has a map of its own: the standard's icon for a Map, hung at the top right of
+ * its Pin, above where its name starts. Its middle from the Pin's, and its side, in CSS pixels.
+ */
+export const MAP_SIGN = { x: 9, y: -13, side: 12 };
 /** The rings drawn over the Pins, radius and line width, and the reach of each (what a name keeps clear of). */
 const MARK_RING = { r: 11, w: 2 };
 const SELECT_RING = { r: 7.5, w: 2.5 };
-/** Round a sheet, clear of its corners. */
-const SELECT_SHEET_RING = { r: 12.5, w: 2.5 };
 const SKETCH_RIM = { r: PIN_R + 1, w: 1.5 };
 const SKETCH_SELECTED_RING = { r: 8.5, w: 2.5 };
 const reach = (ring: { r: number; w: number }) => ring.r + ring.w / 2;
 export const MARK_RING_R = reach(MARK_RING);
 export const SELECT_RING_R = reach(SELECT_RING);
-export const SELECT_SHEET_R = reach(SELECT_SHEET_RING);
 export const SKETCH_R = reach(SKETCH_RIM);
 export const SKETCH_SELECTED_R = reach(SKETCH_SELECTED_RING);
 const NONE: ReadonlySet<string> = new Set();
@@ -104,6 +103,7 @@ export class Renderer {
   private pinsByStyle = new Map<string, PinItem[]>();
   /** The Pins of places that have a map of their own. */
   private places: PinItem[] = [];
+  private readonly mapSign = new Path2D(TYPE_ICON_PATHS.map);
   /** Draw calls made, and the last one's duration. */
   draws = 0;
   lastDrawMs = 0;
@@ -365,21 +365,21 @@ export class Renderer {
         const g = style.slice(4) as ElementGroup | 'none';
         return g === 'none' ? theme.pinNone : GROUP_COLORS[g]?.[theme.mode] ?? theme.pinNone;
       };
-      // Under every dot, so a sheet never hides a Pin beside it.
-      ctx.lineJoin = 'round';
+      // Under every dot, so a sign never hides a Pin beside it. The icon's box is 0 -960 960 960.
+      const k = MAP_SIGN.side / 960;
       for (const p of this.places) {
         const [sx, sy] = at(p);
-        if (sx < -12 || sy < -12 || sx > view.w + 12 || sy > view.h + 12) continue;
-        ctx.beginPath();
-        ctx.rect(sx - SHEET.half, sy - SHEET.half, 2 * SHEET.half, 2 * SHEET.half);
-        ctx.strokeStyle = theme.pinRing;
-        ctx.lineWidth = SHEET.w + 2;
-        ctx.stroke();
-        ctx.fillStyle = theme.frame;
-        ctx.fill();
-        ctx.strokeStyle = colourOf(p.style);
-        ctx.lineWidth = SHEET.w;
-        ctx.stroke();
+        if (sx < -20 || sy < -20 || sx > view.w + 20 || sy > view.h + 20) continue;
+        ctx.save();
+        ctx.translate(sx + MAP_SIGN.x - MAP_SIGN.side / 2, sy + MAP_SIGN.y + MAP_SIGN.side / 2);
+        ctx.scale(k, k);
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = theme.halo;
+        ctx.lineWidth = 3.5 / k;
+        ctx.stroke(this.mapSign);
+        ctx.fillStyle = theme.label;
+        ctx.fill(this.mapSign);
+        ctx.restore();
       }
       ctx.lineWidth = 1.25;
       ctx.strokeStyle = theme.pinRing;
@@ -416,7 +416,7 @@ export class Renderer {
       if (!it || it.kind !== 'pin' || v.hidden.has('pin')) return;
       const [sx, sy] = at(it);
       ctx.beginPath();
-      ctx.arc(sx, sy, it.opens ? Math.max(w.r, SELECT_SHEET_RING.r) : w.r, 0, Math.PI * 2);
+      ctx.arc(sx, sy, w.r, 0, Math.PI * 2);
       ctx.strokeStyle = color;
       ctx.lineWidth = w.w;
       ctx.stroke();

@@ -158,13 +158,13 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     for (let i = 1; i <= 8; i++) await page.mouse.move(a.x + ((z.x - a.x) * i) / 8, a.y + ((z.y - a.y) * i) / 8);
     await page.mouse.up();
   }
-  /** Place an element: dragged at a desk, chosen and Placed on a phone. */
+  /** Place an element: dragged at a desk, chosen and placed by Enter on a phone. */
   async function place(page, name, x, y) {
     if (!phone) return dragRow(page, name, x, y);
     if (!(await board(page))?.listOpen) await page.click('.board-toggle');
     await until(page, () => document.querySelectorAll('.board-row').length > 0);
     await page.locator('.board-row', { hasText: name }).first().tap();
-    await page.click('.place');
+    await page.locator('.board-row[aria-pressed="true"]').press('Enter');
   }
   const pinsOf = (keel, world) => keel.rows(world, 'pin');
   const mintsOf = (keel) => keel.log.filter((e) => e.m === 'POST' && /\/account\/worlds\/[^/]+\/keys\/?$/.test(e.path));

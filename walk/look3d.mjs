@@ -227,8 +227,6 @@ async function lookWalk({ browser, which, tag, opts, check, base, phone = false,
     await page.goto(`${base}/?world=${W}&map=${MAP}`);
     await page.waitForFunction(() => window.__mapper.scene?.complete, null, { timeout: 30_000 });
     const ok = await on3d();
-    // A layout opens with its lines off: they are shown here, since the focus is read with them.
-    await page.click('button.lines-toggle');
     await settle(page);
     return ok;
   };

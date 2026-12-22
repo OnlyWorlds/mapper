@@ -1124,7 +1124,7 @@ for (const [vp, opts] of [
     await page.waitForSelector('.list-rows .row-name');
     const read = () => page.evaluate(() => {
       const names = [...document.querySelectorAll('.list-rows .row-name')].map((e) => e.textContent);
-      return { waiting: !!document.querySelector('.status .wait'), complete: window.__mapper.scene?.complete ?? null, counts: document.querySelector('.status .counts')?.textContent ?? null, rows: names.length, notYet: names.filter((n) => n === 'Not read yet').length, unseen: names.filter((n) => n === 'An element this reader cannot see').length };
+      return { waiting: !!document.querySelector('.status .wait'), complete: window.__mapper.scene?.complete ?? null, counts: document.querySelector('.top .counts')?.textContent ?? null, rows: names.length, notYet: names.filter((n) => n === 'Not read yet').length, unseen: names.filter((n) => n === 'An element this reader cannot see').length };
     });
     const during = await read();
     check(`${vp} while a read waits on a 429, every unread row says "Not read yet", none "cannot see"`, during.waiting && during.complete === false && during.rows > 0 && during.notYet === during.rows && during.unseen === 0, JSON.stringify(during));
@@ -1344,9 +1344,9 @@ for (const [vp, opts] of [
     await rp.close();
     check(`${vp} notes6: a river pressed: its card says Zone, then "River" (the shape word left out)`, !!river && riverCard?.type === 'Zone' && riverCard?.said === 'River', JSON.stringify({ river: river?.id ?? null, riverCard }));
     // notes6: the way back is the house's back control: an arrow and the name of where it goes (the
-    // world's page, Sikelia), said to a screen reader as "Back to Sikelia".
+    // world's page, All maps), said to a screen reader as "Back to All maps".
     const back9 = await page.evaluate(() => { const b = document.querySelector('.mapview button.back'); return b ? { seen: b.innerText.replace(/\s+/g, ' ').trim(), name: b.querySelector('.back-name')?.textContent ?? null, arrowHidden: b.querySelector('.back-arrow')?.getAttribute('aria-hidden') ?? null, said: b.textContent.replace('←', '').replace(/\s+/g, ' ').trim(), h: Math.round(b.getBoundingClientRect().height) } : null; });
-    check(`${vp} notes6: the map's way back says "← Sikelia" (heard as "Back to Sikelia"), ${phone ? 44 : 36} px tall or more`, !!back9 && back9.name === 'Sikelia' && back9.arrowHidden === 'true' && back9.said === 'Back to Sikelia' && back9.h >= (phone ? 44 : 36), JSON.stringify(back9));
+    check(`${vp} notes6: the map's way back says "← All maps" (heard as "Back to All maps"), ${phone ? 44 : 36} px tall or more`, !!back9 && back9.name === 'All maps' && back9.arrowHidden === 'true' && back9.said === 'Back to All maps' && back9.h >= (phone ? 44 : 36), JSON.stringify(back9));
     await page.click('button.back');
     await page.waitForSelector('.map-row');
     await page.waitForTimeout(400);

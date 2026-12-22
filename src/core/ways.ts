@@ -71,9 +71,18 @@ export class DoublePress {
     this.was = { on, x, y, t, downAgain: false };
   }
 
-  /** A pointer went down: a click from here on is a new press, not the first one's own. */
-  down(): void {
-    if (this.was) this.was.downAgain = true;
+  /**
+   * A pointer went down: a click from here on is a new press, not the first one's own. Answers whether
+   * it may be the second half of a double press on a place; its time then runs from here, so a second
+   * press held a moment still counts.
+   */
+  down(x: number, y: number, t: number): boolean {
+    const w = this.was;
+    if (!w) return false;
+    w.downAgain = true;
+    if (w.on === null || !this.near(x, y, t)) return false;
+    w.t = t;
+    return true;
   }
 
   private near(x: number, y: number, t: number): boolean {

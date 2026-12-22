@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Placed } from '../core/labels';
 import type { Scene } from '../core/scene';
 import type { PinItem } from '../core/types';
-import { PIN_R, Renderer, type Theme, type ViewPass } from './render';
+import { MAP_SIGN, PIN_R, Renderer, type Theme, type ViewPass } from './render';
 
 const THEME: Theme = { mode: 'light', bg: '#eee', frame: '#fff', zone: '#555', zoneFill: 'rgba(0,0,0,0.07)', road: '#765', line: 'rgba(0,0,0,0.27)', pinRing: '#fff', pinNone: '#888', label: '#111', halo: '#fffd', accent: '#c2410c', hover: '#0e7490', font: 'sans-serif' };
 
@@ -18,8 +18,8 @@ function recording() {
       return (...a: unknown[]) => {
         if (k === 'fillText') calls.push(`text ${a[0]}`);
         else if (k === 'arc') calls.push(`arc ${a[2]}`);
-        // A rectangle by its middle.
-        else if (k === 'rect') calls.push(`rect ${Number(a[0]) + Number(a[2]) / 2} ${Number(a[1]) + Number(a[3]) / 2}`);
+        else if (k === 'translate') calls.push(`translate ${a[0]} ${a[1]}`);
+        else if ((k === 'fill' || k === 'stroke') && (a[0] as { d?: string } | undefined)?.d) calls.push(`${k} icon`);
       };
     },
     set(target, k, v) {
@@ -42,7 +42,7 @@ function pass(over: Partial<ViewPass>): ViewPass {
 
 describe('the flat surface draws every name under every Pin', () => {
   beforeAll(() => {
-    vi.stubGlobal('Path2D', class { moveTo() {} lineTo() {} closePath() {} });
+    vi.stubGlobal('Path2D', class { constructor(readonly d?: string) {} moveTo() {} lineTo() {} closePath() {} });
   });
   afterAll(() => {
     vi.unstubAllGlobals();
@@ -66,13 +66,15 @@ describe('the flat surface draws every name under every Pin', () => {
     expect(calls.indexOf('arc 7.5')).toBeGreaterThan(lastText);
   });
 
-  it('a place that has a map of its own stands on a small sheet, under every dot; a Pin with none has no sheet', () => {
+  it('a place that has a map of its own has the Map icon at its top right, under every dot; its dot stays a dot, and a Pin with none has no icon', () => {
     const { calls, canvas } = recording();
     const r = new Renderer(canvas);
     r.setScene(scene([pin('a', 500, 500), { ...pin('b', 520, 500), opens: ['map-b'] }]));
     r.draw(pass({}));
-    expect(calls.filter((c) => c.startsWith('rect '))).toEqual(['rect 520 500']);
-    expect(calls.findIndex((c) => c.startsWith('rect '))).toBeLessThan(calls.indexOf(`arc ${PIN_R}`));
+    // The icon's box is moved to its bottom left corner, then drawn once: its halo, then itself.
+    expect(calls.filter((c) => /^(translate|fill icon|stroke icon)/.test(c))).toEqual([`translate ${520 + MAP_SIGN.x - 6} ${500 + MAP_SIGN.y + 6}`, 'stroke icon', 'fill icon']);
+    expect(calls.indexOf('fill icon')).toBeLessThan(calls.indexOf(`arc ${PIN_R}`));
+    expect(calls.filter((c) => c === `arc ${PIN_R}`)).toHaveLength(2);
   });
 
   it('a Pin being saved, drawn hollow, is over every name as well', () => {
