@@ -1,8 +1,8 @@
-// The empty page a map from a picture starts on: one frame that says one sentence. A picture is dropped
+// The empty page a map from a picture starts on: one frame that says one sentence, and under it that the picture stays here. A picture is dropped
 // anywhere on the page, chosen by a press in the frame, or pasted; while a file is over the page only the
 // frame lights. A file that cannot be used says why in the frame, and the frame stays for the next.
 // Nothing is sent: the file is read, drawn anew and handed on (view/ready-picture.ts).
-import { DROP_LINE, MAKING_READY, nameOfFile, NO_FILE_LINE } from '../core/draft-words';
+import { DROP_PARTS, DROP_STAYS_LINE, MAKING_READY, nameOfFile, NO_FILE_LINE } from '../core/draft-words';
 import { PictureRefused, readyPicture, UNREADABLE_LINE, type ReadyPicture } from '../view/ready-picture';
 import { h } from './dom';
 
@@ -29,8 +29,10 @@ export function refuseDrops(signal: AbortSignal): void {
 export function dropFrame(onReady: (picture: ReadyPicture, name: string) => void, ready: (file: Blob) => Promise<ReadyPicture> = readyPicture): DropFrame {
   const input = h('input', { type: 'file', class: 'drop-file', accept: 'image/png,image/jpeg,image/webp,image/avif', tabindex: '-1', 'aria-hidden': 'true' });
   const why = h('span', { class: 'drop-why', role: 'alert' });
-  const words = h('span', { class: 'drop-words' }, DROP_LINE);
-  const frame = h('button', { type: 'button', class: 'drop-frame' }, why, words);
+  const words = h('span', { class: 'drop-words' });
+  const ask = () => words.replaceChildren(DROP_PARTS[0], h('span', { class: 'drop-choose' }, DROP_PARTS[1]), DROP_PARTS[2]);
+  ask();
+  const frame = h('button', { type: 'button', class: 'drop-frame' }, why, words, h('span', { class: 'drop-stays' }, DROP_STAYS_LINE));
   const el = h('div', { class: 'drop' }, frame, input);
   const off = new AbortController();
   const { signal } = off;
@@ -39,7 +41,7 @@ export function dropFrame(onReady: (picture: ReadyPicture, name: string) => void
 
   const say = (text: string | null) => {
     why.textContent = text ?? '';
-    words.textContent = DROP_LINE;
+    ask();
     frame.classList.toggle('refused', !!text);
     frame.classList.remove('working');
     frame.removeAttribute('aria-busy');

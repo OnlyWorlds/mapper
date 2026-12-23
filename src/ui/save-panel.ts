@@ -321,12 +321,12 @@ export class SavePanel {
     if (again) add(button(OPEN_AGAIN, () => this.o.openAgain(), { class: 'save-open-again' }));
     else if (why === 'done') add(button('Open it in the world', () => this.o.openAgain(), { class: 'save-open-again' }));
     else if (this.listFailed) add(button('Try again', () => void this.readWorlds(), { class: 'retry' }));
-    else if (way && why === 'unkept') add(button('Go on', () => void this.press(stop!.road, true), { class: 'save-go-on' }));
-    else if (way && why === 'pin') add(button(stop!.road === 'save' ? 'Save with this PIN' : 'Give up with this PIN', () => void this.press(stop!.road), { class: 'save-with-pin' }));
+    else if (way && why === 'unkept') add(button('Go on', () => void this.press(stop!.road, true), { class: `save-go-on${stop!.road === 'save' ? ' strong' : ''}` }));
+    else if (way && why === 'pin') add(button(stop!.road === 'save' ? 'Save with this PIN' : 'Give up with this PIN', () => void this.press(stop!.road), { class: `save-with-pin${stop!.road === 'save' ? ' strong' : ''}` }));
     else if (way) {
       const fix = why === 'row' || why === 'changed' ? this.fix(stop!.s) : null;
       if (fix) add(fix);
-      add(button('Save', () => void this.press('save'), { class: 'save-go' }));
+      add(button('Save', () => void this.press('save'), { class: 'save-go strong' }));
     }
     add(button(stop ? 'Close' : 'Cancel', () => this.close(), { class: 'quiet save-cancel' }));
     if (!way || again || why === 'done' || !(stop || this.draft.save)) return;

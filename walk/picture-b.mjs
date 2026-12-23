@@ -251,6 +251,11 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     };
     return { maps: keel.rows(wid, 'map').filter((m) => m.id !== ISLE), map: keel.row(wid, 'map', map), pins: on('pin'), markers, zones, outline };
   };
+  /** The panel's filled presses: there is one at most. */
+  const strongIn = (page) => page.evaluate(() => {
+    const fill = getComputedStyle(document.querySelector('.save-map')).backgroundColor;
+    return [...document.querySelectorAll('.save-dialog button')].filter((b) => b.offsetParent && getComputedStyle(b).backgroundColor === fill).map((b) => b.textContent).join();
+  });
   const near = (a, b, d = 3) => a.length === b.length && a.every((p, i) => Math.hypot(p[0] - b[i][0], p[1] - b[i][1]) <= d);
   const calls = (keel) => keel.log.filter((e) => e.m !== 'OPTIONS');
   const writes = (keel) => calls(keel).filter((e) => e.m !== 'GET' && !e.path.startsWith('/account/'));
@@ -279,8 +284,13 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     check('the home offers a map from a picture to a person with no world and no account', (await text(page, '.new-from-picture')) === 'New map from a picture' && !(await shown(page, '#drafts-h')));
     await page.click('.new-from-picture');
     await page.waitForSelector('.drop-frame');
-    const said = await page.evaluate(() => [...document.querySelectorAll('main *')].filter((e) => !e.children.length && e.textContent.trim() && !e.closest('.back') && !e.classList.contains('sr-only')).map((e) => e.textContent));
-    check('the empty page says one sentence, in one frame', said.length === 1 && said[0] === 'Drop a picture here, press to choose one, or paste it.' && (await page.locator('.drop-frame').count()) === 1, said);
+    const said = await page.evaluate(() => [...document.querySelectorAll('.drop-page > :not(.drop-top, .sr-only) span:not(span span)')].map((e) => e.textContent).filter(Boolean));
+    check('the empty page says one sentence, and quietly that the picture stays here, in one frame', said.join('|') === 'Drop a picture here, press to choose one, or paste it.|It stays on this computer until you save it to a world.' && (await page.locator('.drop-frame').count()) === 1, said);
+    const links = await page.evaluate(() => {
+      const c = getComputedStyle(document.querySelector('.drop-choose'));
+      return [document.querySelector('.drop-choose').textContent, c.textDecorationLine, c.color !== getComputedStyle(document.querySelector('.drop-words')).color].join();
+    });
+    check('choose one looks like a press', links === 'choose one,underline,true', links);
     await shot(page, 'desk-1689-drop-empty');
     const look = () => page.evaluate(() => [...document.querySelectorAll('main, main *')].map((e) => {
       const c = getComputedStyle(e);
@@ -645,7 +655,7 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     await drawn(page);
     await until(page, () => window.__mapper.labels.some((l) => l.text === 'Windy Mill'));
     check('B2 signed in, every name stands again', (await page.evaluate(() => window.__mapper.labels.map((l) => l.text).sort().join())) === 'Ben,Windy Mill', await page.evaluate(() => window.__mapper.labels.map((l) => l.text)));
-    check('it saves only in its own world: none is asked', !(await shown(page, '.save-where')) && !(await shown(page, '.save-types')) && (await text(page, '.save-will')) === 'Save writes this into Sikelia: a Map, 2 elements on it.', await text(page, '.save-dialog'));
+    check('it saves only in its own world: none is asked', !(await shown(page, '.save-where')) && !(await shown(page, '.save-types')) && (await text(page, '.save-will')) === 'Save puts this Map into Sikelia, with 2 elements the world already has.', await text(page, '.save-dialog'));
     await page.click('.save-cancel');
     // A Location's card.
     await page.goto(`${PROD}/`);
@@ -703,10 +713,11 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     check('Save with no world chosen asks for one, and sends nothing', (await text(page, '.save-line')) === 'Choose a world.' && writes(keel).length === 0, await text(page, '.save-line'));
     await page.selectOption('#save-world', SIK);
     const types = () => page.evaluate(() => [...document.querySelectorAll('.save-type')].map((s) => s.value).join());
+    check('Save is the one strong press of the panel', (await strongIn(page)) === 'Save', await strongIn(page));
     check('Location is offered for all of them at once', (await types()) === 'location,location' && (await page.inputValue('.save-type-all')) === 'location');
-    check('B3 the sentence says what is written, and where', (await text(page, '.save-will')) === 'Save writes this into Sikelia: a Map, 2 elements on it, 1 region, 1 line, 2 new Locations.' && (await text(page, '.save-open')) === 'Anyone who has the picture’s address can open it, even when the world is private.', await text(page, '.save-will'));
+    check('B3 the sentence says what is written, and where', (await text(page, '.save-will')) === 'Save puts this Map into Sikelia, with 2 new Locations, 1 region and 1 line.' && (await text(page, '.save-open')) === 'Anyone who has the picture’s address can open it, even when the world is private.', await text(page, '.save-will'));
     await page.locator('.save-type').nth(1).selectOption('institution');
-    check('each can be another, and the sentence follows', (await text(page, '.save-will')) === 'Save writes this into Sikelia: a Map, 2 elements on it, 1 region, 1 line, 1 new Location, 1 new Institution.', await text(page, '.save-will'));
+    check('each can be another, and the sentence follows', (await text(page, '.save-will')) === 'Save puts this Map into Sikelia, with 1 new Location, 1 new Institution, 1 region and 1 line.', await text(page, '.save-will'));
     await page.click('.save-cancel');
     await openPanel(page);
     await until(page, () => document.querySelectorAll('.save-type').length === 2);
@@ -811,7 +822,7 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     await page.click('.save-go');
     check('it wants a name', (await text(page, '.save-line')) === 'Name the new world.', await text(page, '.save-line'));
     await page.fill('#save-world-name', 'Marshland');
-    check('the sentence names it', (await text(page, '.save-will'))?.startsWith('Save writes this into Marshland: a Map,'), await text(page, '.save-will'));
+    check('the sentence names it', (await text(page, '.save-will'))?.startsWith('Save puts this Map into Marshland, with 2 new Locations'), await text(page, '.save-will'));
     await page.click('.save-go');
     await until(page, () => !!document.querySelector('#save-pin')?.offsetParent);
     check('an account’s first world asks for a new PIN, and says what it is for', /4 digits/.test((await text(page, '.save-pin label')) ?? '') && keel.worlds.size === 0, await text(page, '.save-dialog'));
@@ -981,6 +992,7 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     w.keel.fault({ on: (e) => e.m === 'GET' && e.path === '/zone/', then: 'drop' });
     await go();
     s = await state();
+    check('in a stopped panel too, Save alone is strong', (await strongIn(page)) === 'Save', await strongIn(page));
     check('a stop half way says that part of the map may be there', s.stands === 'Part of this map may be in Sikelia already. Save finishes it; Give up takes it out.' && !!w.keel.row(SIK, 'map', was.id), s);
     await next(page, '.save-give-up');
     await until(page, () => /now\. It is still on this computer/.test(document.querySelector('.save-line')?.textContent ?? ''), null, 20_000);

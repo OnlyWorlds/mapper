@@ -16,7 +16,9 @@ export const MADE_AT_A_COMPUTER = 'A new map from a picture is made at a compute
 
 // ---- the empty page
 
-export const DROP_LINE = 'Drop a picture here, press to choose one, or paste it.';
+/** The one sentence, in three parts: the middle one looks like the press it is. */
+export const DROP_PARTS = ['Drop a picture here, press to ', 'choose one', ', or paste it.'] as const;
+export const DROP_STAYS_LINE = 'It stays on this computer until you save it to a world.';
 export const MAKING_READY = 'Making the picture ready.';
 export const NO_FILE_LINE = 'No picture came with that. Drop a PNG, JPEG, WebP or AVIF file.';
 
@@ -64,15 +66,21 @@ function typeSaid(type: string, n: number): string {
   return n === 1 ? one : (ELEMENT_LABELS as Record<string, string>)[type] ?? one;
 }
 
-/** Said before the save: what it will write, and where. What there is none of is left out. */
+/** Said before the save: what it will write, and where. Each thing is counted once, and what there is none of is left out. */
 export function willWriteWords(d: Draft): string {
   const c = saveCounts(d);
-  const parts = ['a Map'];
-  if (c.pins) parts.push(`${plural(c.pins, 'element')} on it`);
+  const parts: string[] = [];
+  let there = c.pins;
+  for (const [t, n] of c.made) {
+    parts.push(`${n.toLocaleString('en-US')} new ${typeSaid(t, n)}`);
+    there -= n;
+  }
   if (c.regions) parts.push(plural(c.regions, 'region'));
   if (c.roads) parts.push(plural(c.roads, 'line'));
-  for (const [t, n] of c.made) parts.push(`${n.toLocaleString('en-US')} new ${typeSaid(t, n)}`);
-  return `Save writes this into ${nameOr(d.world?.name)}: ${parts.join(', ')}.`;
+  if (there) parts.push(`${plural(there, 'element')} the world already has`);
+  const last = parts.pop();
+  const what = last ? `, with ${parts.length ? `${parts.join(', ')} and ` : ''}${last}` : '';
+  return `Save puts this Map into ${nameOr(d.world?.name)}${what}.`;
 }
 
 /** A long name is said once, in the sentence above these; here it is "the world". */

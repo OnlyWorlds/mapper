@@ -597,6 +597,10 @@ a.back-to { color: var(--text); text-decoration: none; }
 .drop-words, .drop-why { max-width: 34rem; }
 .drop-why { color: var(--error); }
 .drop-why:empty { display: none; }
+.drop-choose { color: var(--hover); text-decoration: underline; text-underline-offset: 3px; }
+@media (hover: hover) { .drop-frame:hover .drop-choose { color: var(--link-hover); } }
+.drop-stays { color: var(--muted); font-size: 0.95rem; }
+.drop-frame.working .drop-stays { visibility: hidden; }
 .drop-frame.refused .drop-words { color: var(--muted); font-size: 1rem; }
 .drop-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 /* The picture fades in where it stays; the bar and the panel are there from the start. */
@@ -640,6 +644,9 @@ a.back-to { color: var(--text); text-decoration: none; }
 .save-progress { width: 100%; height: 0.6rem; accent-color: var(--accent); }
 .save-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; margin: 0.9rem 0 0.2rem; }
 .save-acts button:not(.quiet) { font-weight: 600; border-color: var(--muted); }
+/* Save is the panel's one strong press; the bar behind it is dimmed. */
+.save-acts button.strong { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+@media (hover: hover) { .save-acts button.strong:hover { border-color: var(--text); } }
 .save-give:empty { display: none; }
 .save-give { margin-top: 0.9rem; padding-top: 0.6rem; border-top: 1px solid var(--border); }
 .save-key { margin-top: 0.6rem; }

@@ -20,8 +20,14 @@ describe('the words of a map on this computer', () => {
   });
 
   it('say what a save writes, each kind by its own name and capital', () => {
-    expect(willWriteWords(full())).toBe('Save writes this into Sikelia: a Map, 4 elements on it, 1 region, 1 line, 2 new Locations, 1 new Institution.');
-    expect(willWriteWords(start(null))).toBe('Save writes this into your world: a Map.');
+    expect(willWriteWords(full())).toBe('Save puts this Map into Sikelia, with 2 new Locations, 1 new Institution, 1 region, 1 line and 1 element the world already has.');
+    expect(willWriteWords(start(null))).toBe('Save puts this Map into your world.');
+    const one = addPin(start(), { id: ADA, type: 'character', name: 'Ada' }, 1, 1).draft;
+    expect(willWriteWords(one)).toBe('Save puts this Map into Sikelia, with 1 element the world already has.');
+    // One an earlier save left in the world is there already, and is not called new.
+    const d = full();
+    const left = { [d.sketches[0].element]: { world: world.id, type: 'location', body: {} } };
+    expect(willWriteWords({ ...d, left })).toBe('Save puts this Map into Sikelia, with 1 new Location, 1 new Institution, 1 region, 1 line and 2 elements the world already has.');
   });
 
   it('never use the standard’s names for a map’s own rows, nor plead', () => {
