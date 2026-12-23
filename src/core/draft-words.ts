@@ -103,8 +103,13 @@ export function standsWords(d: Draft, way = true): string {
   return `Nothing of this map is known to be in ${world}.`;
 }
 
-export const signInToSave = (tab: boolean): string => `Sign in to save this map in a world you own or build. ${tab ? 'Signing in leaves this page, and the map with it: a world key saves it from here.' : 'It stays in this browser meanwhile.'}`;
-export const NOT_YOURS = (world: string | null): string => `This map belongs to ${world ? `the world ${world}` : 'a world'} that you cannot save in now. Sign in as its owner or a co-builder, or use its key.`;
+export const SIGN_IN_TO_SAVE = 'Sign in to save this map in a world you own or build. It stays in this browser meanwhile.';
+/** Where the browser keeps nothing, signing in loses the map: the key stands first, and says so. */
+export const TAB_KEY_LINE = 'This map is only in this tab. A world key saves it from here.';
+export const SAVE_WITH_KEY = 'Save with this key';
+export const SIGN_IN_INSTEAD = 'Sign in instead.';
+export const SIGN_IN_LOSES = 'That leaves this page, and this map is lost.';
+export const NOT_YOURS = (world: string | null): string => `This map belongs to ${world ? `${world}, and you can’t save there now` : 'a world you can’t save in now'}. Sign in as its owner or a co-builder, or use its key.`;
 export const CHOOSE_WORLD_LINE = 'Choose a world.';
 export const NAME_WORLD_LINE = 'Name the new world.';
 export const NO_WORLDS_LINE = 'You own or build no world yet: name a new one.';
@@ -162,16 +167,20 @@ export function reopenAsk(p: { drawing: string | null; lost: readonly string[]; 
 // ---- letting a world go
 
 export const LET_GO = 'Let go of this world';
-export const LET_GO_HINT = 'For a map tied to a world you can no longer save in. It is then free for another one.';
-/** The one question before it. */
+/** The world by its name, or, where that is not known or was said just above and is long, "this world". */
+const thisWorld = (d: Draft): string => ((d.world?.name ?? '').length > 32 ? 'this world' : d.world?.name || 'this world');
+/** Over the press. */
+export const letGoHint = (d: Draft): string => `Can’t get back in? Let go of ${thisWorld(d)}, and the map can go to another world.`;
+/** The one question before it: what they keep first, then what stays behind. An element is named while the page holds its name, else by its type. */
 export function letGoAsk(d: Draft, tab = false): string {
-  const world = nameOr(d.world?.name);
-  const n = d.pins.length;
+  const lead = d.pins.find((p) => p.element.name) ?? d.pins[0];
+  const more = d.pins.length - 1;
+  const who = lead && (lead.element.name || `The ${typeSaid(lead.element.type, 1)}`);
   return [
-    `Let go of ${world}?`,
-    rowsMayBeThere(d) || d.save?.picture.sent ? `What was sent of this map may still be in ${world}, and it cannot be taken out from here.` : null,
-    n ? `The ${n === 1 ? 'element' : `${n} elements`} of that world on it ${n === 1 ? 'becomes a sketch element' : 'become sketch elements'}${d.world?.private ? ', named by type alone' : ''}.` : null,
-    `The map stays in this ${tab ? 'tab' : 'browser'}, free for another world.`,
+    `Let go of ${d.world?.name || 'this world'}?`,
+    `The map stays in this ${tab ? 'tab' : 'browser'} and can go to another world.`,
+    rowsMayBeThere(d) || d.save?.picture.sent ? `What was already sent stays in ${thisWorld(d)} and can’t be taken out from here.` : null,
+    !who ? null : more ? `${who} and ${plural(more, 'other')} become sketch elements.` : `${who} becomes a sketch element.`,
   ].filter(Boolean).join(' ');
 }
 

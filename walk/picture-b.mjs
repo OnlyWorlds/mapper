@@ -253,6 +253,20 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     };
     return { maps: keel.rows(wid, 'map').filter((m) => m.id !== ISLE), map: keel.row(wid, 'map', map), pins: on('pin'), markers, zones, outline };
   };
+  /** The panel at 1280 wide, and on a page as narrow as a phone; the window is then as it was. */
+  const shotWide = async (page, name) => {
+    if (!shots) return;
+    const was = page.viewportSize();
+    for (const [width, height] of [[1280, 800], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await sleep(300);
+      await shot(page, `${name}-${width}`);
+    }
+    await page.setViewportSize(was);
+    await sleep(300);
+  };
+  /** Every sentence and press that can be seen in the panel, in its order. */
+  const panelSays = (page) => page.evaluate(() => [...document.querySelectorAll('.save-dialog :is(h2, h3, p, span, label, summary, button)')].filter((e) => e.offsetParent && !e.querySelector('button, span')).map((e) => e.innerText.trim()).filter(Boolean).join('|'));
   /** The panel's filled presses: there is one at most. */
   const strongIn = (page) => page.evaluate(() => {
     const fill = getComputedStyle(document.querySelector('.save-map')).backgroundColor;
@@ -1489,14 +1503,18 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     await signIn(q);
     await drawn(q);
     await until(q, () => !!document.querySelector('.save-let-go'));
-    check('its way in gone: the panel says so, and has a way out', /belongs to the world Teamhold that you cannot save in now/.test((await text(q, '.save-sign')) ?? '') && (await acts(q)).join() === 'Cancel,Let go of this world' && !/Save finishes it/.test((await text(q, '.save-stands')) ?? ''), [await text(q, '.save-dialog'), await acts(q)]);
-    await shot(q, 'desk-1689-let-go');
+    const GONE = 'This map belongs to Teamhold, and you can’t save there now. Sign in as its owner or a co-builder, or use its key.';
+    const FREE = 'Can’t get back in? Let go of Teamhold, and the map can go to another world.';
+    const first = [await text(q, '.save-sign p'), await text(q, '#let-go-words')];
+    check('its way in gone: the panel says so, and has a way out', first.join('|') === [GONE, FREE].join('|') && (await acts(q)).join() === 'Cancel,Let go of this world' && !/Save finishes it/.test((await text(q, '.save-stands')) ?? ''), [first, await text(q, '.save-dialog'), await acts(q)]);
+    await shotWide(q, 'let-go');
     await next(q, '.save-let-go');
     const ask = await text(q, '.save-let-go-q');
-    check('asked once, with what may stay there', ask === 'Let go of Teamhold? What was sent of this map may still be in Teamhold, and it cannot be taken out from here. The element of that world on it becomes a sketch element. The map stays in this browser, free for another world.' && (await acts(q)).join() === 'Let go,Cancel', [ask, await acts(q)]);
-    await shot(q, 'desk-1689-let-go-asked');
+    check('asked once: what they keep first, then what stays there', ask === 'Let go of Teamhold? The map stays in this browser and can go to another world. What was already sent stays in Teamhold and can’t be taken out from here. Dee becomes a sketch element.' && (await acts(q)).join() === 'Let go,Cancel', [ask, await acts(q)]);
+    check('and while it asks, the question stands alone', (await panelSays(q)) === `Save to my world|${ask}|Let go|Cancel`, await panelSays(q));
+    await shotWide(q, 'let-go-asked-one');
     await next(q, '.save-let-go-no');
-    check('Cancel keeps it as it was', (await acts(q)).join() === 'Cancel,Let go of this world' && (await draft(q)).id === half.id, await acts(q));
+    check('Cancel keeps it as it was', (await acts(q)).join() === 'Cancel,Let go of this world' && (await draft(q)).id === half.id && (await text(q, '.save-sign p')) === GONE && (await shown(q, '.save-stands')), [await acts(q), await text(q, '.save-dialog')]);
     await next(q, '.save-let-go');
     await next(q, '.save-let-go-yes');
     await until(q, (i) => window.__mapper.draft && window.__mapper.draft.id !== i, half.id);
@@ -1523,6 +1541,51 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     check('and it is saved in another world', saved && c.keel.rows(wid, 'map').length === 1 && c.keel.rows(wid, 'pin').length === 3 && c.keel.rows(wid, 'character').map((r) => r.name).join() === 'Dee', [saved, await text(q, '.save-dialog')]);
     check('tied: no console errors', w.errors.length + c.errors.length === 0, [...w.errors, ...c.errors].slice(0, 2));
     await c.ctx.close();
+
+    // Tied by what stands on it alone, nothing sent: three elements of a public world, and one of a private world, whose name this page does not hold.
+    for (const how of ['public', 'private']) {
+      const t = await session(DESK, { change: (spec) => {
+        const team = spec.worlds.find((x) => x.id === TEAM);
+        team.public = how === 'public';
+        if (how === 'public') team.rows.character.push({ id: id(61), name: 'Fay' }, { id: id(62), name: 'Gus' });
+      } }, 'co');
+      const p = t.page;
+      await p.goto(`${PROD}/`);
+      await signIn(p, '.signin');
+      await p.click(`.world-card[data-world="${TEAM}"] a`);
+      await p.click('.new-map-open');
+      await next(p, '.new-map-picture');
+      await p.waitForSelector('.drop-frame');
+      await file(p, 'drop', PNG, 'Of others.png');
+      await drawn(p);
+      await until(p, () => document.querySelectorAll('.board-row').length > 0);
+      for (const [name, x] of how === 'public' ? [['Dee', 300], ['Fay', 600], ['Gus', 800]] : [['Dee', 300]]) {
+        await p.locator('.board-row', { hasText: name }).click();
+        await press(p, x, 500);
+        await settle();
+        await p.keyboard.press('Escape');
+      }
+      await kept(p);
+      delete t.keel.worlds.get(TEAM).members.co;
+      await p.reload();
+      await drawn(p);
+      await openPanel(p);
+      await signIn(p);
+      await drawn(p);
+      await until(p, () => !!document.querySelector('.save-let-go'));
+      await next(p, '.save-let-go');
+      const q3 = await text(p, '.save-let-go-q');
+      check(`let go of a ${how} world with nothing sent: ${how === 'public' ? 'the first is named and the rest counted' : 'an element whose name is not here is said by its type'}`, q3 === (how === 'public' ? 'Let go of Teamhold? The map stays in this browser and can go to another world. Dee and 2 others become sketch elements.' : 'Let go of this world? The map stays in this browser and can go to another world. The Character becomes a sketch element.'), q3);
+      await shotWide(p, how === 'public' ? 'let-go-asked-three' : 'let-go-asked-no-name');
+      const tiedId = (await draft(p)).id;
+      await next(p, '.save-let-go-yes');
+      await until(p, (i) => window.__mapper.draft && window.__mapper.draft.id !== i, tiedId);
+      await kept(p);
+      const names = (await draft(p)).sketches.map((s) => s.name).sort().join();
+      check(`and so it goes on, ${how === 'public' ? 'each by its name' : 'with no name of the private world in the browser'}`, how === 'public' ? names === 'Dee,Fay,Gus' : names === 'Character' && !/Dee|Teamhold/.test(await keepsHere(p)), names);
+      check(`let go, ${how}: no console errors`, t.errors.length === 0, t.errors.slice(0, 2));
+      await t.ctx.close();
+    }
   });
 
   // silent. Save in a tab that does not know yet that another has changed the map, its worlds still to be read.
@@ -1587,16 +1650,17 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
 
   // nostore. A browser that keeps nothing: what is said, a key used, a held key, and the question before the map goes.
   await part('nostore', async () => {
-    const w = await session();
-    const { page } = w;
-    await w.ctx.addInitScript(() => {
+    const keepsNothing = () => {
       const put = IDBObjectStore.prototype.put;
       IDBObjectStore.prototype.put = function (...a) {
         const r = put.apply(this, a);
-        this.transaction.abort();
+        if (!window.takes) this.transaction.abort();
         return r;
       };
-    });
+    };
+    const w = await session();
+    const { page } = w;
+    await w.ctx.addInitScript(keepsNothing);
     await newFromHome(w, 'Nowhere.png');
     await furnish(page);
     const was = await draft(page);
@@ -1604,14 +1668,66 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     check('the bar says that it is in this tab alone', (await text(page, '.draft-where')) === 'Only in this tab', await text(page, '.draft-where'));
     await openPanel(page);
     const claims = async () => /(stays|is|kept|only) (still )?in this browser|on this computer/i.test((await text(page, 'body')) ?? '');
-    check('so does the panel, before Save, and nothing says that the browser has it', (await text(page, '.save-tab')) === TAB && !(await claims()), await text(page, '.save-dialog'));
-    await shot(page, 'desk-1689-only-in-this-tab');
+    const says = await panelSays(page);
+    check('so does the panel, once and first, with the key that saves it from here open under it, and nothing says that the browser has it', says.startsWith('Save to my world|This map is only in this tab. A world key saves it from here.|World key|Show|Save with this key|') && !(await shown(page, '.save-tab')) && (await shown(page, '#world-key')) && !(await claims()), says);
+    check('signing in stands under it as a link that says what it costs', says.endsWith('|Sign in instead.|That leaves this page, and this map is lost.|Cancel') && (await page.evaluate(() => {
+      const c = getComputedStyle(document.querySelector('.signin-instead'));
+      return [c.textDecorationLine, c.backgroundColor, c.borderTopWidth].join('|');
+    })) === 'underline|rgba(0, 0, 0, 0)|0px', says);
+    await shotWide(page, 'only-in-this-tab');
     let asked = 0;
     await page.exposeFunction('sawLeave', () => void asked++);
-    await page.evaluate(() => new MutationObserver((l) => l.some((m) => [...m.addedNodes].some((n) => n.classList?.contains('leave-dialog'))) && window.sawLeave()).observe(document.body, { childList: true }));
-    await useKey(page);
+    await page.evaluate(() => {
+      window.neverLeft = true;
+      new MutationObserver((l) => l.some((m) => [...m.addedNodes].some((n) => n.classList?.contains('leave-dialog'))) && window.sawLeave()).observe(document.body, { childList: true });
+    });
+    // The red press, whatever the key's answer is: found by its fill, never by its name.
+    const marked = () => page.evaluate(() => {
+      const fill = getComputedStyle(document.querySelector('.save-map')).backgroundColor;
+      document.querySelectorAll('.is-red').forEach((b) => b.classList.remove('is-red'));
+      const red = [...document.querySelectorAll('.save-dialog button')].filter((b) => b.offsetParent && getComputedStyle(b).backgroundColor === fill);
+      red.forEach((b) => b.classList.add('is-red'));
+      return red.map((b) => b.textContent).join();
+    });
+    const here = page.url();
+    const stays = async () => {
+      const d = await draft(page).catch(() => null);
+      return asked === 0 && page.url() === here && (await page.evaluate(() => window.neverLeft === true).catch(() => false)) && d?.id === was.id && d.sketches.length === was.sketches.length && d.zones.length === was.zones.length && (await shown(page, '.save-dialog')) && !w.reqs.some((r) => /\/signin\/authorize/.test(r.url));
+    };
+    const redWith = async (key, said) => {
+      if (await shown(page, '#world-key')) await page.fill('#world-key', key);
+      const red = await marked();
+      await next(page, '.is-red');
+      await until(page, (s) => new RegExp(s).test(document.querySelector('.save-dialog')?.innerText ?? ''), said, 8000);
+      return [red, await stays(), (await text(page, '.save-sign .error')) ?? ''];
+    };
+    const answers = [];
+    for (const [what, key, said] of [['none', '', 'does not look like a world key'], ['no key at all', 'open sesame', 'does not look like a world key'], ['a wrong one', 'ow_w_nobody0000000000000000000000099', 'did not take this key'], ['one that only reads', READ_KEY, 'This key only reads']]) {
+      const [red, ok, line] = await redWith(key, said);
+      answers.push([what, red === 'Save with this key' && ok && new RegExp(said).test(line), red, line]);
+      if (!ok) break;
+    }
+    if (answers.every((a) => a[1])) {
+      w.keel.fault({ on: (e) => e.m === 'GET' && e.path === '/world/', then: 'drop' });
+      const [red, ok, line] = await redWith(KEY, 'OnlyWorlds|connection|reach');
+      answers.push(['one with no answer', red === 'Save with this key' && ok && !!line, red, line]);
+    }
+    check('the red press takes the key and never leaves the page: the map is there after every refusal', answers.length === 5 && answers.every((a) => a[1]), answers);
+    await page.fill('#world-key', KEY);
+    await next(page, '.open-key');
+    await page.waitForSelector('#world-pin', { state: 'visible' });
+    const pinRed = await marked();
+    await shotWide(page, 'only-in-this-tab-pin');
+    await page.fill('#world-pin', '9999');
+    await next(page, '.open-pin');
+    await until(page, () => /PIN/.test(document.querySelector('.save-sign .error')?.textContent ?? ''));
+    check('with its PIN asked one press is red, and a wrong PIN leaves the page as little', pinRed === 'Open the world' && !!(await text(page, '.save-sign .error')) && (await stays()), [pinRed, await text(page, '.save-dialog')]);
+    await page.fill('#world-pin', PIN);
+    await next(page, '.open-pin');
+    await page.waitForSelector('.save-sign', { state: 'hidden' });
     await until(page, () => !!document.querySelector('.save-go'));
-    check('a key typed here raises no question about the map: nothing is left', asked === 0, asked);
+    check('a key taken here raises no question about the map: nothing is left, and Save is the red press', (await stays()) && (await marked()) === 'Save', [asked, await marked()]);
+    check('the panel says still that the map is in this tab alone', (await text(page, '.save-tab')) === TAB && !(await claims()), await text(page, '.save-dialog'));
     // Held, the key that pressed Save answers nothing that comes of it.
     await sleep(520);
     await page.focus('.save-go');
@@ -1648,6 +1764,36 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     check('and Go on saves it', (await inWorld(page)) && w.keel.rows(SIK, 'map').some((m) => m.id === was.id) && world(w.keel, was.id).pins.length === 3, await text(page, '.save-dialog'));
     check('nostore: no console errors', w.errors.length === 0, w.errors.slice(0, 2));
     await w.ctx.close();
+
+    // The browser takes the map after all while the panel stands open: signing in loses nothing now, and comes first again.
+    const s = await session();
+    await s.ctx.addInitScript(keepsNothing);
+    await newFromHome(s, 'Taken.png');
+    await sketch(s.page, 'One', 300, 300);
+    await openPanel(s.page);
+    await s.page.evaluate(() => ((window.takes = true), document.querySelector('.board-retry').click()));
+    const turned = await until(s.page, () => !!document.querySelector('.save-signin .signin'), null, 5000);
+    check('the browser has it after all: the panel turns with it, the way in it was not', turned && /^Sign in to save this map .* It stays in this browser meanwhile\.$/.test((await text(s.page, '.save-sign p')) ?? '') && (await strongIn(s.page)) === 'Sign in with OnlyWorlds', await text(s.page, '.save-dialog'));
+    await s.page.click('.save-cancel');
+    // The link: asked once, Stay keeps the map and the panel, and Leave does what it said.
+    await newFromHome(s, 'Lost.png');
+    await sketch(s.page, 'One', 300, 300);
+    await openPanel(s.page);
+    const mine = (await draft(s.page)).id;
+    await next(s.page, '.signin-instead');
+    await s.page.waitForSelector('.leave-dialog');
+    const words = await text(s.page, '#leave-words');
+    await s.page.click('.leave-stay');
+    await sleep(300);
+    check('Sign in instead asks, and Stay keeps the map and its panel', words === 'This map is only in this tab: it goes when you leave this page.' && (await draft(s.page))?.id === mine && (await shown(s.page, '.save-dialog #world-key')) && !s.reqs.some((r) => /\/signin\/authorize/.test(r.url)), words);
+    await next(s.page, '.signin-instead');
+    await s.page.waitForSelector('.leave-dialog');
+    await s.page.click('.leave-go');
+    const back = await until(s.page, () => window.__mapper?.signedIn === true, null, 20_000);
+    await sleep(300);
+    check('and Leave signs in, asked once, with the map gone as it said', back && !(await draft(s.page)) && /This map is not in this browser/.test((await text(s.page, 'main')) ?? ''), await text(s.page, 'main'));
+    check('nostore, the link: no console errors', s.errors.length === 0, s.errors.slice(0, 2));
+    await s.ctx.close();
   });
 
   // two. Sketch elements waiting in one world, and a map of another opened, and saved.

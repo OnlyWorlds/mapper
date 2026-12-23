@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { addPin, addSketch, addZone, newDraft, setSketchType, summaryOf, type Draft } from './draft';
 import { STORE_WORDS } from '../net/drafts';
 import * as WORDS from './draft-words';
-import { barWords, changedWords, deleteHereAsk, draftLeaveWords, gaveUpWords, giveUpWords, LAST_CHANGE_LINE, leftAsTheyAre, letGoAsk, mayBeMade, nameOfFile, ofWorldWords, onItWords, reopenAsk, signInToSave, standsWords, stepWords, willWriteWords } from './draft-words';
+import { barWords, changedWords, deleteHereAsk, draftLeaveWords, gaveUpWords, giveUpWords, LAST_CHANGE_LINE, leftAsTheyAre, letGoAsk, letGoHint, mayBeMade, nameOfFile, NOT_YOURS, ofWorldWords, onItWords, reopenAsk, SIGN_IN_LOSES, SIGN_IN_TO_SAVE, standsWords, stepWords, TAB_KEY_LINE, willWriteWords } from './draft-words';
 
 const world = { id: '0195e000-0000-7000-8000-000000000001', name: 'Sikelia', private: false };
 const ADA = '0195e000-0000-7000-8000-000000000003';
@@ -57,8 +57,8 @@ describe('the words of a map in this browser', () => {
   it('say of a map the browser keeps nothing of that it is in this tab, and nowhere that it is kept', () => {
     const d = start();
     expect(barWords(d, true)).toBe('Only in this tab');
-    for (const s of [signInToSave(true), giveUpWords(d, true), gaveUpWords(d, null, true), letGoAsk(d, true)]) expect(s).not.toMatch(/this browser|stays in this b/);
-    for (const s of [signInToSave(false), giveUpWords(d), gaveUpWords(d, null), letGoAsk(d)]) expect(s).toMatch(/in this browser/);
+    for (const s of [TAB_KEY_LINE, SIGN_IN_LOSES, giveUpWords(d, true), gaveUpWords(d, null, true), letGoAsk(d, true)]) expect(s).not.toMatch(/this browser|stays in this b/);
+    for (const s of [SIGN_IN_TO_SAVE, giveUpWords(d), gaveUpWords(d, null), letGoAsk(d)]) expect(s).toMatch(/in this browser/);
   });
 
   it('promise nowhere that a map is kept on a computer', () => {
@@ -74,11 +74,26 @@ describe('the words of a map in this browser', () => {
     expect(reopenAsk({ drawing: null, lost: [], typed: true })).toBe('The other tab does not have what you did here: what you were typing. Opening the map again drops it.');
   });
 
-  it('say before a world is let go what may stay there, and what the map loses', () => {
+  it('say before a world is let go what is kept, then what stays there, then what the map loses', () => {
     const d = full();
-    expect(letGoAsk(start())).toBe('Let go of Sikelia? The map stays in this browser, free for another world.');
-    expect(letGoAsk({ ...d, save: { world: world.id, picture: { sent: true, url: null }, sent: {} } })).toBe('Let go of Sikelia? What was sent of this map may still be in Sikelia, and it cannot be taken out from here. The element of that world on it becomes a sketch element. The map stays in this browser, free for another world.');
-    expect(letGoAsk({ ...d, world: { ...world, private: true } })).toMatch(/ on it becomes a sketch element, named by type alone\. /);
+    expect(letGoAsk(start())).toBe('Let go of Sikelia? The map stays in this browser and can go to another world.');
+    const save = { world: world.id, picture: { sent: true, url: null }, sent: {} };
+    expect(letGoAsk({ ...d, save })).toBe('Let go of Sikelia? The map stays in this browser and can go to another world. What was already sent stays in Sikelia and can’t be taken out from here. Ada becomes a sketch element.');
+    const long = 'The Long Reach of the Quiet Sea, before the flood';
+    expect(letGoAsk({ ...start({ ...world, name: long }), save })).toBe(`Let go of ${long}? The map stays in this browser and can go to another world. What was already sent stays in this world and can’t be taken out from here.`);
+    expect([letGoHint(d), letGoHint(start({ ...world, name: long }))]).toEqual(['Can’t get back in? Let go of Sikelia, and the map can go to another world.', 'Can’t get back in? Let go of this world, and the map can go to another world.']);
+  });
+
+  it('name an element while the page holds its name, and else say its type; the rest are counted', () => {
+    const said = (...on: [type: string, name: string | null][]) => letGoAsk(on.reduce((d, [type, name], i) => addPin(d, { id: ADA.slice(0, -1) + i, type, name }, 1, 1).draft, start({ ...world, private: true }))).split('another world. ')[1];
+    expect(said(['character', 'Ada'])).toBe('Ada becomes a sketch element.');
+    expect(said(['character', 'Ada'], ['location', 'Coast'])).toBe('Ada and 1 other become sketch elements.');
+    expect(said(['character', 'Ada'], ['location', 'Coast'], ['event', null])).toBe('Ada and 2 others become sketch elements.');
+    expect(said(['character', null])).toBe('The Character becomes a sketch element.');
+    expect(said(['character', null], ['location', null], ['location', null])).toBe('The Character and 2 others become sketch elements.');
+    expect(said(['character', null], ['location', 'Coast'])).toBe('Coast and 1 other become sketch elements.');
+    const unknown = { ...start({ ...world, name: null as never, private: true }) };
+    expect([letGoAsk(unknown), letGoHint(unknown), NOT_YOURS(null)]).toEqual(['Let go of this world? The map stays in this browser and can go to another world.', 'Can’t get back in? Let go of this world, and the map can go to another world.', 'This map belongs to a world you can’t save in now. Sign in as its owner or a co-builder, or use its key.']);
   });
 
   it('name a new world that may have been made under another name', () => {

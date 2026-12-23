@@ -48,7 +48,7 @@ import { SavePanel } from './ui/save-panel';
 import { newDraft, unnamed, type DraftWorld } from './core/draft';
 import { draftReading, draftSlice, heldUrl } from './core/draft-scene';
 import { apart, freed } from './core/draft-free';
-import { barWords, DELETE_COPY, deleteHereAsk, draftLeaveWords, FIRST_PICTURE_LINE, HAS_PICTURE_LINE, reopenAsk, FROM_PICTURE, FROM_PICTURE_HINT, leftAsTheyAre, LOOK_HERE_LINE, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_HERE_LINE, ofWorldWords, onItWords, OPEN_AGAIN, OPEN_THERE, SAVE_TO_WORLD, savedInWords, signInToName, SIGN_IN_FOR_LIST } from './core/draft-words';
+import { barWords, DELETE_COPY, deleteHereAsk, draftLeaveWords, FIRST_PICTURE_LINE, HAS_PICTURE_LINE, reopenAsk, FROM_PICTURE, FROM_PICTURE_HINT, leftAsTheyAre, LOOK_HERE_LINE, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_HERE_LINE, ofWorldWords, onItWords, OPEN_AGAIN, OPEN_THERE, SAVE_TO_WORLD, savedInWords, signInToName, SIGN_IN_FOR_LIST, SIGN_IN_INSTEAD, SIGN_IN_LOSES } from './core/draft-words';
 import { summaryOf } from './core/draft';
 import { unsavedDrawingWords } from './core/zone-words';
 import { DraftStore } from './net/drafts';
@@ -715,9 +715,9 @@ export class App {
   }
 
   /** Sign in with OnlyWorlds, offered only on the registered origin and only when signed out. */
-  private signInButton(said: HTMLElement, resume = () => resumeFrom(location.pathname, location.search)): HTMLElement | null {
+  private signInButton(said: HTMLElement, resume = () => resumeFrom(location.pathname, location.search), words = 'Sign in with OnlyWorlds', attrs: Record<string, string> = { class: 'signin' }): HTMLElement | null {
     if (this.session || !canSignIn()) return null;
-    return button('Sign in with OnlyWorlds', async () => {
+    return button(words, async () => {
       // Signing in leaves the page: a board with anything unconfirmed is asked first.
       if (!(await this.askLeave())) return;
       said.hidden = false;
@@ -728,7 +728,7 @@ export class App {
         this.leaveAnswered = false;
         if (this.draftPage) this.draftPage.left = false;
       });
-    }, { class: 'signin' });
+    }, attrs);
   }
 
   private accountRow(id: string): OwAccountWorld | null {
@@ -1217,7 +1217,7 @@ export class App {
    * for no autocomplete, which is the answer to the browser's offer to save it: without a submitted
    * form the offer is rarely made, and a key a person chose to save is the smaller harm.
    */
-  private keyForm(addressWorld: string | null, onKey: (() => void) | null = null): HTMLElement {
+  private keyForm(addressWorld: string | null, onKey: (() => void) | null = null, press = 'Open with this key'): HTMLElement {
     const input = h('input', { id: 'world-key', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true', placeholder: 'ow_r_… or ow_w_…' });
     const msg = h('p', { class: 'error', role: 'alert' });
     msg.hidden = true;
@@ -1230,7 +1230,7 @@ export class App {
       show.textContent = shown ? 'Hide' : 'Show';
       show.setAttribute('aria-pressed', String(shown));
     }, { class: 'show-key', 'aria-pressed': 'false', 'aria-controls': 'world-key' });
-    const open = h('button', { type: 'button', class: 'open-key' }, 'Open with this key');
+    const open = h('button', { type: 'button', class: 'open-key' }, press);
     // The PIN, shown once `/me` says the pasted write key may place pins.
     const pinInput = h('input', { id: 'world-pin', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true' });
     const pinLabel = h('label', { for: 'world-pin', id: 'world-pin-label' }, PIN_OWNER_LABEL);
@@ -1827,12 +1827,14 @@ export class App {
         const b = at.board;
         return { client: b.client, checkPin: (typed) => b.checkPin(typed) };
       },
-      signIn: () => {
+      signIn: (loses) => {
         const said = h('p', { class: 'said', role: 'status', hidden: true });
-        const b = this.signInButton(said, () => `/?draft=${id}&save=1`);
+        const back = () => `/?draft=${id}&save=1`;
+        const instead = loses ? this.signInButton(said, back, SIGN_IN_INSTEAD, { class: 'signin-instead', 'aria-describedby': 'sign-in-loses' }) : null;
+        const b = instead ? h('p', {}, instead, ' ', h('span', { id: 'sign-in-loses' }, SIGN_IN_LOSES)) : this.signInButton(said, back);
         return h('div', { class: 'save-signin' }, b ?? (this.session ? null : h('p', { class: 'note' }, 'Sign-in works on ', h('a', { href: 'https://maps.onlyworlds.com' }, 'maps.onlyworlds.com'), '.')), said);
       },
-      keyForm: (wid, done) => this.keyForm(wid, done),
+      keyForm: (wid, done, press) => this.keyForm(wid, done, press),
       saved: (got) => this.draftSaved(board, got, gen),
       openAgain: () => void this.reopen(),
       worldsTried: () => (this.maker && this.maker.token === this.session?.token ? this.maker.maker.open : []),

@@ -654,6 +654,13 @@ a.back-to { color: var(--text); text-decoration: none; }
 .save-give:empty { display: none; }
 .save-give { margin-top: 0.9rem; padding-top: 0.6rem; border-top: 1px solid var(--border); }
 .save-key { margin-top: 0.6rem; }
+/* A map that is in this tab alone: the key's press is the strong one (its PIN's, while that is asked), and signing in, which loses the map, is a link. */
+.save-key-first .key-form { margin: 0.7rem 0; }
+.save-key-first .open-key:not(:disabled), .save-key-first .open-pin { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+.save-key-first .open-key:disabled { opacity: 0.5; cursor: default; }
+@media (hover: hover) { .save-key-first .open-key:not(:disabled):hover, .save-key-first .open-pin:hover { border-color: var(--text); } }
+.signin-instead { min-height: 0; padding: 0; border: 0; background: none; color: var(--hover); text-decoration: underline; text-underline-offset: 3px; }
+@media (hover: hover) { .signin-instead:hover { color: var(--link-hover); } }
 
 /* Signed out, the sort stands on the line of the one heading it sorts. */
 .home-section.demos:has(> .sort) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 1rem; }
