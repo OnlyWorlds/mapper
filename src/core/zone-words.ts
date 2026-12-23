@@ -27,7 +27,7 @@ export const CLOSE_LINE = 'Press the first point to finish.';
 export const LINE_END_LINE = 'Press Finish at the end of the line.';
 export const SHAPING_LINE = 'Drag a point to move it, or a small one to add a point.';
 /** Said in its place once a key is used. */
-export const SHAPING_KEYS_LINE = '[ and ] choose a point, the arrows move it (Shift: farther), Delete removes it, Enter is Done.';
+export const SHAPING_KEYS_LINE = '[ and ] choose a point, the arrows move it, Delete removes it, Enter is Done.';
 export const TOO_SMALL_LINE = 'Zoom in to draw this small.';
 export const NOT_SAVED_YET = 'not saved yet';
 

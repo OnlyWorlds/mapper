@@ -1691,9 +1691,13 @@ export class MapView implements ModeHost {
     };
     on(this.root, 'click', onCard, { capture: true });
     // Where the guard of the whole page lets such a press go, it is read here all the same.
-    readMapSeconds((e) => {
-      if (e.type === 'click') return onCard(e);
-      this.maySecond = this.double.down(e.clientX, e.clientY, performance.now());
+    readMapSeconds((e, ended) => {
+      const now = performance.now();
+      if (!ended) this.maySecond = this.double.down(e.clientX, e.clientY, now);
+      else {
+        const second = this.double.second(e.clientX, e.clientY, now);
+        if (second) this.enter(second, e.clientX, e.clientY);
+      }
     });
     this.disposers.push(() => readMapSeconds(null));
     // The keyboard moved by the person (a press anywhere, a focus they move) drops the pending focus

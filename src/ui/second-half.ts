@@ -26,9 +26,12 @@ function around(x: number, y: number): Set<Element> {
   return out;
 }
 
-/** The open map's own reading of a second press that fell on what its first press brought (a Location's double press still goes in). */
-let ofMap: ((e: MouseEvent) => void) | null = null;
-export function readMapSeconds(fn: ((e: MouseEvent) => void) | null): void {
+/**
+ * The open map's own reading of a second press that fell on what its first press brought (a Location's double
+ * press still goes in): as it goes down, and as it ends. Never by its click: a finger's has none once it is let go.
+ */
+let ofMap: ((e: PointerEvent, ended: boolean) => void) | null = null;
+export function readMapSeconds(fn: ((e: PointerEvent, ended: boolean) => void) | null): void {
   ofMap = fn;
 }
 
@@ -39,7 +42,6 @@ export function guardSecondHalves(): void {
   /** The press now down, or last down, began on the map. */
   let onMap = false;
   const drop = (e: Event) => {
-    if (onMap && (e.type === 'pointerdown' || e.type === 'click')) ofMap?.(e as MouseEvent);
     e.preventDefault();
     e.stopImmediatePropagation();
   };
@@ -47,13 +49,18 @@ export function guardSecondHalves(): void {
     const on = pressedOn(e);
     const now = performance.now();
     astray = guard.astray(on, e.clientX, e.clientY, now);
-    if (astray) return drop(e);
+    if (astray) {
+      if (onMap) ofMap?.(e, false);
+      return drop(e);
+    }
     onMap = on instanceof HTMLCanvasElement;
     if (onMap) guard.pressed(on, e.clientX, e.clientY, now, around(e.clientX, e.clientY));
   }, true);
   // A press on the map does what it does as it ends, and its double press is counted from there.
   window.addEventListener('pointerup', (e) => {
-    if (onMap && !astray) guard.ended(e.clientX, e.clientY, performance.now());
+    if (!onMap) return;
+    if (astray) ofMap?.(e, true);
+    else guard.ended(e.clientX, e.clientY, performance.now());
   }, true);
   // A slider, a swatch or a field answers these, not the click.
   for (const type of ['mousedown', 'mouseup', 'touchstart', 'touchend', 'dblclick']) {
