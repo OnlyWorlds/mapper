@@ -41,7 +41,7 @@ import { initial, worldCard, type WorldCardParts } from './ui/home';
 import { LayoutFailure, layOutOffPage } from './ui/layout-worker';
 import { MapView, type MapStatus } from './ui/mapview';
 import { BoardPanel } from './ui/board';
-import { forgetKept, keptOn } from './ui/zones';
+import { forgetKept, keptLine, keptOn } from './ui/zones';
 
 /** The home's name on a back control: what the home is, a page of worlds. */
 const ALL_WORLDS = 'All worlds';
@@ -1336,9 +1336,9 @@ export class App {
     };
   }
 
-  /** The sketches dropped when the person no longer builds this world: said once, on its page. */
+  /** The sketches dropped when the person no longer builds this world, said once on its page; else what is kept unsaved for one of its maps. */
   private droppedNote(ws: WorldState): HTMLElement | null {
-    const d = ws.dropped;
+    const d = ws.dropped ?? (ws.board ? keptLine(ws.board, (id) => mapName(ws.store.get(id))) : null);
     ws.dropped = null;
     return d ? h('p', { class: 'note sketches-dropped' }, d) : null;
   }

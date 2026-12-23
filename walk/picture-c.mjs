@@ -878,15 +878,23 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
         await page.click('.discard-yes').catch(() => wrong.push(`${how}: no Discard`));
         await sleep(100);
         if ((await tool(page)) || (await text(page, '.zone-card h2')) !== 'The Fen') wrong.push(`${how}: not back on its card`);
+        // A change taken back is none.
+        await sleep(500);
+        await page.click('.zone-reshape');
+        await dragMap(page, [430, 540], [380, 500]);
+        await page.keyboard.press('Control+z');
+        await leave();
+        await sleep(100);
+        if ((await asked(page)) || (await tool(page))) wrong.push(`${how}: asked after the change was undone`);
         await page.keyboard.press('Escape');
       }
       if (writes(keel).length) wrong.push('something was written');
       check('Escape and Cancel ask before changes to an outline are dropped, and only then', wrong.length === 0, wrong.join(' | '));
       await ctx.close();
     }
-    const slowNo = (keel) => keel.fault({ on: (r) => r.path === '/bulk/', then: { ...NO(400, 'validation_error'), delayMs: 5200 } });
-    const closed = async (page, keel, name) => {
-      slowNo(keel);
+    const slowNo = (keel, delayMs) => keel.fault({ on: (r) => r.path === '/bulk/', then: { ...NO(400, 'validation_error'), delayMs } });
+    const closed = async (page, keel, name, delayMs = 5200) => {
+      slowNo(keel, delayMs);
       await begin(page);
       for (const q of QUAD) await click(page, ...q);
       await page.keyboard.press('Enter');
@@ -922,7 +930,8 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       // Somebody typing on a card, or drawing the next one, is not interrupted.
       const { keel, ctx, page } = await session(OWNER, LAPTOP);
       await openMap(page, ISLE, 'The Low Isles');
-      await closed(page, keel, 'Thornmere');
+      // The refusal comes late enough that a slow browser is typing by then.
+      await closed(page, keel, 'Thornmere', 9000);
       await openCard(page, 440, 550);
       await page.click('.zf-name');
       await page.keyboard.type('X');
@@ -934,7 +943,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       await page.click('.zone-discard').catch(() => {});
       await page.click('.discard-yes').catch(() => {});
       await idle(page);
-      await closed(page, keel, 'Thornmere');
+      await closed(page, keel, 'Thornmere', 9000);
       await begin(page);
       for (const [x, y] of QUAD.slice(0, 2)) await click(page, x + 300, y);
       await until(page, () => /was not saved/.test(document.querySelector('.board-status')?.textContent ?? ''));
@@ -975,7 +984,13 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       await page.keyboard.press('Enter');
       await idle(page);
       const saved = await asks();
-      check('a name typed on a card and not left is asked about before a reload, and only then', !still && !inIt && typed && !same && !saved && zoneNamed(keel, 'The Fens') !== null, JSON.stringify([still, inIt, typed, same, saved]));
+      await page.click('.zf-kind');
+      await page.keyboard.type('Marsh');
+      const kind = await asks();
+      await page.keyboard.press('Escape');
+      await page.click('.zf-name');
+      await page.keyboard.press('End');
+      check('a name or a kind typed on a card and not left is asked about before a reload, and only then', kind && !(await asks()) && !still && !inIt && typed && !same && !saved && zoneNamed(keel, 'The Fens') !== null, JSON.stringify([still, inIt, typed, same, saved]));
       await page.keyboard.type(' two');
       await page.evaluate(() => history.back());
       await page.waitForSelector('.world-page .map-row');

@@ -471,6 +471,37 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
       await ctx.close();
     }
     {
+      // The map left before that answer: the world's page says it, and the map still has it.
+      const { keel, ctx, page } = await session({ account: 'co' });
+      await signInTo(page, TEAM_W);
+      keel.fault({ ...NO_PIN, then: { ...NO_PIN.then, delayMs: 3000 } });
+      const points = await draw(page);
+      await page.click('button.back');
+      const told = await until(page, () => /^The region you drew is not saved: your OnlyWorlds account has no PIN\. Open Harbour plan to try again\.$/m.test(document.querySelector('.world-page')?.innerText ?? ''));
+      await page.click('.map-row');
+      const back = await drew(page);
+      check(L('the map left before that answer: the world’s page says it is not saved, and the map still has it'), told && back && JSON.stringify((await tool(page)).points) === JSON.stringify(points), JSON.stringify([told, back]));
+      await ctx.close();
+    }
+    {
+      // Another act turns the tools off while a region is being drawn: the drawing goes on, and can be named and tried.
+      const { keel, ctx, page } = await session({ account: 'co' });
+      await signInTo(page, TEAM_W);
+      keel.fault({ ...NO_PIN, then: { ...NO_PIN.then, delayMs: 3000 } });
+      await page.waitForSelector('.board-row', { timeout: 10_000 });
+      await place(page, 'Ada', 500, 500);
+      await page.click('.draw-press');
+      await page.click('.draw-row[data-shape="polygon"]');
+      for (const [x, y] of [[600, 600], [1000, 620]]) await press(page, x, y);
+      await sleep(3500);
+      const two = (await tool(page))?.points.length;
+      await press(page, 1020, 1000);
+      await page.keyboard.press('Enter');
+      const k = (await tool(page))?.k;
+      check(L('a Pin that turns the tools off leaves the region being drawn in hand'), two === 2 && k === 'naming', JSON.stringify([two, k]));
+      await ctx.close();
+    }
+    {
       const fen = sid(900);
       const at = [[600, 600], [1000, 600], [1000, 1000], [600, 1000]];
       const { keel, ctx, page, errors } = await session({ account: 'co', rows: { [TEAM_W]: { zone: [{ id: fen, name: 'The Fen', shape: 'polygon' }], marker: at.map(([x, y], i) => ({ id: sid(901 + i), name: '', map: PLAN[TEAM_W], zone: fen, x, y, order: i })) } } });

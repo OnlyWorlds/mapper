@@ -86,6 +86,14 @@ export function noPinLine(what: 'drawing' | 'outline', shape: Shape, name: strin
   return `${is} not saved: your OnlyWorlds account has no PIN. Set one on onlyworlds.com, then press ${press} again. ${stays} here meanwhile.`;
 }
 
+/** Said on the world's page of what was refused after its map was left, or null. */
+export function keptLine(board: Board, mapName: (id: string) => string): string | null {
+  const x = kept.get(board)?.[0];
+  if (!x) return null;
+  const is = x.s.k === 'naming' ? `The ${nounOf(x.s.o.shape)} you drew is` : `Your changes to the outline${x.s.look.name ? ` of ${x.s.look.name}` : ''} are`;
+  return `${is} not saved${board.off ? ': your OnlyWorlds account has no PIN' : ''}. Open ${mapName(x.map)} to try again.`;
+}
+
 /** Dropping a changed outline asks once too. */
 export function dropChangesAsk(name: string | null): string {
   return `Discard your changes to the outline${name ? ` of ${name}` : ''}?`;
