@@ -502,6 +502,30 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
       await ctx.close();
     }
     {
+      // The first try for a key is lost on the way, the next one refused for want of a PIN.
+      const { keel, ctx, page } = await session({ account: 'co' });
+      await signInTo(page, TEAM_W);
+      for (let i = 0; i < 3; i++) keel.fault({ ...NO_PIN, then: 'drop' });
+      const points = await draw(page);
+      const waits = await until(page, () => !document.querySelector('.board-retry')?.hidden && !document.querySelector('.zone-add')?.disabled);
+      keel.fault(NO_PIN);
+      await sleep(500);
+      await page.click('.zone-add');
+      const back = await drew(page);
+      check(L('a key lost and then refused for want of a PIN leaves the form with its presses'), waits && back && JSON.stringify((await tool(page)).points) === JSON.stringify(points), `${waits} ${await said(page)}`);
+      if (back) {
+        await sleep(500);
+        await page.click('.zone-add');
+        await until(page, (t) => window.__mapper.board?.ask === t, PIN_PERSON_ASK);
+        await page.fill('#board-pin', CO_PIN);
+        await page.click('.board-bar .pin-save');
+        await settledPin(page);
+        await sleep(200);
+      }
+      check(L('and it is saved once, when a PIN is set'), zones(keel).map((z) => z.name).join() === 'Thornmere' && (await tool(page)) === null, JSON.stringify(zones(keel).length));
+      await ctx.close();
+    }
+    {
       const fen = sid(900);
       const at = [[600, 600], [1000, 600], [1000, 1000], [600, 1000]];
       const { keel, ctx, page, errors } = await session({ account: 'co', rows: { [TEAM_W]: { zone: [{ id: fen, name: 'The Fen', shape: 'polygon' }], marker: at.map(([x, y], i) => ({ id: sid(901 + i), name: '', map: PLAN[TEAM_W], zone: fen, x, y, order: i })) } } });
