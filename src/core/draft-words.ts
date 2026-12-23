@@ -40,8 +40,9 @@ export function onItWords(d: Pick<Draft, 'pins' | 'sketches' | 'zones'>): string
 }
 export const SAVE_TO_WORLD = 'Save to my world';
 export const MAP_NAME_LABEL = 'The map’s name';
+const rowsSent = (d: Draft): boolean => Object.values(d.save?.sent ?? {}).some((s) => isMapRow(s.type));
 /** In the bar: where the map is, before it is whole in its world. */
-export const barWords = (d: Draft): string => (d.save ? `Half saved in ${nameOr(d.world?.name)}` : ONLY_HERE);
+export const barWords = (d: Draft): string => (rowsSent(d) ? `Half saved in ${nameOr(d.world?.name)}` : ONLY_HERE);
 /** Rows of the map somebody else has changed in the world, which the save left so. */
 export const leftAsTheyAre = (n: number, world: string | null): string => `${n === 1 ? 'One thing on this map was' : `${n.toLocaleString('en-US')} things on this map were`} changed in ${nameOr(world)} meanwhile, and ${n === 1 ? 'is' : 'are'} left as ${n === 1 ? 'it is' : 'they are'} there.`;
 /** A placed element of a private world, whose name is never kept on the computer. */
@@ -78,8 +79,7 @@ export function willWriteWords(d: Draft): string {
 export function standsWords(d: Draft): string {
   const world = nameOr(d.world?.name);
   if (d.save?.done) return `The map is saved in ${world}.`;
-  const sent = Object.values(d.save?.sent ?? {});
-  if (sent.some((s) => isMapRow(s.type))) return `Part of this map may be in ${world} already. Save finishes it; Give up takes it out.`;
+  if (rowsSent(d)) return `Part of this map may be in ${world} already. Save finishes it; Give up takes it out.`;
   if (d.save?.picture.sent) return `Only the picture was sent. Nothing of the map is in ${world} yet.`;
   return `Nothing of this map is in ${world} yet.`;
 }

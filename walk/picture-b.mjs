@@ -1077,7 +1077,31 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     if (await page.locator('.leave-dialog').count()) await page.click('.leave-go');
     await until(page, () => window.__mapper.draft?.sketches.length === 2 && !window.__mapper.draft.notKept);
     check('Open it again shows it as the other tab has it', (await draft(page))?.sketches.map((k) => k.name).join() === 'One,Two', await draft(page));
+    // The other tab saves it whole; this one, behind it, claims nothing of where it is.
+    await openPanel(page);
+    await useKey(page);
+    await openPanel(other);
+    await useKey(other);
+    await until(other, () => !!document.querySelector('.save-go'));
+    await next(other, '.save-go');
+    await inWorld(other);
+    await next(page, '.save-go');
+    await panelRests(page);
+    check('saved by the other tab: said, with Open it again alone, and no word of what is in the world', /another tab/.test((await text(page, '.save-line')) ?? '') && (await acts(page)).join() === 'Open it again,Close' && !(await shown(page, '.save-stands')) && w.keel.rows(SIK, 'map').length === 2, [await text(page, '.save-dialog'), await acts(page)]);
     await other.close();
+
+    // The sign-in ends under an open map: the map stays, and Save asks for a way in again.
+    await newFromHome(w, 'Ends.png');
+    await sketch(page, 'One', 300, 300);
+    await openPanel(page);
+    await signIn(page);
+    await drawn(page);
+    await until(page, () => document.querySelectorAll('#save-world option').length > 2);
+    await page.selectOption('#save-world', SIK);
+    w.keel.endToken(w.token);
+    await next(page, '.save-go');
+    await panelRests(page);
+    check('the sign-in ended: the map stays as it is, and the panel asks to sign in again', (await draft(page))?.sketches.length === 1 && (await shown(page, '.save-signin .signin')) && /sign-in ended/i.test((await text(page, '.save-line')) ?? ''), await text(page, '.save-dialog'));
     check('away: no console errors', w.errors.length === 0, w.errors.slice(0, 2));
     await w.ctx.close();
   });

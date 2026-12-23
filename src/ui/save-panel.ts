@@ -274,7 +274,8 @@ export class SavePanel {
     this.line.hidden = !words;
     this.line.classList.toggle('failure', !!stop || this.listFailed || (!!this.said && !this.said.good));
     this.line.setAttribute('role', stop || this.said ? 'alert' : 'status');
-    const half = !!stop || !!this.draft.save;
+    // Behind another tab, this one does not know: that tab may have saved it whole.
+    const half = (!!stop || !!this.draft.save) && !this.behind();
     this.stands.textContent = half && !this.busy ? standsWords(this.draft) : '';
     this.stands.hidden = !this.stands.textContent;
     const ask = this.busy ? null : why === 'pin' ? { label: 'PIN', hint: null } : this.pinFor;
@@ -300,7 +301,7 @@ export class SavePanel {
     if (busy) return;
     const add = (b: HTMLElement) => this.acts.append(b, ' ');
     const why = stop?.s.why;
-    const again = why === 'elsewhere' && (stop!.s.words === STORE_WORDS.elsewhere || stop!.s.words === SAVED_ELSEWHERE_LINE);
+    const again = this.behind();
     if (again) add(button(OPEN_AGAIN, () => this.o.openAgain(), { class: 'save-open-again' }));
     else if (why === 'done') add(button('Open it in the world', () => this.o.openAgain(), { class: 'save-open-again' }));
     else if (this.listFailed) add(button('Try again', () => void this.readWorlds(), { class: 'retry' }));
@@ -314,6 +315,12 @@ export class SavePanel {
     add(button(stop ? 'Close' : 'Cancel', () => this.close(), { class: 'quiet save-cancel' }));
     if (!way || again || why === 'done' || !(stop || this.draft.save)) return;
     this.giveBox.append(h('p', { class: 'hint', id: 'give-up-words' }, giveUpWords(this.draft)), button(GIVE_UP, () => void this.press('give up'), { class: 'danger save-give-up', 'aria-describedby': 'give-up-words' }));
+  }
+
+  /** Stopped because another tab holds a later state of the map. */
+  private behind(): boolean {
+    const s = this.stop?.s;
+    return s?.why === 'elsewhere' && (s.words === STORE_WORDS.elsewhere || s.words === SAVED_ELSEWHERE_LINE);
   }
 
   /** The press that mends what a row was refused for, or shows what somebody changed. */
@@ -396,6 +403,8 @@ export class SavePanel {
 
   private async go(road: Road, unkept: boolean, typed: string, before: SavePanel['stop']): Promise<Saved | null> {
     const { board } = this.o;
+    // The sign-in ended while the panel stood open.
+    if (!this.hasWay()) throw new Error(`Your sign-in ended. Sign in again, then press ${road === 'save' ? 'Save' : GIVE_UP}.`);
     if (road === 'save' && !(await this.settleWorld(typed))) return null;
     if (road === 'save') board.typeRest('location');
     const { world } = this.draft;

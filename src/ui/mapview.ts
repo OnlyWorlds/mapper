@@ -888,6 +888,8 @@ export class MapView implements ModeHost {
     this.root.classList.add('board');
     this.boardBtn = button(ELEMENTS_TOGGLE, () => this.toggleBoardList(), { class: 'toggle board-toggle', 'aria-pressed': 'false', 'aria-controls': 'board-list' });
     this.els.tools.prepend(this.boardBtn);
+    // In no world, nothing on the map is linked to anything.
+    this.els.linesBtn.hidden = !!hooks.pressInstead;
     if (hooks.pressInstead) {
       this.boardBtn.before(hooks.pressInstead);
       this.boardBtn.hidden = true;
