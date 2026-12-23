@@ -272,7 +272,6 @@ export class Board {
       onRedo: (e) => {
         this.redo.push(e as RedoEntry);
       },
-      rereadPins: () => this.rereadPins?.(),
     });
   }
 

@@ -122,6 +122,15 @@ export class WorldStore {
     return s ? [...s].map((id) => this.rows.get(id)!) : [];
   }
 
+  /** The rows held that link to this id, in any field, each with its type. */
+  linkingTo(id: string): { type: string; row: Row }[] {
+    const out: { type: string; row: Row }[] = [];
+    for (const [rid, row] of this.rows) {
+      if (rid !== id && Object.values(row).some((v) => v === id || (Array.isArray(v) && v.includes(id)))) out.push({ type: this.type.get(rid)!, row });
+    }
+    return out;
+  }
+
   get size(): number {
     return this.rows.size;
   }

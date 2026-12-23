@@ -688,6 +688,12 @@ export class ZoneTools implements MapTool {
     if (!taken) return;
     rest(true, false);
     this.set(s);
+    // A batch may be held for minutes: after a moment the form can be closed, and the save goes on without it.
+    setTimeout(() => {
+      if (this.state !== s || !s.sent || !p.off.disabled) return;
+      p.off.disabled = false;
+      p.off.textContent = 'Close';
+    }, 4000);
   }
 
   /** Discard drops the drawing, after one question when it has more than three points. */

@@ -49,8 +49,6 @@ export interface ZoneHost {
   saved(): void;
   onUndo(e: UndoEntry): void;
   onRedo(e: UndoEntry): void;
-  /** A Zone left the world: the Pins that named it are read again. */
-  rereadPins(): void;
 }
 
 /** How an act ended for the one who asked for it: `waits` keeps it, to be tried again. */
@@ -101,6 +99,14 @@ class Moved extends Error {}
 class Stop extends Error {}
 
 const isApi = (e: unknown, status: number, code?: string): e is OwApiError => e instanceof OwApiError && e.status === status && (code === undefined || e.code === code);
+/** Whether a row is as it was but for its links to an element that left the world. */
+function onlyLostLink(old: Row, now: Row, gone: string): boolean {
+  const cut = (v: unknown) => (Array.isArray(v) ? v.filter((x) => x !== gone) : v === gone ? null : v);
+  const said = (v: unknown) => JSON.stringify(v === undefined || v === '' || (Array.isArray(v) && !v.length) ? null : v);
+  // The server's own marks move with the seq; a Pin's `element_type` goes with its `element_id`.
+  const aside = new Set(['change_seq', 'updated_at', ...(old.element_id === gone ? ['element_type'] : [])]);
+  return [...new Set([...Object.keys(old), ...Object.keys(now)])].every((k) => aside.has(k) || said(cut(old[k])) === said(now[k]));
+}
 const makesNothing = (d: Difference) => !d.create.length && !d.patch.length;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const lost = (e: unknown) => e instanceof LostAnswer || isGateway(e) || isApi(e, 409, 'idempotency_in_flight');
@@ -110,6 +116,8 @@ const passing = (e: unknown) => lost(e) || (e instanceof OwApiError && (e.status
 export class ZoneActs {
   /** The acts not yet landed, in order, drawn over what was read. */
   private jobs: Job[] = [];
+  /** The rows that held a link to a Zone that left the world, as they were: the server has emptied those links. */
+  private holders: { zone: string; rows: { type: string; row: Row }[] } | null = null;
 
   constructor(private readonly host: ZoneHost) {}
 
@@ -258,6 +266,7 @@ export class ZoneActs {
     } catch (e) {
       return this.stopped(j, e);
     }
+    await this.readHolders();
     this.host.saved();
     if (j.opening === this.host.opening()) this.put(j.to, j.entry);
     this.close(j, 'landed');
@@ -327,7 +336,10 @@ export class ZoneActs {
   private async readAgain(j: Job): Promise<'gone' | 'read' | 'unread'> {
     try {
       const { zone } = await this.read(j);
-      if (!zone) this.zoneGone(j.id);
+      if (!zone) {
+        this.zoneGone(j.id);
+        await this.readHolders();
+      }
       return zone ? 'read' : 'gone';
     } catch {
       return 'unread';
@@ -359,6 +371,7 @@ export class ZoneActs {
     const back = j.batches !== null;
     if (!zone && !(back && j.d.create.some((r) => r.id === j.id))) {
       this.zoneGone(j.id);
+      await this.readHolders();
       return no(zoneGoneWords(j.name));
     }
     if (j.check === 'outline') return unmoved(j.before!, zone, markers) || no(elsewhereWords(j.name, j.notDone));
@@ -556,12 +569,39 @@ export class ZoneActs {
 
   private zoneGone(id: string): void {
     const { store, lists } = this.host.world;
+    const rows = store.linkingTo(id).filter((r) => r.type !== 'marker');
+    if (rows.length) this.holders = { zone: id, rows };
     store.remove(id);
     this.forget(id);
     this.host.ownSeq.delete(id);
     const list = lists?.get('zone');
     const i = list?.findIndex((r) => r.id === id) ?? -1;
     if (list && i >= 0) list.splice(i, 1);
-    if (store.ofType('pin').some((p) => p.element_id === id)) this.host.rereadPins();
+  }
+
+  /**
+   * The server empties every link to a Zone it deletes, and each row that held one has a new seq by it. They
+   * are read again, or the next change to one would be refused as somebody else's. Where the emptied link is
+   * all that changed, the board's own last write on that row still counts as its last. A read that fails
+   * leaves them as they were: the change after it is refused, never written over anything.
+   */
+  private async readHolders(): Promise<void> {
+    const h = this.holders;
+    this.holders = null;
+    if (!h) return;
+    const { client, world, ownSeq } = this.host;
+    try {
+      for (const type of new Set(h.rows.map((r) => r.type))) {
+        const was = new Map(h.rows.filter((r) => r.type === type).map((r) => [r.row.id, r.row]));
+        for (const row of await client.byIds(type, [...was.keys()])) {
+          const old = was.get(row.id);
+          const seq = seqOf(row);
+          world.store.put(type, [row]);
+          if (old && seq !== null && ownSeq.get(row.id) === seqOf(old) && onlyLostLink(old, row, h.zone)) ownSeq.set(row.id, seq);
+        }
+      }
+    } catch {
+      /* not read: see above */
+    }
   }
 }

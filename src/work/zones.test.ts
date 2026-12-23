@@ -112,6 +112,19 @@ describe('a region drawn', () => {
     }
   });
 
+  it('a batch that lands late, after it was looked for and sent again, makes no second region and changes nothing', async () => {
+    for (const when of ['before the second send', 'after it'] as const) {
+      const { board, keel, idle, there } = setup();
+      keel.fault({ on: (r: { path: string }) => r.path.startsWith('/bulk'), then: 'late' });
+      if (when === 'before the second send') keel.fault({ on: (r: { path: string }) => r.path.startsWith('/bulk'), then: () => { keel.land(); return null; } });
+      const o = draw(TRIANGLE);
+      board.zones.draw(o, { name: 'Thorn' });
+      await idle();
+      keel.land();
+      expect([board.status, there(o.zone), keel.rows(W, 'zone').length, keel.rows(W, 'marker').length], when).toEqual([null, TRIANGLE, 2, 7]);
+    }
+  });
+
   it('with the answer and its read lost it waits, says so, and Try again makes the same one', async () => {
     let off = false;
     const { board, keel, idle, there } = setup({ wrap: (f) => async (i, init) => { if (off) throw new TypeError('Failed to fetch'); return f(i, init); } });
@@ -336,7 +349,7 @@ describe('the fields of a region', () => {
 describe('a region deleted', () => {
   it('its Markers go first, then the Zone, each on its seq; Undo brings it back under its own ids, with all it held', async () => {
     const { board, keel, idle, there, ask, undo, redo, world } = setup();
-    const was = [keel.row(W, 'zone', FEN), ...keel.rows(W, 'marker')].map((r) => ({ ...r!, change_seq: 0, created_by: null }));
+    const was = [keel.row(W, 'zone', FEN), ...keel.rows(W, 'marker')].map((r) => ({ ...r!, change_seq: 0, created_by: null, changed_client: null }));
     expect(ask().elsewhere).toBe(0);
     expect(board.zones.remove(FEN, MAP, ask().difference)).toBe(true);
     await idle();
@@ -346,13 +359,48 @@ describe('a region deleted', () => {
     expect([keel.row(W, 'zone', FEN), keel.rows(W, 'marker').length, world.meta.counts.types.zone, world.lists.get('zone')!.length]).toEqual([null, 0, 0, 0]);
     expect(undoWords(board.undoTop!)).toBe('Undo deleting The Fen');
     await undo();
-    expect([keel.row(W, 'zone', FEN), ...keel.rows(W, 'marker')].map((r) => ({ ...r!, change_seq: 0, created_by: null })).sort((a, b) => (a.id < b.id ? -1 : 1))).toEqual(was.sort((a, b) => (a.id < b.id ? -1 : 1)));
+    expect([keel.row(W, 'zone', FEN), ...keel.rows(W, 'marker')].map((r) => ({ ...r!, change_seq: 0, created_by: null, changed_client: null })).sort((a, b) => (a.id < b.id ? -1 : 1))).toEqual(was.sort((a, b) => (a.id < b.id ? -1 : 1)));
     expect(redoWords(board.redoTop!.name, (board.redoTop as { zone?: never }).zone)).toBe('Redo deleting The Fen');
     await redo();
     expect(there()).toBeNull();
     await undo();
     expect(there()).toEqual([[100, 100], [300, 100], [300, 300], [100, 300]]);
     expect(board.status).toBeNull();
+  });
+
+  it('what the server clears with it, the links to it, is no one’s change: the rows that held one can be changed and taken back as before', async () => {
+    const { board, keel, idle, ask, undo, store } = setup();
+    // Another region linked to it, and a Pin that places it, both put there on this board.
+    const o = draw(TRIANGLE);
+    board.zones.draw(o, { name: 'Thorn', linked_zones: [FEN] });
+    await idle();
+    const pin = board.place(MAP, { id: FEN, type: 'zone', name: 'The Fen' }, 200, 200);
+    await idle();
+    board.zones.remove(FEN, MAP, ask().difference);
+    await idle();
+    expect([keel.row(W, 'zone', o.zone)!.linked_zones, keel.row(W, 'pin', pin)!.element_id]).toEqual([[], null]);
+    expect([store.get(o.zone)!.change_seq, store.get(pin)!.change_seq]).toEqual([keel.row(W, 'zone', o.zone)!.change_seq, keel.row(W, 'pin', pin)!.change_seq]);
+    board.zones.fields(o.zone, MAP, { name: 'Thornmere' }, 'name');
+    await idle();
+    expect([board.status, keel.row(W, 'zone', o.zone)!.name]).toEqual([null, 'Thornmere']);
+    await undo();
+    await undo();
+    expect(keel.row(W, 'zone', FEN)).not.toBeNull();
+    await undo();
+    expect([board.status, keel.row(W, 'pin', pin)]).toEqual([null, null]);
+  });
+
+  it('someone’s own change to such a row is still theirs: an undo of a Pin moved meanwhile is refused', async () => {
+    const { board, keel, idle, ask, undo } = setup();
+    const pin = board.place(MAP, { id: FEN, type: 'zone', name: 'The Fen' }, 200, 200);
+    await idle();
+    keel.patchDirect(W, 'pin', pin, { x: 777 });
+    board.zones.remove(FEN, MAP, ask().difference);
+    await idle();
+    await undo();
+    await undo();
+    expect(keel.row(W, 'pin', pin)).toMatchObject({ x: 777 });
+    expect(board.status).toMatch(/was changed somewhere else/);
   });
 
   it('on another map too: only this map’s points go, and the Zone stays with the rest', async () => {
