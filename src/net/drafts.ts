@@ -4,7 +4,8 @@
 // the page when it did not: a full or a refused store is never swallowed.
 //
 // Two tabs may hold one draft. Each write leaves a mark of its own on it, and a tab writes only over a mark
-// it wrote or has read: a tab that is behind is refused (`elsewhere`), never the one to undo the other.
+// it wrote or has read: a tab that is behind is refused (`elsewhere`), never the one to undo the other. A
+// delete asks the same.
 import { keptForm, summaryOf, type Draft, type DraftSummary } from '../core/draft';
 
 export const DRAFT_DB = 'mapper-drafts';
@@ -17,7 +18,7 @@ export type Answer<T> = { ok: true; value: T } | { ok: false; why: StoreWhy; wor
 export const STORE_WORDS: Record<StoreWhy, string> = {
   full: 'This computer has no room left for the map. The last change is not kept: free some space, or save the map to a world.',
   refused: 'This browser did not let the mapper keep the map on this computer. It is lost when you leave this page, unless you save it to a world.',
-  elsewhere: 'This map was changed or deleted in another tab. Open it again to go on.',
+  elsewhere: 'This map was changed, saved or deleted in another tab. Open it again to go on.',
 };
 
 interface Kept {
@@ -53,6 +54,8 @@ export class DraftStore {
   private opened: Promise<IDBDatabase> | null = null;
   /** The marks this tab wrote or has read. */
   private readonly mine = new Set<string>();
+  /** The marks this tab has only listed: enough to delete the map a person sees there, never to write over it. */
+  private readonly listed = new Set<string>();
   private blobs: Promise<boolean> | null = null;
   /** Maps this store could not take when they were made, and why: they are not here, and no other tab's doing. */
   private readonly untaken = new Map<string, StoreWhy>();
@@ -170,6 +173,7 @@ export class DraftStore {
   list(): Promise<Answer<DraftSummary[]>> {
     return this.answer(async (d) => {
       const all = (await done(d.transaction(DRAFTS, 'readonly').objectStore(DRAFTS).getAll())) as Kept[];
+      for (const k of all) this.listed.add(k.mark);
       return all.map((k) => summaryOf(k.draft)).sort((a, b) => b.changed - a.changed);
     });
   }
@@ -185,14 +189,25 @@ export class DraftStore {
     });
   }
 
-  /** A map and its picture, gone from this computer. One not here is gone already. */
-  delete(id: string): Promise<Answer<void>> {
+  /**
+   * A map and its picture, gone from this computer. One not here is gone already; one another tab has
+   * changed since this one listed or read it is refused. `own`: listed is not enough, as for a write.
+   */
+  delete(id: string, own = false): Promise<Answer<void>> {
     return this.answer(async (d) => {
       const tx = d.transaction([DRAFTS, PICTURES], 'readwrite');
       const end = finished(tx);
-      tx.objectStore(DRAFTS).delete(id);
-      tx.objectStore(PICTURES).delete(id);
+      const store = tx.objectStore(DRAFTS);
+      let behind = false;
+      const held = store.get(id) as IDBRequest<Kept | undefined>;
+      held.onsuccess = () => {
+        const mark = held.result?.mark;
+        if (mark !== undefined && !this.mine.has(mark) && (own || !this.listed.has(mark))) return void (behind = true);
+        store.delete(id);
+        tx.objectStore(PICTURES).delete(id);
+      };
       await end;
+      if (behind) throw new Elsewhere();
     });
   }
 }

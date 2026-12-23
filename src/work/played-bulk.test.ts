@@ -98,6 +98,34 @@ describe('the played batch', () => {
   });
 });
 
+describe('what a write leaves of its writer', () => {
+  it('the member and the tool, on every write; a delete’s clean-up leaves both, and a stranger is not told', async () => {
+    const { keel, bulk } = setup();
+    const f = keelFetch(keel);
+    const as = { 'API-Key': MINE, 'API-Pin': '2', 'X-OW-Client': 'mapper' };
+    await bulk({ items: [pin('p1')] }, as);
+    expect(keel.row(W, 'pin', 'p1')).toMatchObject({ changed_by: 'mem-ben', changed_client: 'mapper' });
+    const patch = (body: object, h: Record<string, string> = {}) => f(`${API}/pin/p1/`, { method: 'PATCH', headers: { 'API-Key': KEY, 'API-Pin': '1', ...h }, body: JSON.stringify(body) });
+    await patch({ x: 3 }, { 'X-OW-Client': 'Not A Name' });
+    expect(keel.row(W, 'pin', 'p1')).toMatchObject({ x: 3, changed_by: null, changed_client: null });
+    await patch({ x: 4, changed_by: 'me' }, { 'X-OW-Client': 'atlas' });
+    keel.deleteDirect(W, 'character', 'c1');
+    expect(keel.row(W, 'pin', 'p1')).toMatchObject({ element_id: null, changed_by: null, changed_client: 'atlas' });
+    const open = playedKeel({ worlds: [{ id: W, public: true, rows: { pin: [{ id: 'p1', changed_by: 'mem-ben' }] } } as never], keys: {} });
+    expect(Object.keys((await (await keelFetch(open)(`${API}/pin/p1/?world=${W}`)).json()) as object)).not.toContain('changed_by');
+  });
+  it('one half of a pin’s pair is refused, naming the other', async () => {
+    const { keel, bulk } = setup();
+    await bulk({ items: [pin('p1')] });
+    const f = keelFetch(keel);
+    const patch = async (body: object) => {
+      const r = await f(`${API}/pin/p1/`, { method: 'PATCH', headers: { 'API-Key': KEY, 'API-Pin': '1' }, body: JSON.stringify(body) });
+      return [r.status, ((await r.json()) as { error?: { param: string } }).error?.param];
+    };
+    expect([await patch({ element_id: 'c1' }), await patch({ element_type: 'character', element_id: null }), await patch({ element_type: 'character', element_id: 'c1' }), await patch({ element_type: null, element_id: null })]).toEqual([[422, 'element_type'], [422, 'element_id'], [200, undefined], [200, undefined]]);
+  });
+});
+
 describe('the played picture host', () => {
   const WEBP = new Blob([new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50])]);
   const UP = 'https://upload.onlyworlds.com';

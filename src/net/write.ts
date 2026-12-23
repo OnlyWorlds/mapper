@@ -9,13 +9,16 @@
 // at a time with the reads. Errors come back whole (a 412's `current`, a 202's `proposal`); an
 // answer that never came (the time limit, the network) is a `LostAnswer`: the write may have landed.
 // A picture's upload goes to the media host, not through the queue, with a time limit of its own: it may
-// take minutes on a slow line, and the page's reads go on meanwhile.
-import { OwNetworkError, OwV2Client, type OwBulkItem, type OwBulkResponse, type OwElement, type OwMe, type OwMediaTicket } from '@onlyworlds/sdk';
+// take minutes on a slow line, and the page's reads go on meanwhile. A batch of rows has a longer limit too:
+// the server may hold it for minutes behind another write to the world.
+import { OwNetworkError, OwV2Client, type OwBacklinkRow, type OwBulkItem, type OwBulkResponse, type OwElement, type OwMe, type OwMediaTicket } from '@onlyworlds/sdk';
 import { BASE_URL, ReadQueue, TimeLimitError, TIME_LIMIT_MS } from './api';
 import type { Row } from '../core/types';
 
 /** How long a picture's upload may take. */
 export const UPLOAD_LIMIT_MS = 5 * 60_000;
+/** How long a batch of rows may take. */
+export const BATCH_LIMIT_MS = 3 * 60_000;
 
 /** The write's answer never came: it may or may not have landed, and only a read can tell. */
 export class LostAnswer extends Error {
@@ -60,6 +63,8 @@ export interface WriteOptions {
   timeoutMs?: number;
   /** The time limit of a picture's upload. */
   uploadTimeoutMs?: number;
+  /** The time limit of a batch of rows. */
+  batchTimeoutMs?: number;
   /** Called while a 429 of the request budget is waited out, with the seconds left (0 when sending again). */
   onWait?: (seconds: number) => void;
   fetch?: typeof globalThis.fetch;
@@ -85,12 +90,16 @@ function headerOf(init: RequestInit | undefined, name: string): string | null {
   return null;
 }
 
+function isBatch(input: RequestInfo | URL): boolean {
+  return /\/bulk\/?(\?|$)/.test(input instanceof Request ? input.url : String(input));
+}
+
 /** The write fetch: the time limit and the budget's 429 wait, no page signal, a key's first body kept. */
-export function writeFetch(o: Pick<WriteOptions, 'timeoutMs' | 'onWait' | 'fetch'>): typeof fetch & { calls: number } {
+export function writeFetch(o: Pick<WriteOptions, 'timeoutMs' | 'batchTimeoutMs' | 'onWait' | 'fetch'>): typeof fetch & { calls: number } {
   const base = o.fetch ?? globalThis.fetch.bind(globalThis);
-  const limit = o.timeoutMs ?? TIME_LIMIT_MS;
   const firstBody = new Map<string, BodyInit | null | undefined>();
   const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const limit = isBatch(input) ? o.batchTimeoutMs ?? BATCH_LIMIT_MS : o.timeoutMs ?? TIME_LIMIT_MS;
     const key = headerOf(init, 'Idempotency-Key');
     let body = init?.body;
     if (key) {
@@ -136,6 +145,12 @@ function lostOr(e: unknown): unknown {
   }
   if (e instanceof TimeLimitError) return new LostAnswer('timeout');
   return e;
+}
+
+/** A list's rows; an answer that holds none is no list of the server's. */
+function rowsOf<T>(p: { data: T[] }): T[] {
+  if (!Array.isArray(p?.data)) throw new SyntaxError('the answer is no list');
+  return p.data;
 }
 
 export class WriteClient {
@@ -249,6 +264,11 @@ export class WriteClient {
     });
   }
 
+  /** Whose key this is, and for which world. */
+  me(): Promise<OwMe> {
+    return this.run((c) => c.me());
+  }
+
   get(type: string, id: string): Promise<Row> {
     return this.run((c) => c.get(type, id)) as unknown as Promise<Row>;
   }
@@ -276,7 +296,7 @@ export class WriteClient {
     let cursor: string | undefined;
     do {
       const p = await this.run((c) => c.list(type, { limit: 1000, cursor, filter }));
-      rows.push(...(p.data as unknown as Row[]));
+      rows.push(...(rowsOf(p) as unknown as Row[]));
       cursor = p.has_more && p.next_cursor ? p.next_cursor : undefined;
     } while (cursor);
     return rows;
@@ -288,8 +308,20 @@ export class WriteClient {
     for (let i = 0; i < ids.length; i += 200) {
       const part = ids.slice(i, i + 200);
       const p = await this.run((c) => c.list(type, { ids: part, limit: 1000 }));
-      rows.push(...(p.data as unknown as Row[]));
+      rows.push(...(rowsOf(p) as unknown as Row[]));
     }
+    return rows;
+  }
+
+  /** The head of every element that links to this one, of one type or of any. */
+  async backlinks(type: string, id: string, sourceType?: string): Promise<OwBacklinkRow[]> {
+    const rows: OwBacklinkRow[] = [];
+    let cursor: string | undefined;
+    do {
+      const p = await this.run((c) => c.backlinks(type, id, { limit: 1000, ...(sourceType ? { sourceType } : {}), ...(cursor ? { cursor } : {}) }));
+      rows.push(...rowsOf(p));
+      cursor = p.has_more && p.next_cursor ? p.next_cursor : undefined;
+    } while (cursor);
     return rows;
   }
 

@@ -5,7 +5,7 @@ import { saveItems } from '../core/draft-save';
 import { ReadQueue } from '../net/api';
 import { STORE_WORDS, type Answer } from '../net/drafts';
 import { WriteClient } from '../net/write';
-import { giveUpSave, saveDraft, type Saved, type Stopped } from './save-draft';
+import { giveUpSave, saveDraft, SAVED_KEPT_LINE, UNKEPT_LINE, type Saved, type Stopped } from './save-draft';
 
 const W = '0195e000-0000-7000-8000-000000000001';
 const W2 = '0195e000-0000-7000-8000-000000000002';
@@ -36,15 +36,16 @@ function setup({ pin = null as string | null, ticketsPerDay = undefined as numbe
       return { ok: true, value: undefined };
     },
   };
-  /** The world holds this draft once: every row of it with the draft's own values, and no other. */
-  const whole = (d: Draft) => {
+  /** The world holds this draft once: every row of it with the draft's own values, and no other but those that stay. */
+  const whole = (d: Draft, stays: string[] = []) => {
     const url = `https://media.onlyworlds.com/u/${W}/${d.id}.webp`;
     const want = saveItems(d, url);
-    expect(TYPES.flatMap((t) => keel.rows(W, t).map((r) => r.id)).sort()).toEqual(want.map((i) => i.element.id).sort());
+    expect(TYPES.flatMap((t) => keel.rows(W, t).map((r) => r.id)).sort()).toEqual([...want.map((i) => i.element.id), ...stays].sort());
     for (const i of want) expect(keel.row(W, i.type, i.element.id)).toMatchObject(i.element);
     expect([...keel.media.keys()]).toEqual([`u/${W}/${d.id}.webp`]);
   };
-  const empty = () => expect([TYPES.flatMap((t) => keel.rows(W, t)), [...keel.media.keys()]]).toEqual([[], []]);
+  /** Nothing of the map is left: only the new elements, which are the world's. */
+  const empty = (stays: string[] = []) => expect([TYPES.flatMap((t) => keel.rows(W, t).map((r) => r.id)), [...keel.media.keys()]]).toEqual([stays, []]);
   return { keel, client: clientOf(), clientOf, store, kept, whole, empty };
 }
 
@@ -123,7 +124,7 @@ describe('a save cut short and pressed again', () => {
       }
       // A ticket, an upload, two batches, and the reads: none was skipped.
       expect(k).toBeGreaterThan(8);
-    });
+    }, 60_000);
   }
 
   it('cut twice, at the same call or at the next, still ends in one map', async () => {
@@ -164,17 +165,21 @@ describe('a save cut short and pressed again', () => {
     const { client, store, whole, left } = await half(draft(3));
     let d = renameMap(movePin(left, left.pins[0].id, 300, 301), 'North coast');
     d = changeZone(d, d.zones[0].id, { color: '#224466' });
+    const mill = d.sketches[0].element;
     d = removeSketch(removePin(d, d.pins[1].id), d.sketches[0].id);
-    expect((await saveDraft(d, PICTURE, { client, store })).ok).toBe(true);
-    whole(d);
+    expect(await saveDraft(d, PICTURE, { client, store })).toMatchObject({ ok: true, stays: [{ id: mill, type: 'location', name: 'Old mill' }], words: '“Old mill” stays in Sikelia.' });
+    whole(d, [mill]);
   });
 
-  it('what someone else changed in the world meanwhile is left as they made it', async () => {
+  it('what someone else changed in the world meanwhile is told once, and left as they made it', async () => {
     const { keel, client, store, left } = await half(draft());
     const [a, b] = left.pins;
     keel.patchDirect(W, 'pin', a.id, { x: 555 });
-    const r = (await saveDraft(movePin(left, b.id, 9, 99), PICTURE, { client, store })) as Saved;
-    expect(r.ok).toBe(true);
+    const first = stopped(await saveDraft(movePin(left, b.id, 9, 99), PICTURE, { client, store }));
+    expect(first).toMatchObject({ why: 'changed', rows: [{ id: a.id, type: 'pin' }] });
+    expect(first.words).toContain('The pin “Ada” was changed in Sikelia since');
+    const r = (await saveDraft(first.draft, PICTURE, { client, store })) as Saved;
+    expect(r).toMatchObject({ ok: true, theirs: [{ id: a.id, type: 'pin' }] });
     expect([keel.row(W, 'pin', a.id)!.x, keel.row(W, 'pin', b.id)!.y]).toEqual([555, 99]);
     expect(r.rows.get('pin')!.find((p) => p.id === b.id)!.y).toBe(99);
   });
@@ -211,7 +216,7 @@ describe('a save the server refuses', () => {
   it('a day’s pictures used up is said at once, never waited out; a full account is said as that', async () => {
     const a = setup({ ticketsPerDay: 0 });
     expect(stopped(await saveDraft(draft(), PICTURE, a)).why).toBe('wait');
-    expect(a.keel.log).toHaveLength(1);
+    expect(a.keel.log.map((l) => l.path)).toEqual(['/me/', '/media/ticket']);
     expect(stopped(await saveDraft(draft(), PICTURE, setup({ imageRoom: 5 }))).why).toBe('room');
     expect(stopped(await saveDraft(draft(), PICTURE, setup({ imageRoom: 0 }))).why).toBe('room');
   });
@@ -238,17 +243,20 @@ describe('a save the server refuses', () => {
 
   it('a key for another world writes nothing', async () => {
     const { keel, clientOf, store } = setup();
-    expect(stopped(await saveDraft(draft(), PICTURE, { client: clientOf(KEY2), store })).why).toBe('refused');
+    expect(stopped(await saveDraft(draft(), PICTURE, { client: clientOf(KEY2), store }))).toMatchObject({ why: 'key', draft: { save: null } });
     expect([keel.rows(W2, 'map'), keel.media.size]).toEqual([[], 0]);
   });
 
-  it('a draft another tab changed is not sent; one the computer cannot keep is, and that is said', async () => {
+  it('a draft another tab changed is not sent; one the computer cannot keep is once the person says so', async () => {
     const { keel, client, whole } = setup();
     const no = (why: 'elsewhere' | 'full') => async (): Promise<Answer<void>> => ({ ok: false, why, words: STORE_WORDS[why] });
     expect(stopped(await saveDraft(draft(), PICTURE, { client, store: { put: no('elsewhere'), delete: no('elsewhere') } })).why).toBe('elsewhere');
     expect(keel.log).toEqual([]);
     const d = draft();
-    expect(await saveDraft(d, PICTURE, { client, store: { put: no('full'), delete: no('full') } })).toMatchObject({ ok: true, notKept: STORE_WORDS.full });
+    const full = { client, store: { put: no('full'), delete: no('full') } };
+    expect(stopped(await saveDraft(d, PICTURE, full))).toMatchObject({ why: 'unkept', words: UNKEPT_LINE, notKept: STORE_WORDS.full });
+    expect(keel.log).toEqual([]);
+    expect(await saveDraft(d, PICTURE, { ...full, unkept: true })).toMatchObject({ ok: true, notKept: SAVED_KEPT_LINE });
     whole(d);
   });
 
@@ -274,11 +282,12 @@ describe('a save given up', () => {
     return { ...s, left: stopped(await saveDraft(d, PICTURE, s)).draft };
   }
 
-  it('takes out every row it put in and the picture, and keeps the draft as one never saved', async () => {
+  it('takes out the map, all it put on it and the picture, leaves the new element, and keeps the draft as one never saved', async () => {
     const { client, store, kept, empty, whole, left } = await half();
     const r = await giveUpSave(left, { client, store, sleep: now });
-    expect(r).toMatchObject({ ok: true, draft: { save: null } });
-    empty();
+    const mill = left.sketches[0].element;
+    expect(r).toMatchObject({ ok: true, draft: { save: null }, stays: [{ id: mill, type: 'location', name: 'Old mill' }], words: '“Old mill” stays in Sikelia.' });
+    empty([mill]);
     expect(kept.get(left.id)!.pins).toHaveLength(4);
     expect((await saveDraft(kept.get(left.id)!, PICTURE, { client, store })).ok).toBe(true);
     whole(left);
@@ -302,10 +311,10 @@ describe('a save given up', () => {
         again = await giveUpSave(kept.get(left.id)!, { client, store, sleep: now });
       }
       expect(again.ok).toBe(true);
-      empty();
+      empty([left.sketches[0].element]);
     }
     expect(k).toBeGreaterThan(18);
-  });
+  }, 60_000);
 
   it('waits a moment for a picture not yet recorded, and says so when it is not settled', async () => {
     const { keel, client, store, left } = await half();
@@ -330,10 +339,12 @@ describe('a save given up', () => {
     expect(keel.writes.length).toBe(before);
   });
 
-  it('one never begun has nothing to give up', async () => {
+  it('one never begun has nothing to give up: in no world nothing is asked, in one only whether it is there', async () => {
     const { keel, client, store } = setup();
-    const d = draft();
-    expect(await giveUpSave(d, { client, store })).toEqual({ ok: true, draft: d, notKept: null });
+    const none = draft(0, null);
+    expect(await giveUpSave(none, { client, store })).toEqual({ ok: true, draft: none, stays: [], words: null, notKept: null });
     expect(keel.log).toEqual([]);
+    expect(await giveUpSave(draft(), { client, store })).toMatchObject({ ok: true, draft: { save: null }, stays: [], words: null, notKept: null });
+    expect(keel.writes).toEqual([]);
   });
 });

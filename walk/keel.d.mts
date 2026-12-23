@@ -29,6 +29,7 @@ export interface PlayedKeel {
   liveKeys(): MintedRow[];
   fault(f: { on: (req: { m: string; path: string; q: string; idem: string | null; body: string | null; key: string | null; bearer: string | null }) => boolean; then: unknown; delayMs?: number }): void;
   clearFaults(): void;
+  land(): unknown[];
   handle(req: { method: string; url: string; headers: Record<string, string>; body?: string | null }): unknown;
   row(world: string, type: string, id: string): KeelRow | null;
   rows(world: string, type: string): KeelRow[];
