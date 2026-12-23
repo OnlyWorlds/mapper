@@ -1400,6 +1400,38 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     await next(page, '.save-with-pin');
     check('and it is saved in the other', (await inWorld(page)) && whole(w.keel, was, LONG).length === 0 && !w.keel.row(SIK, 'map', was.id), whole(w.keel, was, LONG));
 
+    // Refused, or given up, and then the page loaded again: nothing of it is there, so it can go anywhere.
+    for (const how of ['a refusal', 'a give up']) {
+      w.keel = makeKeel({ change: (spec) => how === 'a refusal' && (spec.worlds[0].imageRoom = 0) });
+      await newFromHome(w, `After ${how}.png`);
+      await sketch(page, 'One', 300, 300);
+      await openPanel(page);
+      await signIn(page);
+      await drawn(page);
+      await worldsAsked();
+      await page.selectOption('#save-world', SIK);
+      await next(page, '.save-go');
+      await panelRests(page);
+      if (how === 'a give up') w.keel.fault({ on: (e) => e.m === 'GET' && e.path === '/pin/', then: 'drop' });
+      await page.fill('#save-pin', PIN);
+      await next(page, '.save-with-pin');
+      await panelRests(page);
+      const said = [await text(page, '.save-line')];
+      if (how === 'a give up') {
+        said.push(w.keel.rows(SIK, 'map').length);
+        await next(page, '.save-give-up');
+        await until(page, () => /Nothing of this map is in Sikelia now/.test(document.querySelector('.save-line')?.textContent ?? ''), null, 20_000);
+        said.push(await text(page, '.save-line'));
+      }
+      await page.reload();
+      await drawn(page);
+      await openPanel(page);
+      await signIn(page);
+      await drawn(page);
+      const n = await worldsAsked();
+      check(`after ${how} and a reload every world can be chosen`, (how === 'a refusal' ? /no room left/.test(said[0] ?? '') : said[1] === 2 && /Nothing of this map/.test(said[2] ?? '')) && n >= 3 && !(await shown(page, '.save-let-go')), [said, n, await text(page, '.save-dialog')]);
+    }
+
     // Half saved, and its world is then deleted: the way out stands in the same panel.
     w.keel = makeKeel();
     await newFromHome(w, 'World gone.png');

@@ -522,11 +522,9 @@ export class SavePanel {
         return null;
       }
     }
-    // The page was left while the way to the world was looked for: nothing is sent behind its back.
-    if (this.gone) {
-      this.letWorldGo();
-      return null;
-    }
+    // The page was left while the way to the world was looked for: nothing is sent behind its back, nor written
+    // here, where the same map may be open again and further on.
+    if (this.gone) return null;
     const run = { client: way.client, onStep: this.onStep, unkept };
     if (road === 'save') {
       const got = await board.save(run);
@@ -550,6 +548,8 @@ export class SavePanel {
       const name = this.worldName.value.trim();
       if (!name) return this.say(NAME_WORLD_LINE), false;
       const got = await this.o.newWorld(name, this.pinFor ? typed : null);
+      // The page was left meanwhile: the world is in the person's list, and this copy of the map is done.
+      if (this.gone) return false;
       if ('words' in got) {
         // Sent and not answered: it goes out again as it was, its PIN with it, so none is asked for a second time.
         if (this.o.worldsTried().includes(name)) this.pinFor = null;

@@ -1936,6 +1936,8 @@ export class App {
   private async learnDraft(board: DraftBoard, world: () => Promise<WorldState>, signal: AbortSignal): Promise<void> {
     try {
       const ws = await world();
+      // Left meanwhile: the map may be open again, and this copy of it writes nothing more.
+      if (signal.aborted) return;
       board.learnWorld(this.draftWorldOf(ws));
       const names = new Map<string, string>();
       for (const [type, ids] of unnamed(board.draft)) {
