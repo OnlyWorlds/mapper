@@ -102,8 +102,13 @@ describe('a save pressed again', () => {
     expect(readRow(told, body, row({ x: 78, change_seq: 10 })).changed).toEqual(['x']);
     expect(readRow(told, { ...body, x: 4 }, row({ x: 77 })).patch).toEqual({ x: 4 });
   });
-  it('a link a delete has emptied is set again', () => {
+  it('a link a delete has emptied is set again; one whose target has been there all along was emptied by somebody', () => {
     expect(readRow(sent, body, row({ map: null })).patch).toEqual({ map: 'm' });
+    expect(readRow(sent, body, row({ map: null }), new Set(['m']))).toEqual({ patch: {}, changed: ['map'], theirs: [] });
+  });
+  it('the two halves of a pin’s element are written together', () => {
+    const pin = { ...body, element_type: 'character', element_id: 'c1' };
+    expect(readRow({ type: 'pin', body: pin, unknown: true }, pin, row({ element_type: 'character', element_id: 'c2' })).patch).toEqual({ element_type: 'character', element_id: 'c1' });
   });
   it('a value sent since is the draft’s own, whether its answer came or not', () => {
     const it2 = (x: number) => ({ type: 'pin', element: { ...body, x } });

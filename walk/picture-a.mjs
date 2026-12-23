@@ -294,7 +294,7 @@ export async function pictureWalk({ browser, which, check: count, base, only = n
     await idle(page);
     check('A1 Take off this map takes the Pin out, the element stays', pinOf(keel, ISLE, C.ben) === null && keel.row(WORLD, 'character', C.ben) !== null);
     // A Pin with every field, taken off and put back: the same Pin, under its own id.
-    const whole = (r) => r && Object.fromEntries(Object.entries(r).filter(([k]) => !['change_seq', 'created_by', 'type'].includes(k)));
+    const whole = (r) => r && Object.fromEntries(Object.entries(r).filter(([k]) => !['change_seq', 'created_by', 'changed_by', 'changed_client', 'type'].includes(k)));
     const before = pinOf(keel, ISLE, C.ada);
     const ford = await at(page, 760, 660);
     await page.mouse.click(ford.x, ford.y);
