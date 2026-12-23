@@ -1021,7 +1021,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     await idle(page);
     await page.mouse.move(5, 400);
     await sleep(200);
-    // Across the middle of its upper edge, from outside in: the dark rim, the light band, its own red, and the two again.
+    // Across the middle of its upper edge, from outside in: the dark rim, the light band, its own red, and then its ground.
     const across = await page.evaluate(([a, b]) => {
       const c = document.querySelector('canvas.surface-flat');
       const r = c.getBoundingClientRect();
@@ -1030,7 +1030,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       const [x, y] = [(p.x + q.x) / 2 - r.left, (p.y + q.y) / 2 - r.top];
       return [...Array(15).keys()].map((i) => [...c.getContext('2d').getImageData(Math.round(x * k), Math.round((y - 7 + i) * k), 1, 1).data].slice(0, 3)).map(([R, G, B]) => (R > G + 70 && R > B + 70 ? 'own' : Math.min(R, G, B) > 215 ? 'light' : Math.max(R, G, B) < 90 ? 'dark' : '-')).filter((v, i, l) => v !== '-' && v !== l[i - 1]);
     }, [[QUAD[0][0] + 420, QUAD[0][1]], [QUAD[1][0] + 420, QUAD[1][1]]]);
-    check('a selected region keeps the colour chosen on its card, inside a ring of a light band and a dark rim', across.join() === 'dark,light,own,light,dark' && keel.row(WORLD, 'zone', z.id).atlas_color === '#c93a34', across.join());
+    check('a selected region keeps the colour chosen on its card, inside a ring of a light band and a dark rim', across.join() === 'dark,light,own' && keel.row(WORLD, 'zone', z.id).atlas_color === '#c93a34', across.join());
     check('the card says Move its points', (await text(page, '.zone-reshape')) === 'Move its points');
     const undo = await page.evaluate(() => { const c = getComputedStyle(document.querySelector('.board-bar .undo')); const a = document.createElement('a'); a.href = '#'; document.body.append(a); const l = getComputedStyle(a).color; a.remove(); return [c.color === l, c.textDecorationLine]; });
     check('Undo looks as a link does', undo.join() === 'true,underline', undo.join());

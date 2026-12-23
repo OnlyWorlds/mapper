@@ -310,8 +310,18 @@ export class Renderer {
         ctx.lineWidth = width * px;
         ctx.stroke(p);
       };
+      // Round a region, not in it: inside its edge lies its own ground.
+      ctx.save();
+      if (it.shape === 'polygon') {
+        const outside = new Path2D();
+        const far = 1e7;
+        outside.rect(-far, -far, 2 * far, 2 * far);
+        outside.addPath(p);
+        ctx.clip(outside, 'evenodd');
+      }
       line(own + 7, RING.dark);
       line(own + 4, RING.light);
+      ctx.restore();
       line(own, colour, ink.dashed && !saving ? [6 * px, 4 * px] : []);
       // One not in the world yet stays hollow inside its ring.
       if (saving) line(2.5, theme.frame);
