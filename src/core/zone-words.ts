@@ -26,6 +26,10 @@ export const PLACE_LINE = 'Press to place points, or hold and draw.';
 export const CLOSE_LINE = 'Press the first point to finish.';
 export const LINE_END_LINE = 'Press Finish at the end of the line.';
 export const SHAPING_LINE = 'Drag a point to move it, or a small one to add a point.';
+/** Said in its place once a key is used. */
+export const SHAPING_KEYS_LINE = '[ and ] choose a point, the arrows move it (Shift: farther), Delete removes it, Enter is Done.';
+export const TOO_SMALL_LINE = 'Zoom in to draw this small.';
+export const NOT_SAVED_YET = 'not saved yet';
 
 /** The one line over the map while drawing: what to do now. */
 export function drawingLine(shape: Shape, mayFinish: boolean): string {
@@ -42,9 +46,15 @@ export function namingLine(shape: Shape): string {
   return `Name the ${nounOf(shape)} to add it to the map.`;
 }
 
-/** Discard asks once, for more than three points. */
+/** Dropping what could be finished asks once. */
 export function discardAsk(shape: Shape, points: number): string {
   return `Discard this ${nounOf(shape)} and its ${plural(points, 'point')}?`;
+}
+
+/** A sign-in ended with this under way, or not all sent: said with the words that say so. */
+export function lostWords(what: 'drawing' | 'outline', shape: Shape, name: string | null, part = false): string {
+  const end = part ? 'saved only in part' : 'not saved';
+  return what === 'drawing' ? `The ${nounOf(shape)} you were drawing was ${end}.` : `Your changes to the outline${name ? ` of ${name}` : ''} were ${end}.`;
 }
 
 /** Leaving the map with a drawing or a changed outline not yet saved. */

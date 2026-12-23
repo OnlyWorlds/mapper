@@ -207,6 +207,8 @@ export class App {
 
   /** Sketches dropped by the last sign-out or end of a sign-in, said with its line. */
   private sketchesDropped = 0;
+  /** A region drawn, named or changed and not saved when the sign-in went: said with its line. */
+  private regionsLost: string[] = [];
   /** A promote's element made but not placed when the sign-in went: said with its line. */
   private madeDropped: string[] = [];
   /** Leaving a board's page: its view stops listening and Undo is emptied (its writes go on). */
@@ -463,6 +465,7 @@ export class App {
     // this sign-in's worlds go with it (the world read on the token is forgotten below), and a promote cut
     // short says its element was made but not placed.
     this.sketchesDropped = boards.reduce((n, b) => n + b.sketchCount(), 0);
+    this.regionsLost = boards.flatMap((b) => b.lost);
     this.madeDropped = boards.flatMap((b) => {
       const w = b.homeLine();
       return w ? [w] : [];
@@ -527,7 +530,8 @@ export class App {
   /** A sign-in's line, with the sketches it dropped said after it. */
   private withSketches(line: string, why: 'signed-out' | 'ended'): string {
     const n = this.sketchesDropped;
-    const made = this.madeDropped;
+    const made = [...this.regionsLost, ...this.madeDropped];
+    this.regionsLost = [];
     this.sketchesDropped = 0;
     this.madeDropped = [];
     return [line, ...made, ...(n ? [sketchesDroppedWords(n, why)] : [])].join(' ');

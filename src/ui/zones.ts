@@ -15,9 +15,11 @@ import { toneOf } from '../core/tones';
 import type { Row, ZoneItem } from '../core/types';
 import { FILL_AS_USUAL, kindOf, kindsOffered, SWATCHES, zoneColour, zoneInk, zoneOpacity } from '../core/zone-look';
 import {
-  AT_A_COMPUTER, deleteAsk, discardAsk, DRAW, DRAW_ROWS, drawingLine, namingLine, NOT_COUNTED_LINE, nounOf, NO_ZONE_NAME, shapeName, SHAPING_LINE, snapLine, type ZoneWhat,
+  AT_A_COMPUTER, deleteAsk, discardAsk, DRAW, DRAW_ROWS, drawingLine, namingLine, NOT_COUNTED_LINE, nounOf, NO_ZONE_NAME, NOT_SAVED_YET, shapeName, SHAPING_KEYS_LINE, SHAPING_LINE, snapLine, TOO_SMALL_LINE, type ZoneWhat,
 } from '../core/zone-words';
 import { plural } from '../core/words';
+import { DOUBLE_MS } from '../core/ways';
+import { isPress } from '../core/outline-trace';
 import type { WorldStore } from '../core/store';
 import { CENTRE_R, POINT_R, type Overlay } from '../view/outline-overlay';
 import type { Board } from '../work/board';
@@ -30,6 +32,8 @@ const SNAP_PX = 10;
 const CLOSE_PX = 12;
 /** An edge shorter than this on screen has no handle at its middle: it would lie under its ends'. Zoom in for it. */
 const MID_FROM_PX = 28;
+/** A press this near the last one, or the last point, and as soon as a double press, is that same press (screen pixels). */
+const SAME_PX = 6;
 /** How far a handle is let slip before it is dragged. */
 const DRAG_PX = 4;
 
@@ -53,9 +57,9 @@ interface Look {
 }
 
 type State =
-  | { k: 'drawing'; d: Drawing }
+  | { k: 'drawing'; d: Drawing; asking: boolean }
   | { k: 'naming'; o: Outline; look: Look; sent: boolean; asking: boolean }
-  | { k: 'shaping'; zone: string; look: Look; before: Outline; now: Outline; past: Outline[]; future: Outline[]; chosen: string | null };
+  | { k: 'shaping'; zone: string; look: Look; before: Outline; now: Outline; past: Outline[]; future: Outline[]; chosen: string | null; keyed: string | null };
 
 /** What a pointer has hold of while an outline is changed. */
 type Hold = { k: 'point'; id: string } | { k: 'mid'; at: XY; edge: number } | { k: 'centre' };
@@ -76,6 +80,17 @@ export class ZoneTools implements MapTool {
   private hold: { on: Hold; from: Outline; start: { x: number; y: number }; grip: XY; moving: boolean; id: string | null } | null = null;
   /** The first snap on this device is being said. */
   private saying: string | null = null;
+  /** The last press of the drawing, on screen: a second one there and then is the same press. */
+  private last: { x: number; y: number; t: number } | null = null;
+  /** Where the pointer now down went down. */
+  private downAt: { x: number; y: number } | null = null;
+  /** The last press lay on the first point of a region with too few to close. */
+  private small = false;
+  /** A key was used while this outline is being changed: the line says what the keys do. */
+  private byKeys = false;
+  /** What the line over the map is built for now, and its presses: they stay the same ones while it is, so quick presses each count. */
+  private lineOf = '';
+  private acts = new Map<string, HTMLButtonElement>();
   private others: [number, number][] = [];
   private othersOf: unknown = null;
   private card: { id: string; el: HTMLElement; head: HTMLElement; type: HTMLElement; said: HTMLElement; fields: Fields; acts: HTMLElement; shown: string } | null = null;
@@ -159,9 +174,9 @@ export class ZoneTools implements MapTool {
     if (s?.k !== 'naming') this.form = null;
     const { board } = this.o;
     board.drawing = !s ? null
-      : s.k === 'drawing' ? (s.d.points.length > 3 ? { shape: s.d.shape, what: 'drawing' } : null)
+      : s.k === 'drawing' ? (canFinish(s.d) ? { shape: s.d.shape, what: 'drawing' } : null)
         : s.k === 'naming' ? (s.sent ? null : { shape: s.o.shape, what: 'drawing' })
-          : sameOutline(s.before, s.now) ? null : { shape: s.now.shape, what: 'outline' };
+          : sameOutline(s.before, s.now) ? null : { shape: s.now.shape, what: 'outline', name: s.look.name || undefined };
     this.renderLine();
     this.view?.toolChanged(s ? this : null);
   }
@@ -188,7 +203,9 @@ export class ZoneTools implements MapTool {
     this.pointer = null;
     this.othersOf = null;
     this.view.boardActed();
-    this.set({ k: 'drawing', d: startDrawing(shape, this.frame()) });
+    this.last = null;
+    this.small = false;
+    this.set({ k: 'drawing', d: startDrawing(shape, this.frame()), asking: false });
     this.view.focusMap();
   }
 
@@ -197,7 +214,36 @@ export class ZoneTools implements MapTool {
     if (s?.k !== 'drawing' || d === s.d) return this.view?.invalidate();
     if (d.state === 'cancelled') return this.stop();
     if (d.state === 'done') return this.toName(d);
-    this.set({ k: 'drawing', d });
+    this.small = false;
+    this.set({ k: 'drawing', d, asking: false });
+  }
+
+  private undoPoint(): void {
+    const s = this.state;
+    this.last = null;
+    if (s?.k === 'drawing') this.drawTo(undoLast(s.d));
+  }
+
+  /** Cancel drops the drawing; one that could be finished is asked about first. */
+  private quit(): void {
+    const s = this.state;
+    if (s?.k !== 'drawing') return;
+    if (!canFinish(s.d)) return this.drawTo(cancel(s.d));
+    this.set({ ...s, asking: true });
+    this.line.querySelector<HTMLElement>('.discard-yes')?.focus({ preventScroll: true });
+  }
+
+  private keep(): void {
+    const s = this.state;
+    if (s?.k !== 'drawing') return;
+    this.set({ ...s, asking: false });
+    this.view?.focusMap();
+  }
+
+  /** The question before what could be finished is dropped. */
+  private discardBox(shape: Shape, points: number, drop: () => void, keep: () => void): HTMLElement {
+    return h('div', { class: 'zone-ask discard-ask', role: 'group' }, h('p', {}, discardAsk(shape, points)),
+      h('p', { class: 'zone-acts' }, button('Discard', drop, { class: 'danger discard-yes' }), ' ', button('Keep it', keep, { class: 'quiet discard-no' })));
   }
 
   /** Out of the tool: the map answers to a press again. `select`: a region to open the card of. */
@@ -221,38 +267,60 @@ export class ZoneTools implements MapTool {
 
   private renderLine(): void {
     const s = this.state;
-    const before = (document.activeElement as HTMLElement | null)?.getAttribute('data-tool') ?? null;
+    const asking = s?.k === 'drawing' && s.asking;
     const words = !s ? ''
-      : this.saying ?? (s.k === 'drawing' ? drawingLine(s.d.shape, canFinish(s.d)) : s.k === 'naming' ? namingLine(s.o.shape) : SHAPING_LINE);
-    let p = this.line.querySelector<HTMLElement>('.tool-words');
-    let acts = this.line.querySelector<HTMLElement>('.tool-acts');
-    if (!p || !acts) {
-      clear(this.line);
-      this.line.append((p = h('p', { class: 'tool-words', role: 'status' })), (acts = h('p', { class: 'tool-acts' })));
-    }
-    if (p.textContent !== words) p.textContent = words;
-    clear(acts);
-    // The keyboard goes back to the map after each press, so Enter finishes and never presses this again.
-    const act = (word: string, on: boolean, fn: () => void, cls: string) => {
-      const b = button(word, () => {
-        fn();
-        if (this.state && this.state.k !== 'naming') this.view?.focusMap();
-      }, { class: cls, 'data-tool': word });
-      b.disabled = !on;
-      acts!.append(b, ' ');
+      : this.saying ?? (s.k === 'drawing' ? (this.small ? TOO_SMALL_LINE : drawingLine(s.d.shape, canFinish(s.d))) : s.k === 'naming' ? namingLine(s.o.shape) : this.byKeys ? SHAPING_KEYS_LINE : SHAPING_LINE);
+    const kind = !s ? '' : asking ? 'asking' : s.k;
+    if (kind !== this.lineOf) this.buildLine(kind);
+    const p = this.line.querySelector<HTMLElement>('.tool-words');
+    if (p && p.textContent !== words) p.textContent = words;
+    const on = (word: string, may: boolean) => {
+      const b = this.acts.get(word);
+      if (b) b.disabled = !may;
     };
     if (s?.k === 'drawing') {
-      act('Finish', canFinish(s.d), () => this.drawTo(finish(s.d)), 'tool-finish');
-      act('Undo point', s.d.acts.length > 0, () => this.drawTo(undoLast(s.d)), 'quiet tool-undo-point');
-      act('Cancel', true, () => this.drawTo(cancel(s.d)), 'quiet tool-cancel');
+      on('Finish', canFinish(s.d));
+      on('Undo point', s.d.acts.length > 0);
     } else if (s?.k === 'shaping') {
-      act('Done', true, () => this.done(), 'tool-done');
-      act('Remove point', s.chosen !== null && canRemove(s.now), () => this.removeChosen(), 'tool-remove');
-      act('Undo', s.past.length > 0, () => this.step(-1), 'quiet tool-undo');
-      act('Redo', s.future.length > 0, () => this.step(1), 'quiet tool-redo');
-      act('Cancel', true, () => this.stop(s.zone), 'quiet tool-cancel');
+      on('Remove point', s.chosen !== null && canRemove(s.now));
+      on('Undo', s.past.length > 0);
+      on('Redo', s.future.length > 0);
     }
-    if (before) this.line.querySelector<HTMLElement>(`[data-tool="${CSS.escape(before)}"]`)?.focus({ preventScroll: true });
+  }
+
+  /** The line's words and presses for one state, made once for as long as it lasts. */
+  private buildLine(kind: string): void {
+    this.lineOf = kind;
+    this.acts.clear();
+    clear(this.line);
+    const s = this.state;
+    if (!s) return;
+    if (kind === 'asking' && s.k === 'drawing') {
+      this.line.append(this.discardBox(s.d.shape, s.d.points.length, () => this.stop(), () => this.keep()));
+      return;
+    }
+    const acts = h('p', { class: 'tool-acts' });
+    this.line.append(h('p', { class: 'tool-words', role: 'status' }), acts);
+    // The keyboard goes back to the map after each press, so Enter finishes and never presses this again.
+    const act = (word: string, fn: () => void, cls: string) => {
+      const b = button(word, () => {
+        fn();
+        if (this.state && this.state.k !== 'naming' && !(this.state.k === 'drawing' && this.state.asking)) this.view?.focusMap();
+      }, { class: cls });
+      this.acts.set(word, b);
+      acts.append(b, ' ');
+    };
+    if (kind === 'drawing') {
+      act('Finish', () => this.state?.k === 'drawing' && this.drawTo(finish(this.state.d)), 'tool-finish');
+      act('Undo point', () => this.undoPoint(), 'quiet tool-undo-point');
+      act('Cancel', () => this.quit(), 'quiet tool-cancel');
+    } else if (kind === 'shaping') {
+      act('Done', () => this.done(), 'tool-done');
+      act('Remove point', () => this.removeChosen(), 'tool-remove');
+      act('Undo', () => this.step(-1), 'quiet tool-undo');
+      act('Redo', () => this.step(1), 'quiet tool-redo');
+      act('Cancel', () => this.state?.k === 'shaping' && this.stop(this.state.zone), 'quiet tool-cancel');
+    }
   }
 
   // ---- where a point lands
@@ -299,7 +367,10 @@ export class ZoneTools implements MapTool {
     if (!s || !at) return false;
     this.pointer = { x: e.clientX, y: e.clientY, alt: e.altKey };
     if (s.k === 'drawing') {
+      // The question is answered first; meanwhile a drag moves the map.
+      if (s.asking) return false;
       this.trail = [at];
+      this.downAt = { x: e.clientX, y: e.clientY };
       return true;
     }
     if (s.k === 'naming') return false;
@@ -349,7 +420,21 @@ export class ZoneTools implements MapTool {
       // The map may have been left under a held button: what was traced still counts.
       const aim = this.aim(e.altKey);
       this.saySnap(null);
-      return this.drawTo(stroke(s.d, raw, aim));
+      const now = performance.now();
+      const from = this.downAt ?? { x: e.clientX, y: e.clientY };
+      const was = this.last;
+      const pressed = raw.length > 0 && isPress(raw, aim.scale);
+      this.last = { x: e.clientX, y: e.clientY, t: now };
+      if (pressed && was && now - was.t <= DOUBLE_MS && this.samePress(s.d, from, was)) return this.view?.invalidate();
+      const next = stroke(s.d, raw, aim);
+      // Nothing came of a press on the first point: there are too few points to close, this near each other.
+      const [fx, fy] = s.d.points.length === 2 ? this.view!.screenAt(s.d.points[0].x, s.d.points[0].y) : [Infinity, Infinity];
+      const [ex, ey] = this.view!.localAt({ clientX: from.x, clientY: from.y });
+      if (pressed && next === s.d && s.d.shape === 'polygon' && Math.hypot(ex - fx, ey - fy) <= CLOSE_PX) {
+        this.small = true;
+        return this.renderLine();
+      }
+      return this.drawTo(next);
     }
     const hold = this.hold;
     this.hold = null;
@@ -358,6 +443,16 @@ export class ZoneTools implements MapTool {
     if (!hold.moving && hold.on.k === 'mid') this.addPoint(s, hold);
     const chosen = hold.on.k === 'centre' ? s.chosen : hold.id;
     this.shapeTo(s, s.now, chosen, hold.from);
+  }
+
+  /** Whether a press lies where the last one did, or on the point that one placed. */
+  private samePress(d: Drawing, at: { x: number; y: number }, was: { x: number; y: number }): boolean {
+    if (Math.hypot(at.x - was.x, at.y - was.y) <= SAME_PX) return true;
+    const p = d.points[d.points.length - 1];
+    if (!p) return false;
+    const [px, py] = this.view!.screenAt(p.x, p.y);
+    const [x, y] = this.view!.localAt({ clientX: at.x, clientY: at.y });
+    return Math.hypot(x - px, y - py) <= SAME_PX;
   }
 
   cancel(): void {
@@ -381,6 +476,7 @@ export class ZoneTools implements MapTool {
     this.pointer = e ? { x: e.clientX, y: e.clientY, alt: e.altKey } : null;
     this.view?.invalidate();
     const s = this.state;
+    if (s?.k === 'drawing' && s.asking) return '';
     if (s?.k === 'drawing') {
       const at = e && this.view?.mapAt(e);
       this.saySnap(at ? this.caught(at, this.aim(e.altKey)) : null);
@@ -425,16 +521,27 @@ export class ZoneTools implements MapTool {
     const undo = ctrl && k === 'z' && !e.shiftKey;
     const redo = ctrl && ((k === 'z' && e.shiftKey) || k === 'y');
     if (s.k === 'drawing') {
-      if (e.key === 'Enter' && !onButton) this.drawTo(finish(s.d));
-      else if (e.key === 'Backspace' || undo) this.drawTo(undoLast(s.d));
-      else if (e.key === 'Escape') this.drawTo(cancel(s.d));
+      if (s.asking) {
+        // The question has the keys: Escape keeps the drawing, and nothing reaches it from behind.
+        if (e.key === 'Escape') this.keep();
+        else return undo || redo || e.key === 'Backspace' || e.key === 'Delete';
+      } else if (e.key === 'Enter' && !onButton) this.drawTo(finish(s.d));
+      else if (e.key === 'Backspace' || undo) this.undoPoint();
+      else if (e.key === 'Escape') this.quit();
       else return redo || e.key === 'Delete';
       return true;
+    }
+    if (!this.byKeys && !['Shift', 'Control', 'Meta', 'AltGraph', 'CapsLock'].includes(e.key)) {
+      this.byKeys = true;
+      this.renderLine();
     }
     if (e.key === 'Enter' && !onButton) this.done();
     else if (e.key === 'Delete' || e.key === 'Backspace') this.removeChosen();
     else if (undo) this.step(-1);
     else if (redo) this.step(1);
+    else if (e.key === ']') this.choose(1);
+    else if (e.key === '[') this.choose(-1);
+    else if (e.key.startsWith('Arrow') && s.chosen !== null && !onButton) this.nudge(e.key, e.shiftKey);
     else if (e.key === 'Escape') {
       if (this.hold?.moving) this.cancel();
       else this.stop(s.zone);
@@ -460,7 +567,7 @@ export class ZoneTools implements MapTool {
       return { ...none, shape: s.o.shape, points: s.o.points.map((p) => [p.x, p.y] as const), ...this.inkOf(s.o.shape, s.look) };
     }
     if (s.k === 'drawing') {
-      const at = this.pointer && v.mapAt({ clientX: this.pointer.x, clientY: this.pointer.y });
+      const at = !s.asking && this.pointer && v.mapAt({ clientX: this.pointer.x, clientY: this.pointer.y });
       const aim = this.aim(this.pointer?.alt ?? false);
       const traced = this.trail && this.trail.length > 1 ? this.trail : null;
       const closes = !!at && wouldClose(s.d, at, aim);
@@ -588,7 +695,29 @@ export class ZoneTools implements MapTool {
   /** One change made: a step to undo, when it changed anything. */
   private shapeTo(s: Extract<State, { k: 'shaping' }>, now: Outline, chosen: string | null, from: Outline = s.now): void {
     const same = sameOutline(from, now);
-    this.set({ ...s, now: same ? from : now, chosen, past: same ? s.past : [...s.past, from], future: same ? s.future : [] });
+    this.set({ ...s, keyed: null, now: same ? from : now, chosen, past: same ? s.past : [...s.past, from], future: same ? s.future : [] });
+  }
+
+  /** The point after the chosen one, or before it, round the outline; with none chosen, the first or the last. */
+  private choose(by: 1 | -1): void {
+    const s = this.state;
+    if (s?.k !== 'shaping' || this.hold) return;
+    const n = s.now.points.length;
+    const i = s.now.points.findIndex((p) => p.id === s.chosen);
+    const to = i < 0 ? (by > 0 ? 0 : n - 1) : (i + by + n) % n;
+    this.set({ ...s, chosen: s.now.points[to].id, keyed: null });
+  }
+
+  /** The chosen point moved by an arrow: a pixel on screen, and never less than a map unit. A run of them is one step to undo. */
+  private nudge(key: string, far: boolean): void {
+    const s = this.state;
+    if (s?.k !== 'shaping' || s.chosen === null || this.hold) return;
+    const by = Math.max(1, Math.round(1 / this.view!.scaleNow())) * (far ? 10 : 1);
+    const p = this.pointOf(s.now, s.chosen);
+    const [dx, dy] = { ArrowLeft: [-by, 0], ArrowRight: [by, 0], ArrowUp: [0, by], ArrowDown: [0, -by] }[key] ?? [0, 0];
+    const now = movePoint(s.now, s.chosen, { x: p.x + dx, y: p.y + dy }, this.frame(), null);
+    if (now === s.now) return;
+    this.set({ ...s, now, past: s.keyed === s.chosen ? s.past : [...s.past, s.now], future: [], keyed: s.chosen });
   }
 
   private removeChosen(): void {
@@ -604,7 +733,7 @@ export class ZoneTools implements MapTool {
     const next = from[from.length - 1];
     if (!next) return;
     const [past, future] = by < 0 ? [from.slice(0, -1), [...to, s.now]] : [[...to, s.now], from.slice(0, -1)];
-    this.set({ ...s, now: next, past, future, chosen: next.points.some((p) => p.id === s.chosen) ? s.chosen : null });
+    this.set({ ...s, keyed: null, now: next, past, future, chosen: next.points.some((p) => p.id === s.chosen) ? s.chosen : null });
   }
 
   private done(): void {
@@ -623,8 +752,9 @@ export class ZoneTools implements MapTool {
     if (!before.points.length) return;
     this.pointer = null;
     this.othersOf = null;
+    this.byKeys = false;
     this.view.boardActed();
-    this.set({ k: 'shaping', zone: id, look: this.lookOf(id), before, now: before, past: [], future: [], chosen: null });
+    this.set({ k: 'shaping', zone: id, look: this.lookOf(id), before, now: before, past: [], future: [], chosen: null, keyed: null });
     this.view.focusMap();
   }
 
@@ -635,7 +765,7 @@ export class ZoneTools implements MapTool {
     const add = h('button', { type: 'submit', class: 'zone-add' }, 'Add to the map');
     const off = button('Discard', () => this.discard(s), { class: 'quiet zone-discard' });
     const acts = h('p', { class: 'zone-acts' }, add, ' ', off);
-    const ask = h('div', { class: 'zone-ask', role: 'group', hidden: true });
+    const ask = h('div', { hidden: true });
     const fields = new Fields(shape, this.view!.usualColour(shape), {
       live: (look) => {
         s.look = look;
@@ -695,11 +825,10 @@ export class ZoneTools implements MapTool {
     }, 4000);
   }
 
-  /** Discard drops the drawing, after one question when it has more than three points. */
+  /** Discard drops the drawing, after one question. */
   private discard(s: Extract<State, { k: 'naming' }>): void {
     if (s.sent) return this.formParts!.off.disabled ? undefined : this.stop();
-    if (s.o.points.length > 3 && !s.asking) return this.askDiscard(s, true);
-    this.stop();
+    if (!s.asking) this.askDiscard(s, true);
   }
 
   private askDiscard(s: Extract<State, { k: 'naming' }>, open: boolean): void {
@@ -709,9 +838,8 @@ export class ZoneTools implements MapTool {
     p.ask.hidden = !open;
     clear(p.ask);
     if (!open) return p.off.focus({ preventScroll: true });
-    const yes = button('Discard', () => this.stop(), { class: 'danger zone-discard-yes' });
-    p.ask.append(h('p', {}, discardAsk(s.o.shape, s.o.points.length)), h('p', { class: 'zone-acts' }, yes, ' ', button('Keep it', () => this.askDiscard(s, false), { class: 'quiet zone-discard-no' })));
-    yes.focus({ preventScroll: true });
+    p.ask.append(this.discardBox(s.o.shape, s.o.points.length, () => this.stop(), () => this.askDiscard(s, false)));
+    p.ask.querySelector<HTMLElement>('.discard-yes')?.focus({ preventScroll: true });
   }
 
   /** The kinds this world's people use, read once, when a form or a card first asks for one. */
@@ -733,6 +861,10 @@ export class ZoneTools implements MapTool {
   private lookOf(id: string): Look {
     const row = this.o.board.zones.rowNow(id);
     return { name: str(row, 'name') ?? '', kind: kindOf(row?.supertype), colour: zoneColour(row?.atlas_color), opacity: zoneOpacity(row?.atlas_opacity) };
+  }
+
+  saving(): readonly string[] {
+    return this.o.board.zones.saving;
   }
 
   /** Said on a phone's card, where nothing is drawn or changed. */
@@ -779,13 +911,16 @@ export class ZoneTools implements MapTool {
       if (c.head.firstChild?.nodeType === Node.TEXT_NODE) c.head.firstChild.textContent = name;
       else c.head.prepend(name);
     }
-    c.type.textContent = `${shapeName(shape)} · ${plural(points, 'point')}`;
+    c.type.textContent = [shapeName(shape), plural(points, 'point'), ...(board.zones.waiting(c.id) ? [NOT_SAVED_YET] : [])].join(' · ');
     c.said.textContent = str(row, 'subtype') ?? '';
     c.said.hidden = !c.said.textContent;
     c.fields.set(this.lookOf(c.id));
     const rest = board.zones.held(c.id) || !board.takesActs;
     c.fields.rest(rest);
-    const key = JSON.stringify([rest, this.asking && { ...this.asking, d: null }, name]);
+    // The presses stay the same ones while what they say does: a name saved as one of them is pressed loses no press.
+    const key = JSON.stringify([rest, this.asking && { ...this.asking, d: null }]);
+    const q = c.acts.querySelector('#zone-delete-q');
+    if (q && this.asking?.is === 'asked') q.textContent = deleteAsk(name, shape, this.asking.points, this.asking.maps);
     if (key === c.shown) return;
     c.shown = key;
     const kept = c.acts.contains(document.activeElement);
@@ -795,7 +930,9 @@ export class ZoneTools implements MapTool {
       const q = h('p', { id: 'zone-delete-q' }, deleteAsk(name, shape, a.points, a.maps));
       const yes = button('Delete', () => {
         this.asking = null;
-        if (board.zones.remove(c.id, mapId, a.d)) this.view?.clearSelection();
+        if (!board.zones.remove(c.id, mapId, a.d)) return;
+        this.view?.clearSelection();
+        this.view?.focusMap();
       }, { class: 'danger zone-delete-yes', 'aria-describedby': 'zone-delete-q' });
       yes.addEventListener('keydown', (e) => e.repeat && e.key === 'Enter' && e.preventDefault());
       yes.disabled = rest;

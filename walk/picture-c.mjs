@@ -198,15 +198,21 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     const moved = Object.entries(seen).filter(([, at]) => at !== was);
     check('the map neither moves nor changes its size when a line over it, the form or the card comes or goes', moved.length === 0 && Object.keys(seen).length === 11, JSON.stringify([was, moved]));
     // The same with the side card over part of the map.
-    await page.click('.zoom button >> nth=0');
     await page.keyboard.press('Escape');
+    await page.click('.zoom button >> nth=0');
+    await page.click('.zoom button >> nth=0');
     await sleep(250);
     const near_ = await stands();
     await begin(page);
-    for (const q of [[1000, 760], [1200, 760], [1200, 500], [1000, 500]]) await click(page, ...q);
-    await page.keyboard.press('Enter');
+    for (const q of [[1000, 250], [1200, 250], [1200, 400], [1000, 400]]) await page.mouse.click(...q);
+    await page.mouse.click(1000, 250);
     await sleep(250);
-    check('nor when the map is near and the form opens over the outline’s side', (await stands()) === near_, JSON.stringify([near_, await stands()]));
+    const formed = await stands();
+    const naming = (await tool(page))?.k;
+    await page.click('.zone-discard');
+    await page.click('.zone-ask .danger');
+    await sleep(250);
+    check('nor when the closing press brings the form over the region, nor on Discard', naming === 'naming' && formed === near_ && (await stands()) === near_, JSON.stringify([naming, near_, formed, await stands()]));
     await ctx.close();
   });
 
@@ -265,12 +271,12 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     check('C2 its points lie on what the hand drew', off < 0.06, String(off));
     // The question before what was drawn is dropped, and its other answer.
     await page.click('.zone-discard');
-    const asked = await text(page, '.zone-ask p');
-    await page.click('.zone-discard-no');
+    const asked = await text(page, '.discard-ask p');
+    await page.click('.discard-no');
     const kept = (await tool(page))?.k;
     await page.keyboard.press('Escape');
-    await page.click('.zone-discard-yes');
-    check('Discard asks once for more than three points, and drops it', asked === `Discard this region and its ${t.points.length} points?` && kept === 'naming' && (await tool(page)) === null && writes(keel).length === 0, JSON.stringify([asked, kept]));
+    await page.click('.discard-yes');
+    check('Discard asks once, and drops it', asked === `Discard this region and its ${t.points.length} points?` && kept === 'naming' && (await tool(page)) === null && writes(keel).length === 0, JSON.stringify([asked, kept]));
     // Pressed points, then a stroke, then a point: Undo point takes the stroke whole.
     await begin(page, 'line');
     await click(page, 300, 200);
@@ -724,6 +730,324 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     await until(page, () => !!document.querySelector('.board-status:not([hidden])'));
     check('a key no longer taken is said as for a Pin, and the form stays with what was drawn', (await text(page, '.board-status'))?.startsWith('Lost was not saved: OnlyWorlds did not accept this key.') && (await tool(page))?.k === 'naming' && (await page.locator('.zone-add').isEnabled()), await text(page, '.board-status'));
     await ctx.close();
+  });
+
+  // question. A question open over the map is answered by its own keys, and what could be finished is asked about.
+  await part('question', async () => {
+    const dialog = (page) => page.evaluate(() => document.querySelector('#leave-words')?.textContent ?? null);
+    const same = (a, b) => JSON.stringify([a?.k, a?.points]) === JSON.stringify([b?.k, b?.points]);
+    const heard = [];
+    for (const state of ['drawing', 'naming', 'shaping']) {
+      const { ctx, page } = await session(OWNER, LAPTOP);
+      await openMap(page, ISLE, 'The Low Isles');
+      if (state === 'shaping') {
+        await openCard(page, 440, 550);
+        await page.click('.zone-reshape');
+        await dragMap(page, [430, 540], [380, 500]);
+      } else {
+        await begin(page);
+        for (const q of QUAD) await click(page, ...q);
+        if (state === 'naming') {
+          await page.keyboard.press('Enter');
+          await page.fill('.zf-name', 'Thornmere');
+        }
+      }
+      const was = await tool(page);
+      for (const key of ['Control+z', 'Backspace', 'Escape']) {
+        await page.evaluate(() => history.back());
+        await page.waitForSelector('#leave-words');
+        await page.keyboard.press(key);
+        await sleep(250);
+        const open = await dialog(page);
+        if (!same(was, await tool(page)) || (key === 'Escape') === !!open) heard.push(`${state} ${key}: ${open ? 'open' : 'shut'}, ${JSON.stringify((await tool(page))?.points?.length)}`);
+        if (open) await page.click('.leave-stay');
+        await sleep(200);
+      }
+      if ((await nameNow(page)) !== 'The Low Isles') heard.push(`${state}: left the map`);
+      await ctx.close();
+    }
+    check('with the question whether to leave open, the tool hears no key, and Escape stays', heard.length === 0, heard.join(' | '));
+
+    const missed = [];
+    for (const [shape, points, name] of [['polygon', QUAD.slice(0, 3), 'region'], ['line', QUAD.slice(0, 2), 'line']]) for (const naming of [false, true]) {
+      const { keel, ctx, page } = await session(OWNER, LAPTOP);
+      await openMap(page, TOWN, 'Saltmarsh Town');
+      const drawIt = async () => {
+        await begin(page, shape);
+        for (const [x, y] of points) await click(page, x - 200, y);
+        if (naming) await page.keyboard.press('Enter');
+      };
+      const what = `${name}${naming ? ' being named' : ''}`;
+      await drawIt();
+      for (const [how, go] of [['Back', () => page.evaluate(() => history.back())], ['the path', () => page.locator('.path-step').first().click()], ['the way back', () => page.click('button.back')]]) {
+        await go();
+        await sleep(300);
+        if ((await dialog(page)) !== `The ${name} you are drawing is not saved: it goes when you leave.`) missed.push(`${what}, ${how}`);
+        if (await page.locator('.leave-stay').count()) await page.click('.leave-stay');
+        await sleep(200);
+        if (!(await tool(page))) { await page.goto(`${base}/`); throw new Error(`${what}: gone by ${how} (${missed.join('; ')})`); }
+      }
+      if (await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))) missed.push(`${what}, a reload`);
+      const asks = `Discard this ${name} and its ${points.length} points?`;
+      await page.keyboard.press('Escape');
+      if ((await text(page, '.discard-ask p')) !== asks || !(await tool(page))) missed.push(`${what}, Escape`);
+      await page.keyboard.press('Escape');
+      if ((await page.locator('.discard-ask').filter({ visible: true }).count()) || !(await tool(page))) missed.push(`${what}, Escape again keeps it`);
+      await page.click(naming ? '.zone-discard' : '.tool-cancel');
+      if ((await text(page, '.discard-ask p')) !== asks) missed.push(`${what}, ${naming ? 'Discard' : 'Cancel'}`);
+      await page.click('.discard-yes').catch(() => missed.push(`${what}, no answer to press`));
+      if ((await tool(page)) || writes(keel).length) missed.push(`${what}, dropped`);
+      await ctx.close();
+    }
+    check('what could be finished, three points of a region or two of a line, is asked about before Back, the path, the way back, a reload, Escape and Discard', missed.length === 0, missed.join(' | '));
+  });
+
+  // twice. The second half of a double press does nothing to what the first half brought; quick presses each count.
+  await part('twice', async () => {
+    const { keel, ctx, page } = await session(OWNER, LAPTOP);
+    await openMap(page, ISLE, 'The Low Isles');
+    await page.click('.zoom button >> nth=0');
+    await page.click('.zoom button >> nth=0');
+    await sleep(300);
+    const box = async (q) => { const b = await page.locator(q).boundingBox(); return [b.x + b.width * 0.7, b.y + b.height / 2]; };
+    const pts = [[300, 300], [420, 300], [420, 420], [350, 450]];
+    await begin(page);
+    for (const q of pts) await page.mouse.click(...q);
+    await page.keyboard.press('Enter');
+    const under = {};
+    for (const q of ['.zone-discard', '.zf-opacity', '.swatch[aria-label="Red"]', '.zf-any', '.zf-name']) under[q] = await box(q);
+    await page.click('.zone-discard');
+    if (await page.locator('.discard-yes').count()) await page.click('.discard-yes');
+    const wrong = [];
+    for (const [q, [x, y]] of Object.entries(under)) {
+      await sleep(600);
+      if (await tool(page)) await page.reload();
+      await begin(page);
+      await page.mouse.click(x, y);
+      await sleep(560);
+      for (const p of pts.slice(1)) { await page.mouse.click(...p); await sleep(560); }
+      await page.mouse.click(x, y, { clickCount: 1 });
+      await sleep(120);
+      await page.mouse.down({ clickCount: 2 });
+      await page.mouse.up({ clickCount: 2 });
+      await sleep(200);
+      const now = await page.evaluate(() => ({ k: window.__mapper.tool?.k, opacity: document.querySelector('.zf-opacity')?.value, own: document.querySelector('.swatch-own')?.getAttribute('aria-pressed'), ask: [...document.querySelectorAll('.discard-ask')].some((e) => !e.hidden && e.getClientRects().length), focus: document.activeElement?.className }));
+      if (now.k !== 'naming' || now.opacity !== '12' || now.own !== 'true' || now.ask || !/zf-name/.test(now.focus)) wrong.push(`${q}: ${JSON.stringify(now)}`);
+      if (now.k) {
+        await sleep(500);
+        await page.click('.zone-discard');
+        if (await page.locator('.discard-yes').count()) await page.click('.discard-yes');
+      }
+    }
+    check('a double press that finishes a region presses nothing on the card it brings, whatever comes under it', wrong.length === 0, wrong.join(' | '));
+    // A region under the panel's place, pressed twice: its card comes over it, and nothing on the card is pressed.
+    await sleep(600);
+    await page.click('.zoom button >> nth=2');
+    await page.click('.board-toggle');
+    await sleep(300);
+    // Every place a press of the tool's own puts something: pressed twice in one place.
+    const twice = async (q) => { const b = await page.locator(q).boundingBox(); await page.mouse.dblclick(b.x + b.width / 2, b.y + b.height / 2, { delay: 30 }); await sleep(250); };
+    const seen = [];
+    await page.click('.draw-press');
+    await twice('.draw-row[data-shape="polygon"]');
+    seen.push(['a row of Draw', (await tool(page))?.k === 'drawing' && (await tool(page)).points.length === 0]);
+    await sleep(500);
+    await twice('.tool-cancel');
+    seen.push(['Cancel', (await tool(page)) === null && (await selected(page)).length === 0 && (await page.locator('.draw-menu').isHidden())]);
+    await sleep(500);
+    await openCard(page, 440, 550);
+    await sleep(600);
+    await twice('.zone-reshape');
+    seen.push(['Change the outline', (await tool(page))?.k === 'shaping' && (await tool(page)).chosen === null]);
+    await sleep(500);
+    await twice('.tool-done');
+    seen.push(['Done', (await tool(page)) === null && (await page.locator('.zone-card').isVisible())]);
+    await sleep(500);
+    await twice('.zone-delete');
+    await sleep(300);
+    seen.push(['Delete', keel.row(WORLD, 'zone', FEN) !== null && (await page.locator('.zone-delete-yes').isVisible())]);
+    await sleep(500);
+    await twice('.zone-delete-no');
+    seen.push(['Cancel of Delete', keel.row(WORLD, 'zone', FEN) !== null && !(await page.locator('.zone-delete-yes').count()) && (await tool(page)) === null]);
+    check('pressed twice, each press of the tool and the card does one thing', seen.every(([, ok]) => ok) && writes(keel).length === 0, seen.filter(([, ok]) => !ok).map(([n]) => n).join());
+    // A double press that slips is one point; two presses apart, or later, are two.
+    await sleep(500);
+    await page.keyboard.press('Escape');
+    await begin(page, 'line');
+    const p = await at(page, 700, 300);
+    const count = async () => (await tool(page)).points.length;
+    await page.mouse.click(p.x, p.y);
+    await sleep(90);
+    await page.mouse.click(p.x + 2, p.y + 1);
+    const slip = await count();
+    await sleep(90);
+    await page.mouse.click(p.x + 14, p.y);
+    const apart = await count();
+    await sleep(700);
+    await page.mouse.click(p.x + 17, p.y + 2);
+    check('a double press that slips two pixels places one point; a press farther off, or later, its own', slip === 1 && apart === 2 && (await count()) === 3, JSON.stringify([slip, apart, await count()]));
+    // Quick presses of Undo point, and of Undo in an outline.
+    for (let i = 0; i < 5; i++) { await sleep(20); await page.mouse.click(p.x + 40 + 30 * i, p.y - 30); }
+    const many = await count();
+    const u = await page.locator('.tool-undo-point').boundingBox();
+    for (let i = 0; i < 4; i++) { await page.mouse.click(u.x + 20, u.y + 10); await sleep(90); }
+    const left = await count();
+    await page.keyboard.press('Escape');
+    if (await page.locator('.discard-yes').count()) await page.click('.discard-yes');
+    await sleep(600);
+    await openCard(page, 440, 550);
+    await page.click('.zone-reshape');
+    let from = [430, 540];
+    for (const to of [[400, 520], [380, 500], [360, 480], [340, 460]]) { await dragMap(page, from, to); from = to; }
+    const b = await page.locator('.tool-undo').boundingBox();
+    for (let i = 0; i < 4; i++) { await page.mouse.click(b.x + 14, b.y + 10); await sleep(90); }
+    check('Undo point, and Undo in an outline, pressed four times in half a second take back four', many === 8 && left === 4 && near([(await tool(page)).points[0]], [[430, 540]]), JSON.stringify([many, left, (await tool(page)).points[0]]));
+    await ctx.close();
+  });
+
+  // card. What is typed or changed on the card and the press that follows it both happen; one that waits looks it.
+  await part('card', async () => {
+    const lost = [];
+    for (const [press, came] of [['.zone-reshape', (page) => tool(page).then((t) => t?.k === 'shaping')], ['.zone-delete', (page) => until(page, () => !!document.querySelector('.zone-delete-yes'), null, 3000)]]) for (const field of ['.zf-name', '.zf-kind']) {
+      const { keel, ctx, page } = await session(OWNER, LAPTOP);
+      await openMap(page, ISLE, 'The Low Isles');
+      await openCard(page, 440, 550);
+      await page.click(field);
+      await page.keyboard.press('End');
+      await page.keyboard.type(' West');
+      await page.click(press);
+      await idle(page);
+      const z = keel.row(WORLD, 'zone', FEN);
+      if (!(await came(page)) || !/West$/.test(field === '.zf-name' ? z.name : z.supertype ?? '')) lost.push(`${field} then ${press}: ${z.name}, ${z.supertype}, ${(await tool(page))?.k}`);
+      await ctx.close();
+    }
+    check('a name or a kind typed and then Change the outline or Delete pressed: it is saved, and the press happens', lost.length === 0, lost.join(' | '));
+
+    const { keel, ctx, page } = await session(OWNER, LAPTOP);
+    await openMap(page, ISLE, 'The Low Isles');
+    await openCard(page, 440, 550);
+    for (let i = 0; i < 2; i++) keel.fault({ on: (r) => r.m === 'PATCH', delayMs: 300 });
+    await page.click('.zf-name');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' West');
+    await page.keyboard.press('Tab');
+    await page.click('.zone-card .swatch[aria-label="Red"]');
+    await page.click('.zone-delete');
+    await page.click('.zone-delete-yes');
+    await idle(page);
+    await sleep(150);
+    const said = await text(page, '.board-status').catch(() => null);
+    const focus = await page.evaluate(() => document.activeElement?.className ?? '');
+    check('a name and a colour changed and Delete at once: deleted, no one else blamed, the keyboard on the map', keel.row(WORLD, 'zone', FEN) === null && !(await page.locator('.board-status').isVisible()) && /surface/.test(focus), JSON.stringify([keel.row(WORLD, 'zone', FEN)?.name, said, focus]));
+    await sleep(600);
+    await page.keyboard.press('Control+z');
+    await idle(page);
+    const back = keel.row(WORLD, 'zone', FEN);
+    check('and Undo brings it back as it last was', back?.name === 'The Fen West' && back.atlas_color === '#c93a34' && world(keel, FEN).length === 4, JSON.stringify(back));
+    // Saved with no connection, its form closed, the map left and opened again.
+    const down = () => { for (let i = 0; i < 60; i++) keel.fault({ on: (r) => r.m !== 'OPTIONS' && r.m !== 'GET', then: 'drop' }); };
+    await page.keyboard.press('Escape');
+    await begin(page);
+    for (const q of QUAD) await click(page, ...q);
+    await page.keyboard.press('Enter');
+    await page.fill('.zf-name', 'Thornmere');
+    await page.click('.zf-any', { trial: true });
+    await page.click('.zone-form .swatch[aria-label="Red"]');
+    down();
+    for (let i = 0; i < 30; i++) keel.fault({ on: (r) => r.m === 'GET' && /ids=/.test(r.q), then: 'drop' });
+    await page.click('.zone-add');
+    await until(page, () => !!document.querySelector('.board-status:not([hidden])'));
+    await page.click('.zone-discard');
+    await page.goBack();
+    await page.waitForSelector('.world-page .map-row');
+    await openMap(page, ISLE, 'The Low Isles');
+    await sleep(300);
+    const edge = () => page.evaluate(([a, b]) => {
+      const c = document.querySelector('canvas.surface-flat');
+      const r = c.getBoundingClientRect();
+      const k = c.width / r.width;
+      const [p, q] = [window.__mapper.pointOf(...a, 0), window.__mapper.pointOf(...b, 0)];
+      const [x, y] = [(p.x + q.x) / 2 - r.left, (p.y + q.y) / 2 - r.top];
+      // Down across the edge: how many red pixels, and whether they are in one run.
+      const d = [...Array(17).keys()].map((i) => c.getContext('2d').getImageData(Math.round(x * k), Math.round((y - 8 + i) * k), 1, 1).data).map((v) => v[0] > v[1] + 60);
+      return { red: d.filter(Boolean).length, runs: d.filter((v, i) => v && !d[i - 1]).length };
+    }, [QUAD[0], QUAD[1]]);
+    const waits = await edge();
+    await openCard(page, 860, 620).catch(() => null);
+    const card = await text(page, '.card .type');
+    const retry = await page.locator('.board-retry').isVisible();
+    check('a region not in the world yet, its map opened again, is drawn hollow, its card says so, and Try again is there', waits.runs === 2 && /not saved yet/.test(card ?? '') && retry && zoneNamed(keel, 'Thornmere') === null, JSON.stringify([waits, card, retry]));
+    keel.clearFaults();
+    if (retry) await page.click('.board-retry');
+    await idle(page);
+    await page.keyboard.press('Escape');
+    await sleep(250);
+    const saved = await edge();
+    check('and once it is in the world it looks like any other', zoneNamed(keel, 'Thornmere') !== null && saved.runs === 1 && !(await page.locator('.board-status').isVisible()), JSON.stringify([saved, zoneNamed(keel, 'Thornmere')?.name]));
+    await ctx.close();
+  });
+
+  // keys. An outline changed by the keyboard alone; and the small things about keys and room.
+  await part('keys', async () => {
+    const { keel, ctx, page } = await session(OWNER, LAPTOP);
+    await openMap(page, ISLE, 'The Low Isles');
+    await openCard(page, 440, 550);
+    await page.focus('.zone-reshape');
+    await page.keyboard.press('Enter');
+    const before = await line(page);
+    const cam = () => page.evaluate(() => window.__mapper.camera);
+    const c0 = await cam();
+    await page.keyboard.press('ArrowRight');
+    const c1 = await cam();
+    const said = await line(page);
+    const chose = [];
+    for (const k of [']', ']', '[', '[', '[']) { await page.keyboard.press(k); chose.push((await tool(page)).chosen); }
+    check('by keyboard: with no point chosen the arrows pan, and the line then says the keys', c1.cx !== c0.cx && before !== said && /\[ and \]/.test(said ?? ''), JSON.stringify([before, said]));
+    check('by keyboard: ] and [ choose the point after and before, round the outline', chose.join() === '0,1,0,3,2', chose.join());
+    const was = (await tool(page)).points[2];
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowUp');
+    const one = (await tool(page)).points[2];
+    await page.keyboard.press('Shift+ArrowRight');
+    const ten = (await tool(page)).points[2];
+    const step = one[0] - was[0];
+    check('by keyboard: the arrows move the chosen point, Shift ten times as far, and the map stays', step > 0 && one[1] - was[1] === step && ten[0] - one[0] === 10 * step && (await cam()).cx === c1.cx, JSON.stringify([was, one, ten]));
+    await page.keyboard.press('Delete');
+    const three = (await tool(page)).points.length;
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Enter');
+    await idle(page);
+    check('by keyboard: Delete takes the point out, Enter is Done', three === 3 && near(world(keel, FEN).slice(2, 3), [ten], 0) && (await tool(page)) === null, JSON.stringify([three, world(keel, FEN), ten]));
+    // Enter after a press on the zoom finishes.
+    await page.keyboard.press('Escape');
+    await begin(page);
+    for (const q of QUAD) await click(page, ...q);
+    await page.click('.zoom button >> nth=1');
+    const s = (await cam()).s;
+    await page.keyboard.press('Enter');
+    check('Enter after a press on the zoom finishes the region and zooms no more', (await tool(page)).k === 'naming' && (await cam()).s === s, JSON.stringify([(await tool(page)).k, s, (await cam()).s]));
+    await page.keyboard.press('Escape');
+    await page.click('.discard-yes');
+    await begin(page);
+    const p = await at(page, 1300, 300);
+    for (const [dx, dy] of [[0, 0], [9, 0], [2, 8]]) { await page.mouse.click(p.x + dx, p.y + dy); await sleep(560); }
+    check('a region too small to close says to zoom in', (await line(page)) === 'Zoom in to draw this small.', await line(page));
+    await ctx.close();
+    const word = 'Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch';
+    const n = await session(OWNER, LAPTOP, { mod: (rows) => { rows.zone[0].name = word; } });
+    await openMap(n.page, ISLE, 'The Low Isles');
+    await openCard(n.page, 440, 550);
+    await n.page.click('.zone-delete');
+    await n.page.waitForSelector('.zone-delete-yes');
+    const wide = await n.page.evaluate(() => { const e = document.querySelector('#zone-delete-q'); const c = document.querySelector('.panel'); return [e.scrollWidth, e.clientWidth, c.scrollWidth, c.clientWidth]; });
+    check('a long unbroken name wraps in the question before a delete', wide[0] <= wide[1] && wide[2] <= wide[3], wide.join());
+    await n.page.click('.zone-delete-no');
+    await n.page.click('.zone-reshape');
+    await n.page.setViewportSize({ width: 390, height: 700 });
+    await sleep(300);
+    const cut = await n.page.evaluate(() => [...document.querySelectorAll('.tool-acts button')].filter((b) => { const r = b.getBoundingClientRect(); return !b.contains(document.elementFromPoint(r.left + 3, r.top + 3)) || !b.contains(document.elementFromPoint(r.right - 3, r.bottom - 3)); }).map((b) => b.textContent));
+    check('in a window narrowed to 390 every press of the tool is whole', cut.length === 0, cut.join());
+    await n.ctx.close();
   });
 
   // owed. A place's name grows in its own place; a Pin of somebody else's put back; a short phone's failed save.

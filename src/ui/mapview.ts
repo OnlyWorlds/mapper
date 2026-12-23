@@ -28,6 +28,7 @@ import { MARK_RING_R, PIN_R, readTheme, Renderer, SELECT_RING_R, MAP_SIGN, SKETC
 import type { Surface3D } from '../view/three3d';
 import { backButton, button, clear, h, isPhone, typeName } from './dom';
 import { goInSaid, keepGoInSaid } from './said';
+import { readMapSeconds } from './second-half';
 import { makeModes, SLOP, type ModeHost, type ModeName, type PointerTool } from './modes';
 import { placeZoneNames, SpotCache, type ZoneName } from '../core/zone-names';
 import { NAMES_TOGGLE, shapeName } from '../core/zone-words';
@@ -60,6 +61,8 @@ export interface MapTool extends PointerTool {
   cardOf(id: string): HTMLElement | null;
   cardNote(): string | null;
   leaveCard(): void;
+  /** The regions whose drawing or outline is not in the world yet: drawn hollow, as a Pin is. */
+  saving(): readonly string[];
   askDelete(id: string): Promise<void>;
   /** Its state, for a walk to read. */
   readonly walk: { k: string; shape: string; points: [number, number][]; chosen: number | null; light: [number, number] | null; centre: [number, number] | null } | null;
@@ -185,6 +188,11 @@ function load3d(limitMs: number): Promise<typeof import('../view/three3d')> {
     const t = setTimeout(() => rej(new Error('time limit')), limitMs);
     p.then((m) => { clearTimeout(t); res(m); }, (e) => { clearTimeout(t); rej(e); });
   });
+}
+
+/** The page asks something over the map: whether to leave, or the PIN. */
+function questionOpen(): boolean {
+  return !!document.querySelector('dialog[open]') || !!document.activeElement?.closest('.pin-ask');
 }
 
 /** Focus in a field a person types in: their keys are their own (Backspace, Ctrl+Z). */
@@ -437,9 +445,9 @@ export class MapView implements ModeHost {
     const panel = h('aside', { class: 'panel', id: 'panel', hidden: true }, card, list);
     const tip = h('div', { class: 'tip', role: 'tooltip', hidden: true });
     const zoom = h('div', { class: 'zoom' },
-      button('+', () => this.zoomButton(1.6), { 'aria-label': 'Zoom in' }),
-      button('−', () => this.zoomButton(1 / 1.6), { 'aria-label': 'Zoom out' }),
-      button('Fit', () => this.fitButton(), { 'aria-label': 'Fit the map' }));
+      button('+', (e) => this.zoomed(e, () => this.zoomButton(1.6)), { 'aria-label': 'Zoom in' }),
+      button('−', (e) => this.zoomed(e, () => this.zoomButton(1 / 1.6)), { 'aria-label': 'Zoom out' }),
+      button('Fit', (e) => this.zoomed(e, () => this.fitButton()), { 'aria-label': 'Fit the map' }));
     const lost = h('div', { class: 'lost', hidden: true }, 'The drawing was lost by the browser. It is drawn again when the browser gives it back.');
     const readout = host.measure ? h('div', { class: 'readout', 'aria-live': 'off' }) : null;
     // The 3D view's labels: text nodes over its canvas (the list view is what a screen reader reads).
@@ -1325,6 +1333,12 @@ export class MapView implements ModeHost {
     if (this.camera && this.scene) this.host.writer.gestureEnded(this.reading.id, atOf(this.camera, this.view), idle);
   }
 
+  /** With a tool in hand a press of the zoom gives the keyboard back to the map: Enter then finishes, and zooms no more. */
+  private zoomed(e: MouseEvent, zoom: () => void): void {
+    zoom();
+    if (this.tool && e.detail) this.focusMap();
+  }
+
   private zoomButton(f: number): void {
     // In 3D the camera is the person's own and never written to the address.
     if (this.surface && this.is3d) return this.surface.dolly(f);
@@ -1608,7 +1622,8 @@ export class MapView implements ModeHost {
     // A key while a tool is in hand is the tool's first, wherever the focus is: Enter finishes, Escape
     // cancels, and none of the board's own (Undo, Delete) reaches the map's rows meanwhile.
     const toolKey = (e: KeyboardEvent) => {
-      if (!this.tool) return;
+      // A question open over the map (whether to leave, a PIN) has the keys to itself.
+      if (!this.tool || questionOpen()) return;
       const typing = inTextField(document.activeElement);
       const onMap = document.activeElement === this.canvas || document.activeElement === document.body;
       if (e.key === ' ' && onMap) {
@@ -1664,7 +1679,7 @@ export class MapView implements ModeHost {
     }, { capture: true });
     // The card a first press opened may stand under the second: that click is still the second press,
     // and the click a tap itself leaves behind is none, so neither reaches the card.
-    on(this.root, 'click', (e: MouseEvent) => {
+    const onCard = (e: MouseEvent) => {
       if (e.target === (this.surface?.canvas ?? this.canvas) || !e.detail) return;
       const now = performance.now();
       const left = this.double.leftover(e.clientX, e.clientY, now);
@@ -1673,7 +1688,14 @@ export class MapView implements ModeHost {
       e.preventDefault();
       e.stopPropagation();
       if (second) this.enter(second, e.clientX, e.clientY);
-    }, { capture: true });
+    };
+    on(this.root, 'click', onCard, { capture: true });
+    // Where the guard of the whole page lets such a press go, it is read here all the same.
+    readMapSeconds((e) => {
+      if (e.type === 'click') return onCard(e);
+      this.maySecond = this.double.down(e.clientX, e.clientY, performance.now());
+    });
+    this.disposers.push(() => readMapSeconds(null));
     // The keyboard moved by the person (a press anywhere, a focus they move) drops the pending focus
     // to a just-made element's Link to: the page never takes the keyboard back from them.
     on(window, 'pointerdown', () => {
@@ -1683,6 +1705,7 @@ export class MapView implements ModeHost {
       if (this.focusLinkTo && !(e.target as HTMLElement | null)?.classList?.contains('link-to')) this.focusLinkTo = false;
     });
     on(window, 'keydown', (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
       const justMade = this.sketchJustMade;
       // (The Enter that made it reaches here too, from its name field: that one is not another press.)
       if (endsSketchHold(e) && (e.target as HTMLElement | null)?.id !== 'sketch-name') this.sketchJustMade = null;
@@ -1814,7 +1837,8 @@ export class MapView implements ModeHost {
     }
     const busy = this.board ? [...this.board.saving()] : [];
     const saving = this.board ? new Set(busy.map((id) => `pin:${id}`)) : undefined;
-    const savingZones = busy.length ? new Set(busy.map((id) => `zone:${id}@${this.reading.id}`)) : undefined;
+    const held = this.board?.zones?.saving() ?? [];
+    const savingZones = held.length ? new Set(held.map((id) => `zone:${id}@${this.reading.id}`)) : undefined;
     const g = this.sketchGrab;
     const sketches = this.sketchList().map((k) => (g?.at && g.id === k.id ? { ...k, x: g.at[0], y: g.at[1] } : k));
     const pending = this.pendingLines();

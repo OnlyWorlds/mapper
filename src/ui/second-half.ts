@@ -1,31 +1,73 @@
-// One guard for every button and link of the page: the second half of a double click never presses what
-// the first half brought under the pointer (core/ways.ts, `SecondHalf`). It listens at the window, before
-// anything else, so a new page, card or button needs no guard of its own. A press made by a key has no
-// click count and is left alone.
-import { SecondHalf } from '../core/ways';
+// One guard for the whole page: the second half of a double press never presses what the first half brought
+// under the pointer (core/ways.ts, `SecondHalf`), whatever kind of control it is, and also where the first
+// half was a press on the map. It listens at the window, before anything else, so a new page, card or
+// control needs no guard of its own. A press made by a key has no click count and is left alone.
+import { DOUBLE_PX, SecondHalf } from '../core/ways';
 
-const buttonOf = (e: Event): Element | null => (e.target instanceof Element ? e.target.closest('button, a, summary') : null);
+const CONTROLS = 'button, a, summary, input, select, textarea, label';
+
+/** What a press is on: the map drawn, or a control (a label is its field), or nothing that answers. */
+function pressedOn(e: Event): Element | null {
+  const t = e.target;
+  if (!(t instanceof Element)) return null;
+  if (t instanceof HTMLCanvasElement) return t;
+  const c = t.closest(CONTROLS);
+  return c instanceof HTMLLabelElement ? c.control ?? c : c;
+}
+
+/** The controls that stand where a second press may fall: they were there before the first did anything. */
+function around(x: number, y: number): Set<Element> {
+  const out = new Set<Element>();
+  for (const el of document.querySelectorAll(CONTROLS)) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || x < r.left - DOUBLE_PX || x > r.right + DOUBLE_PX || y < r.top - DOUBLE_PX || y > r.bottom + DOUBLE_PX) continue;
+    out.add(el instanceof HTMLLabelElement ? el.control ?? el : el);
+  }
+  return out;
+}
+
+/** The open map's own reading of a second press that fell on what its first press brought (a Location's double press still goes in). */
+let ofMap: ((e: MouseEvent) => void) | null = null;
+export function readMapSeconds(fn: ((e: MouseEvent) => void) | null): void {
+  ofMap = fn;
+}
 
 export function guardSecondHalves(): void {
   const guard = new SecondHalf();
-  /** A pointer went down astray: its click is let go too, however long it was held. */
+  /** A pointer went down astray: all that comes of that press is let go, however long it was held. */
   let astray = false;
+  /** The press now down, or last down, began on the map. */
+  let onMap = false;
   const drop = (e: Event) => {
+    if (onMap && (e.type === 'pointerdown' || e.type === 'click')) ofMap?.(e as MouseEvent);
     e.preventDefault();
     e.stopImmediatePropagation();
   };
   window.addEventListener('pointerdown', (e) => {
-    astray = guard.astray(buttonOf(e), e.clientX, e.clientY, performance.now());
-    if (astray) drop(e);
+    const on = pressedOn(e);
+    const now = performance.now();
+    astray = guard.astray(on, e.clientX, e.clientY, now);
+    if (astray) return drop(e);
+    onMap = on instanceof HTMLCanvasElement;
+    if (onMap) guard.pressed(on, e.clientX, e.clientY, now, around(e.clientX, e.clientY));
   }, true);
+  // A press on the map does what it does as it ends, and its double press is counted from there.
+  window.addEventListener('pointerup', (e) => {
+    if (onMap && !astray) guard.ended(e.clientX, e.clientY, performance.now());
+  }, true);
+  // A slider, a swatch or a field answers these, not the click.
+  for (const type of ['mousedown', 'mouseup', 'touchstart', 'touchend', 'dblclick']) {
+    window.addEventListener(type, (e) => astray && drop(e), { capture: true, passive: false });
+  }
   window.addEventListener('click', (e) => {
     if (!e.detail) return;
-    const on = buttonOf(e);
+    const on = pressedOn(e);
     const now = performance.now();
     if (astray || guard.astray(on, e.clientX, e.clientY, now)) {
-      astray = false;
-      return drop(e);
+      // (Not the map's own click, whose target is what holds both the map and the card it brought.)
+      if (astray || on) return drop(e);
+      return;
     }
-    guard.pressed(on, e.clientX, e.clientY, now);
+    if (!onMap) guard.pressed(on, e.clientX, e.clientY, now);
   }, true);
 }

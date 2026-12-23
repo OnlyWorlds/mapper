@@ -61,20 +61,26 @@ export const DOUBLE_PX = 24;
 /**
  * A double click on a button: its second half counts only on that same button. Where the first half put
  * something else under the pointer (another page, a card, a list, Redo where Undo stood), the second is
- * no press on it, whatever the first one opened and however late that was drawn.
+ * no press on it, whatever the first one opened and however late that was drawn. A press that began on the
+ * map says what stood round it (`there`): a second on one of those is a press of its own.
  */
 export class SecondHalf {
-  private was: { on: unknown; x: number; y: number; t: number } | null = null;
+  private was: { on: unknown; x: number; y: number; t: number; there?: ReadonlySet<unknown> } | null = null;
 
   /** A press was made on this button or link (null: on anything else, whose double presses are its own). */
-  pressed(on: unknown | null, x: number, y: number, t: number): void {
-    this.was = on === null ? null : { on, x, y, t };
+  pressed(on: unknown | null, x: number, y: number, t: number, there?: ReadonlySet<unknown>): void {
+    this.was = on === null ? null : { on, x, y, t, there };
+  }
+
+  /** That press ended here, and did what it does. */
+  ended(x: number, y: number, t: number): void {
+    if (this.was) Object.assign(this.was, { x, y, t });
   }
 
   /** Whether a press here is the second half of that one, come to lie on something else. */
   astray(on: unknown | null, x: number, y: number, t: number): boolean {
     const w = this.was;
-    return !!w && w.on !== on && t - w.t <= DOUBLE_MS && Math.hypot(x - w.x, y - w.y) <= DOUBLE_PX;
+    return !!w && w.on !== on && !w.there?.has(on) && t - w.t <= DOUBLE_MS && Math.hypot(x - w.x, y - w.y) <= DOUBLE_PX;
   }
 }
 

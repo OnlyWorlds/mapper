@@ -332,6 +332,9 @@ button.signin { background: var(--accent); color: var(--on-accent); border-color
   /* What a save that failed says is read whole, on a short phone too: the first-time line gives way to it,
      and the block may take the few lines it needs past its share. */
   .top:has(.board-status:not([hidden])) .go-in-note { display: none; }
+  /* A tool begun in a wider window keeps its line and its presses whole. */
+  .mapview.tooling .top { max-height: none; }
+  .mapview.tooling .tool-acts { width: 100%; }
   .top:has(.board-status:not([hidden])), .mapview.panel-open .top:has(.board-status:not([hidden])) { max-height: max(calc(30% - 12px), 11.5rem); }
   .extra:has(.board-status:not([hidden])) { flex-shrink: 0; }
   .extra, .status { min-height: 1.9rem; max-height: 22vh; font-size: 0.8rem; }
@@ -548,6 +551,10 @@ a.back-to { color: var(--text); text-decoration: none; }
 .swatch-any:not(.chosen) { background: conic-gradient(#c93a34, #8f6f14, #4b7f2a, #1f7f7c, #3d6fd1, #8a58c4, #c03a83, #c93a34); }
 .swatch-any input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
 .zone-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; margin: 0.7rem 0 0.3rem; }
-.zone-ask p { margin: 0.4rem 0; }
+.zone-ask p { margin: 0.4rem 0; overflow-wrap: anywhere; }
+.tool-line .discard-ask { flex: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.2rem 1rem; }
+.tool-line .discard-ask p { margin: 0; }
+.tool-line .discard-ask[hidden], .tool-line [hidden] { display: none; }
+.tool-words, .board-status { overflow-wrap: anywhere; }
 @media (max-width: 640px) { .maplist .names-toggle { margin: 0.2rem 0 0.4rem; } }
 .maplist .names-toggle[aria-pressed="true"] { background: var(--surface-2); border-color: var(--muted); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); }

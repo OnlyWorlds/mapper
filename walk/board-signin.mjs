@@ -594,6 +594,45 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     await ctx.close();
   });
 
+  // A region being drawn, named or changed when the sign-in ends: the words that say so say what went with it.
+  if (!phone) await part('drawn', async () => {
+    const lost = 'The region you were drawing was not saved.';
+    for (const [state, want] of [['drawing', lost], ['naming', lost], ['sent', lost], ['changing', 'Your changes to the outline of Fen were not saved.']]) for (const how of ['its key’s end', 'a refusal']) {
+      if (state !== 'sent' && how === 'a refusal' && state !== 'changing') continue;
+      if ((state === 'sent' || state === 'changing') && how !== 'a refusal') continue;
+      const { keel, ctx, page, asked } = await session({ account: 'own', clock: true });
+      const rows = keel.worlds.get(OWN_W).rows;
+      rows.get('zone').set(sid(70), { id: sid(70), type: 'zone', name: 'Fen', shape: 'polygon', change_seq: 1 });
+      [[200, 200], [600, 200], [600, 600], [200, 600]].forEach(([x, y], i) => rows.get('marker').set(sid(71 + i), { id: sid(71 + i), type: 'marker', name: '', map: PLAN[OWN_W], zone: sid(70), x, y, order: i, change_seq: 2 + i }));
+      await signInTo(page, OWN_W);
+      const click = async (x, y) => { const p = await screenOf(page, x, y); await page.mouse.click(p.x, p.y); };
+      if (state === 'changing') {
+        await click(400, 300);
+        await page.click('.zone-reshape');
+        await dragPin(page, { x: 200, y: 200 }, { x: 120, y: 120 });
+      } else {
+        await page.click('.draw-press');
+        await page.click('.draw-row[data-shape="polygon"]');
+        for (const q of [[900, 900], [1300, 900], [1300, 1300]]) { await click(...q); await page.clock.runFor(600); }
+        if (state !== 'drawing') {
+          await page.keyboard.press('Enter');
+          await page.fill('.zf-name', 'Thornmere');
+        }
+      }
+      if (how === 'a refusal') {
+        keel.endToken(asked.tokens[0].token);
+        await page.click(state === 'changing' ? '.tool-done' : '.zone-add');
+      } else {
+        await page.clock.fastForward('05:49:00');
+        await page.clock.fastForward('01:01');
+      }
+      await until(page, () => !!document.querySelector('.home .said')?.textContent);
+      const said = await text(page, '.home .said');
+      check(L(`a sign-in that ends by ${how} while a region is ${state === 'sent' ? 'being added' : state} says it was not saved`), !!said?.includes(want) && keel.rows(OWN_W, 'zone').length === 1, String(said));
+      await ctx.close();
+    }
+  });
+
   if (!phone) await part('ended', async () => {
     const { keel, ctx, page, errors, asked } = await session({ account: 'own' });
     await signInTo(page, OWN_W);

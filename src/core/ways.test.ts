@@ -58,6 +58,18 @@ describe('the second half of a double click on a button', () => {
   });
 });
 
+describe('the second half of a double press that began on the map', () => {
+  it('is no press on what the first half brought, whatever control it is; what was there already takes it', () => {
+    const s = new SecondHalf();
+    s.pressed('map', 100, 100, 0, new Set(['zoom']));
+    expect(s.astray('discard', 101, 100, 150)).toBe(true);
+    expect(s.astray(null, 101, 100, 150)).toBe(true);
+    expect(s.astray('zoom', 110, 100, 150)).toBe(false);
+    expect(s.astray('map', 101, 100, 150)).toBe(false);
+    expect(s.astray('discard', 101, 100, DOUBLE_MS + 1)).toBe(false);
+  });
+});
+
 describe('a double press', () => {
   it('goes to what the first press was on, whatever lies under the second', () => {
     const d = new DoublePress();

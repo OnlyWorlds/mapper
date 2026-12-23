@@ -223,12 +223,22 @@ export class Renderer {
     const s = c.s * dpr;
     ctx.setTransform(s, 0, 0, -s, dpr * (view.w / 2 - c.cx * c.s), dpr * (view.h / 2 + c.cy * c.s));
     const px = 1 / c.s;
+    const savingZones = v.savingZones ?? NONE;
     if (!v.hidden.has('zone')) {
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
       // Each Zone in the colour a person gave it, else its tone (`tones.ts`: water, road, forest, a border
       // dashed), else today's colour: an area in the zone grey-blue, a line in the road brown.
-      const savingZones = v.savingZones ?? NONE;
+      // One not in the world yet is hollow, as a Pin being saved is: no fill, and an edge with nothing in it.
+      const hollow = (p: Path2D, colour: string) => {
+        ctx.setLineDash([]);
+        ctx.strokeStyle = colour;
+        ctx.lineWidth = 6 * px;
+        ctx.stroke(p);
+        ctx.strokeStyle = theme.frame;
+        ctx.lineWidth = 2.5 * px;
+        ctx.stroke(p);
+      };
       for (const z of this.polys) {
         const p = this.pathOf(z);
         if (!p || z.id === v.without) continue;
@@ -238,8 +248,11 @@ export class Renderer {
         ctx.strokeStyle = colour;
         ctx.lineWidth = (ink.told ? 1.75 : 1.25) * px;
         ctx.setLineDash(ink.dashed ? [6 * px, 4 * px] : []);
-        if (!savingZones.has(z.id)) ctx.fill(p);
-        ctx.stroke(p);
+        if (savingZones.has(z.id)) hollow(p, colour);
+        else {
+          ctx.fill(p);
+          ctx.stroke(p);
+        }
       }
       for (const z of this.roads) {
         const p = this.pathOf(z);
@@ -248,7 +261,8 @@ export class Renderer {
         ctx.strokeStyle = ink.colour ?? theme.road;
         ctx.lineWidth = (ink.told ? 2 : 1.5) * px;
         ctx.setLineDash(ink.dashed ? [6 * px, 4 * px] : []);
-        ctx.stroke(p);
+        if (savingZones.has(z.id)) hollow(p, ink.colour ?? theme.road);
+        else ctx.stroke(p);
       }
       ctx.setLineDash([]);
     }
@@ -276,10 +290,11 @@ export class Renderer {
         const p = this.pathOf(it);
         if (!p) return;
         // Its own colour stays inside the emphasis, so a colour chosen on its card is seen on the map.
-        ctx.lineWidth = (width + 2.5) * px;
+        const saving = savingZones.has(id);
+        ctx.lineWidth = (width + (saving ? 4.5 : 2.5)) * px;
         ctx.stroke(p);
         const ink = zoneInk(it);
-        ctx.strokeStyle = ink.colour ?? (it.shape === 'line' ? theme.road : theme.zone);
+        ctx.strokeStyle = saving ? theme.frame : ink.colour ?? (it.shape === 'line' ? theme.road : theme.zone);
         ctx.lineWidth = 2 * px;
         ctx.stroke(p);
       } else if (it.kind === 'line') {

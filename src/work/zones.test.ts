@@ -440,6 +440,28 @@ describe('a region deleted', () => {
     expect(keel.rows(W, 'marker')).toHaveLength(6);
   });
 
+  it('this page’s own changes on their way are no one else’s: deleted all the same, and Undo has them', async () => {
+    const { board, keel, idle, ask, undo } = setup();
+    const asked = ask().difference;
+    board.zones.fields(FEN, MAP, { name: 'Fenmere' }, 'name');
+    board.zones.fields(FEN, MAP, { atlas_color: '#c93a34' }, 'colour');
+    expect(board.zones.remove(FEN, MAP, asked)).toBe(true);
+    await idle();
+    expect([board.status, keel.row(W, 'zone', FEN)]).toEqual([null, null]);
+    await undo();
+    expect(keel.row(W, 'zone', FEN)).toMatchObject({ name: 'Fenmere', atlas_color: '#c93a34' });
+  });
+
+  it('someone else’s change to it since the question is still theirs: nothing goes', async () => {
+    const { board, keel, idle, ask, sent } = setup();
+    const asked = ask().difference;
+    keel.patchDirect(W, 'zone', FEN, { name: 'Theirs' });
+    board.zones.remove(FEN, MAP, asked);
+    await idle();
+    expect(sent()).toEqual([]);
+    expect(board.status).toBe(elsewhereWords('The Fen', 'deleted'));
+  });
+
   it('a point added since the question was asked is not taken with it: nothing goes', async () => {
     const { board, keel, idle, ask, sent } = setup();
     const asked = ask().difference;
@@ -553,7 +575,8 @@ describe('what ends the board ends these acts', () => {
     board.zones.outline(before, moveShape(before, { x: 10, y: 0 }, FRAME));
     await board.idle();
     expect(s.sent()).toEqual(['PATCH marker', 'PATCH marker']);
-    expect(dropped).toBe(1);
+    // Counted by its own words, not as "a change".
+    expect([dropped, board.lost]).toEqual([0, ['Your changes to the outline of The Fen were saved only in part.']]);
     expect([board.zones.drafts.length, board.busy.size, board.unconfirmed]).toEqual([0, 0, false]);
     expect(board.status).toBe('The Fen was not saved: the sign-in ended first. Sign in again to keep placing. In the world from your change: 2 of 4 moved points.');
     expect(board.zones.draw(draw(TRIANGLE), { name: 'Thorn' })).toBe(false);

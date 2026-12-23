@@ -159,6 +159,8 @@ export interface Pending {
 export interface OpenDrawing {
   shape: Shape;
   what: 'drawing' | 'outline';
+  /** The region's name, when it has one: an outline being changed. */
+  name?: string;
 }
 
 /** An act Undo took back, to be done again: a take off, or an act on a region or a line. */
@@ -186,6 +188,10 @@ export class Board {
   statusRetry = false;
   /** The last word says what was done, not what went wrong. */
   statusGood = false;
+  /** The last word that offered Try again: said once more where the map is opened with something still waiting. */
+  private retryWords: string | null = null;
+  /** What the end of the sign-in took of regions and lines, in words, for the page to say. */
+  lost: string[] = [];
   /** The last word has been on screen: the next opening of the board need not say it again. */
   private statusShown = false;
   /** The PIN asked for a held act. */
@@ -301,6 +307,7 @@ export class Board {
     this.status = text;
     this.statusGood = good;
     this.statusRetry = !!text && retry;
+    if (this.statusRetry) this.retryWords = text;
     this.statusShown = false;
   }
 
@@ -391,6 +398,8 @@ export class Board {
     this.undo.clear();
     this.redo = [];
     if (this.statusShown) this.say(null);
+    // What is not in the world yet keeps its words and its Try again, however often the map is left and opened.
+    if (this.unsettled.length) this.say(this.status ?? this.retryWords ?? NOT_CONFIRMED_UNREAD_LINE, true);
     if (this.madeShown) this.madeLine = null;
   }
 
@@ -669,6 +678,9 @@ export class Board {
   end(line: string): number {
     if (this.endedLine !== null) return 0;
     this.endedLine = line;
+    // A region being drawn, named, changed or saved goes with it, and is named by its own words.
+    this.lost = this.zones.lostWords(this.drawing);
+    const named = this.zones.named();
     const acts = [...(this.held ? [this.held] : []), ...this.queue, ...this.unsettled];
     this.held = null;
     this.queue = [];
@@ -676,13 +688,13 @@ export class Board {
     this.ask = null;
     let dropped = 0;
     for (const a of acts) {
-      if (!a.unsettled || a.more?.()) dropped++;
+      if ((!a.unsettled || a.more?.()) && !named.has(a)) dropped++;
       a.drop('key', line);
     }
     // The act whose key is being made is never sent now (the client ends below): it counts too, and is
     // dropped when its mint answers.
     // So does an outline with writes still to send: its next one finds no key.
-    if (this.current && ((this.preparing && !this.current.unsettled) || (!this.preparing && this.current.more?.()))) dropped++;
+    if (this.current && !named.has(this.current) && ((this.preparing && !this.current.unsettled) || (!this.preparing && this.current.more?.()))) dropped++;
     this.client.end();
     this.say(line);
     this.changed();

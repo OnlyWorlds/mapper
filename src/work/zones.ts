@@ -24,9 +24,9 @@ import { readsAs } from '../core/put-back';
 import { str, withoutUnknown } from '../core/rows';
 import { seqOf } from '../core/store';
 import type { Row } from '../core/types';
-import { couldNotWords, halfWayWords, NO_ZONE_NAME, partlyWords, PROGRESS_FROM, savedUnreadWords, savingWords, zoneBackAlreadyWords, zoneGoneWords, zoneMapGoneWords, type ZoneWhat } from '../core/zone-words';
+import { couldNotWords, halfWayWords, lostWords, NO_ZONE_NAME, partlyWords, PROGRESS_FROM, savedUnreadWords, savingWords, zoneBackAlreadyWords, zoneGoneWords, zoneMapGoneWords, type ZoneWhat } from '../core/zone-words';
 import { KeyEnded, LostAnswer, type WriteClient } from '../net/write';
-import { isGateway, type Act, type BoardWorld } from './board';
+import { isGateway, type Act, type BoardWorld, type OpenDrawing } from './board';
 
 /** What the board lends these acts of its own. */
 export interface ZoneHost {
@@ -140,6 +140,33 @@ export class ZoneActs {
   /** An outline, a drawing or a delete is under way on it: it takes no other act until that ends. */
   held(id: string): boolean {
     return this.jobs.some((j) => j.id === id && j.check !== 'seq');
+  }
+
+  /** Something of this one is not in the world yet, and waits for Try again. */
+  waiting(id: string): boolean {
+    return this.jobs.some((j) => j.id === id && j.act.unsettled);
+  }
+
+  /** The ones whose drawing, outline or delete has not landed. */
+  get saving(): string[] {
+    return this.jobs.filter((j) => j.check !== 'seq').map((j) => j.id);
+  }
+
+  /** A drawing or an outline sent and not landed, which the end of a sign-in names by itself. */
+  private get makings(): Job[] {
+    return this.jobs.filter((j) => !j.from && (j.what === 'drawing' || j.what === 'outline') && j.done.length < j.sends.length);
+  }
+
+  named(): Set<Act> {
+    return new Set(this.makings.map((j) => j.act));
+  }
+
+  /** What of regions and lines goes when nothing more is sent: what is in hand on the map, then what was on its way. */
+  lostWords(drawing: OpenDrawing | null): string[] {
+    return [...new Set([
+      ...(drawing ? [lostWords(drawing.what, drawing.shape, drawing.name ?? null)] : []),
+      ...this.makings.map((j) => lostWords(j.what as 'drawing' | 'outline', j.shape, j.name, j.done.length > 0)),
+    ])];
   }
 
   /** The line said while a long act runs (one that takes many requests), or null. */
@@ -376,14 +403,26 @@ export class ZoneActs {
     }
     if (j.check === 'outline') return unmoved(j.before!, zone, markers) || no(elsewhereWords(j.name, j.notDone));
     if (back && zone && j.d.create.some((r) => r.id === j.id)) return no(zoneBackAlreadyWords(j.name));
-    if (!stands(rows, j.d)) return no(elsewhereWords(j.name, j.notDone));
     if (j.check === 'whole') {
-      // What goes is what the question counted: a point added since is not taken with it.
-      const now = zoneRemoved(zone!, markers, j.map).difference.remove;
+      // What goes is what the question counted: a point added since is not taken with it. The Zone's own fields
+      // may have moved on by this page's changes, sent since the question: those are no one else's, and an undo
+      // brings back the last of them.
+      const now = zoneRemoved(zone!, markers, j.map).difference;
+      const ours = seqOf(zone) === this.host.ownSeq.get(j.id);
+      const last = now.remove.find((r) => r.id === j.id);
+      if (ours && last) this.take(j, { ...j.d, remove: j.d.remove.map((r) => (r.id === j.id ? last : r)) });
       const asked = new Set(j.d.remove.map((r) => r.id));
-      if (now.length !== asked.size || now.some((r) => !asked.has(r.id))) return no(elsewhereWords(j.name, j.notDone));
+      if (now.remove.length !== asked.size || now.remove.some((r) => !asked.has(r.id))) return no(elsewhereWords(j.name, j.notDone));
     }
-    return true;
+    return stands(rows, j.d) || no(elsewhereWords(j.name, j.notDone));
+  }
+
+  /** The act is this difference from here on: what it sends, what is drawn, what Undo takes back. */
+  private take(j: Job, d: Difference): void {
+    j.d = d;
+    j.sends = writes(d);
+    j.draft = { ...j.draft, d };
+    j.entry = { ...j.entry, zone: { ...j.entry.zone!, d } };
   }
 
   // ---- writing, row by row
