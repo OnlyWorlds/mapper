@@ -125,6 +125,8 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
 
   const until = (page, fn, arg, ms = 12_000) => page.waitForFunction(fn, arg, { timeout: ms, polling: 40 }).then(() => true, () => false);
   const text = async (page, sel) => ((await page.locator(sel).count()) ? (await page.locator(sel).first().innerText()).trim() : null);
+  /** The quiet line's words, also in the moment in which they stand beside the map's name instead (part `moment` holds which is seen when). */
+  const savedIn = (page) => page.evaluate(() => document.querySelector('.saved-in')?.textContent ?? null);
   const shown = async (page, sel) => page.locator(sel).first().isVisible().catch(() => false);
   const draft = (page) => page.evaluate(() => window.__mapper?.draft ?? null);
   const kept = (page) => until(page, () => window.__mapper.draft && !window.__mapper.draft.writing);
@@ -790,7 +792,7 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     check('B1 the file’s name is nowhere in what was sent', !w.reqs.some((q) => /photo\.jpg/.test(`${q.url} ${q.body?.toString('latin1') ?? ''}`)));
     // Point 7.
     const after = await page.evaluate(() => ({ same: document.querySelector('.mapview').dataset.same, search: location.search, sel: window.__mapper.selection, name: document.querySelector('.map-name').textContent }));
-    check('the bar says where it is, and the address is the world’s', (await text(page, '.saved-in')) === 'Saved in Sikelia' && after.search === `?world=${SIK}&map=${was.id}` && after.name === 'photo' && !(await page.locator('.save-map').count()), [await text(page, '.quiet-row'), after]);
+    check('the bar says where it is, and the address is the world’s', (await savedIn(page)) === 'Saved in Sikelia' && after.search === `?world=${SIK}&map=${was.id}` && after.name === 'photo' && !(await page.locator('.save-map').count()), [await text(page, '.quiet-row'), after]);
     check('the view did not move, the map was not drawn anew, and the selection is kept', after.same === 'yes' && JSON.stringify(await cam(page)) === JSON.stringify(view) && after.sel.join() === picked.join() && picked.length === 1 && (await text(page, '.zone-card .el-name'))?.startsWith('The Fen'), [after, view, await cam(page), picked]);
     check('nothing of it is left on the computer', !(await keepsHere(page)).includes(was.id));
     const before = writes(keel).length;
@@ -901,7 +903,7 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     await next(page, '.save-go', { clickCount: 2, delay: 5 });
     const ok = await inWorld(page);
     const wid = [...keel.worlds.keys()][0];
-    check('pressed again there is one world, and the map is in it', ok && keel.worlds.size === 1 && whole(keel, was, wid).length === 0 && (await text(page, '.saved-in')) === 'Saved in Marshland', [ok, keel.worlds.size, ok && whole(keel, was, wid), await text(page, '.save-dialog')]);
+    check('pressed again there is one world, and the map is in it', ok && keel.worlds.size === 1 && whole(keel, was, wid).length === 0 && (await savedIn(page)) === 'Saved in Marshland', [ok, keel.worlds.size, ok && whole(keel, was, wid), await text(page, '.save-dialog')]);
     check('new: no console errors', w.errors.length === 0, w.errors.slice(0, 2));
     await w.ctx.close();
   });
@@ -970,7 +972,7 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
         else {
           await sleep(60);
           bad.push(...whole(keel, was));
-          if ((await text(page, '.saved-in')) !== 'Saved in Sikelia') bad.push(`bar ${await text(page, '.quiet-row')}`);
+          if ((await savedIn(page)) !== 'Saved in Sikelia') bad.push(`bar ${await text(page, '.quiet-row')}`);
         }
         cells.push({ how, n, cut, stopped, bad });
         if (!cut) break;

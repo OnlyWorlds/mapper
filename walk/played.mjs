@@ -1130,7 +1130,7 @@ for (const [vp, opts] of [
     });
     const during = await read();
     check(`${vp} while a read waits on a 429, every unread row says "Not read yet", none "cannot see"`, during.waiting && during.complete === false && during.rows > 0 && during.notYet === during.rows && during.unseen === 0, JSON.stringify(during));
-    check(`${vp} while a read waits on a 429, the count line says it is partial, never 0 regions or 0 link lines`, during.waiting && /^\d[\d,]* pins? (so far )?· regions, lines and links still being read$/.test(during.counts ?? '') && !/\b0 (regions|link lines)\b/.test(during.counts ?? ''), String(during.counts));
+    check(`${vp} while a read waits on a 429, the count line says it is partial, never 0 regions or 0 link lines`, during.waiting && /^\d[\d,]* elements? (so far )?· regions, lines and links still being read$/.test(during.counts ?? '') && !/\b0 (regions|link lines)\b/.test(during.counts ?? ''), String(during.counts));
     await snap('read-wait');
     await complete();
     await page.waitForTimeout(300);
