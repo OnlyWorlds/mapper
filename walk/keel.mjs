@@ -27,6 +27,10 @@
 //     not live is 404;
 //   - an element holding more link ids than the world's bar (`linkBar`, keel's 5,000) after a write is
 //     422 `invalid_request` with `limit: element_link_ids`, nothing saved;
+//   - every write stamps `changed_by` (the key's membership, null for the owner's keys) and `changed_client` (the
+//     name in X-OW-Client, null when none was sent); a delete's clean-up of links leaves both as they were, and
+//     a public world's reader without a key is served neither, nor `created_by`;
+//   - a PATCH with one half of a Pin's `element_type` and `element_id`, or one of the two empty, is 422;
 //   - a seeded row may carry `x_review_proposed` (an element an AI seat proposed), served as it is.
 // For a sign-in (an account token, `Authorization: Bearer ow_a_...`):
 //   - GET /account/worlds lists the worlds the account owns or is a member of, each row with `role`
@@ -102,7 +106,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     const rows = new Map();
     let seq = w.seqStart ?? 100;
     for (const t of TYPES) rows.set(t, new Map());
-    for (const [t, list] of Object.entries(w.rows ?? {})) for (const r of list) rows.get(t).set(r.id, { ...r, type: t, change_seq: r.change_seq ?? ++seq });
+    for (const [t, list] of Object.entries(w.rows ?? {})) for (const r of list) rows.get(t).set(r.id, { changed_by: null, changed_client: null, ...r, type: t, change_seq: r.change_seq ?? ++seq });
     W.set(w.id, { id: w.id, name: w.name ?? 'Played', pin: w.pin ?? null, proposals: !!w.proposals, public: !!w.public, owner: w.owner ?? null, members: w.members ?? {}, rows, tomb: new Map(), seq, linkBar: w.linkBar ?? 5000, ticketsPerDay: w.ticketsPerDay ?? 200, imageRoom: w.imageRoom ?? 1024 ** 3 });
   }
   const acc = new Map(Object.entries(accounts).map(([k, v]) => [k, { pin: v.pin ?? null, wrong: new Set(), heldUntil: 0 }]));
@@ -172,11 +176,11 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     rows(world, type) {
       return [...(W.get(world)?.rows.get(type)?.values() ?? [])].map((r) => structuredClone(r));
     },
-    /** A second hand's write, straight into the world: the seq rises. */
+    /** A second hand's write, straight into the world: the seq rises, and it is another member's, by another tool. */
     patchDirect(world, type, id, partial) {
       const w = W.get(world);
       const r = w.rows.get(type).get(id);
-      Object.assign(r, partial, { change_seq: ++w.seq });
+      Object.assign(r, { changed_by: 'mem-second', changed_client: 'atlas' }, partial, { change_seq: ++w.seq });
       return structuredClone(r);
     },
     deleteDirect(world, type, id) {
@@ -192,6 +196,12 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
 
   function json(status, body, headers = {}) {
     return { status, headers: { 'content-type': 'application/json', ...cors, 'access-control-expose-headers': 'Retry-After, RateLimit-Reset, Idempotent-Replay', ...headers }, body: body === null ? '' : JSON.stringify(body) };
+  }
+
+  /** What a write leaves on a row of who made it, and with which tool. */
+  function stamp(k, req) {
+    const name = (req.headers['x-ow-client'] ?? '').trim();
+    return { changed_by: k.membership ?? null, changed_client: /^[a-z0-9-]{1,32}$/.test(name) ? name : null };
   }
 
   /** keel's scrub: every row that names it lets it go, each at a fresh seq (a Pin's element_id too). */
@@ -599,7 +609,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
         else table.delete(id);
         if (tomb !== undefined) w.tomb.set(id, tomb);
       });
-      const row = { ...element, id, type, change_seq: ++w.seq, created_by: old ? old.created_by : k.membership ?? null };
+      const row = { ...element, id, type, change_seq: ++w.seq, created_by: old ? old.created_by : k.membership ?? null, ...stamp(k, req) };
       if (!old && k.kind === 'agent') row.x_review_proposed = { by: k.membership };
       table.set(id, row);
       w.tomb.delete(id);
@@ -659,11 +669,13 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     const id = parts[1] ?? null;
 
     if (m === 'GET') {
+      // A stranger is not told who wrote what.
+      const seen = (r) => (k || reader ? r : { ...r, created_by: undefined, changed_by: undefined, changed_client: undefined });
       if (!k && !w.public && !reader) return json(404, envelope('not_found', 'World not found.'));
       if (id) {
         const r = table.get(id);
         if (r && parts[2] === 'backlinks') return json(200, { data: linkingTo(w, type, id, u.searchParams.get('source_type')), has_more: false, next_cursor: null });
-        if (r) return json(200, r);
+        if (r) return json(200, seen(r));
         if (w.tomb.has(id)) return json(410, { ...envelope('gone', 'This element was deleted.'), change_seq: w.tomb.get(id) });
         return json(404, envelope('not_found', 'Not found.'));
       }
@@ -679,7 +691,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       // Pages of at most 1,000, as asked; the cursor is this server's own.
       const from = Number(u.searchParams.get('cursor') ?? 0);
       const to = from + Math.min(1000, Number(u.searchParams.get('limit')) || 1000);
-      return json(200, { data: list.slice(from, to), has_more: to < list.length, next_cursor: to < list.length ? String(to) : null });
+      return json(200, { data: list.slice(from, to).map(seen), has_more: to < list.length, next_cursor: to < list.length ? String(to) : null });
     }
 
     // A write.
@@ -723,7 +735,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
         const bad = badLink(w, type, body);
         if (bad) return bad;
       }
-      const row = { ...body, id: nid, type, change_seq: ++w.seq, created_by: k.membership ?? null, ...(hide ? { hidden: true } : {}) };
+      const row = { ...body, id: nid, type, change_seq: ++w.seq, created_by: k.membership ?? null, ...stamp(k, req), ...(hide ? { hidden: true } : {}) };
       if (k.kind === 'agent') row.x_review_proposed = { by: k.membership };
       table.set(nid, row);
       const answer = json(201, row);
@@ -751,7 +763,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       for (const a of add) if (!list.includes(a)) list.push(a);
       const over = overBar(w, type, { ...r, [field]: list });
       if (over) return over;
-      Object.assign(r, { [field]: list, change_seq: ++w.seq });
+      Object.assign(r, { [field]: list, ...stamp(k, req), change_seq: ++w.seq });
       return json(200, r);
     }
     if (m === 'PATCH') {
@@ -759,12 +771,17 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       if (!r) return json(404, envelope('not_found', 'Not found.'));
       if (want !== null && want !== r.change_seq) return json(412, { ...envelope('precondition_failed', 'The element changed since that seq.'), current: r });
       const partial = JSON.parse(req.body ?? '{}');
+      if (type === 'pin' && ('element_type' in partial || 'element_id' in partial)) {
+        const lacking = ['element_type', 'element_id'].find((f) => !(f in partial)) ?? (!partial.element_type === !partial.element_id ? null : partial.element_type ? 'element_id' : 'element_type');
+        if (lacking) return json(422, envelope('invalid_request', 'element_type and element_id must be set together.', { param: lacking }));
+      }
       const bad = badLink(w, type, partial);
       if (bad) return bad;
       if (k.kind === 'agent' && w.proposals) return json(202, { proposal: { id: crypto.randomUUID(), element: id, fields: partial } });
       const over = overBar(w, type, { ...r, ...partial });
       if (over) return over;
-      Object.assign(r, partial, { change_seq: ++w.seq });
+      for (const f of DROPPED) delete partial[f];
+      Object.assign(r, partial, stamp(k, req), { change_seq: ++w.seq });
       return json(200, r);
     }
     if (m === 'DELETE') {
