@@ -1,6 +1,6 @@
 // Small readers of a served body's plain keys. They read what a row says, never what a reader of
 // the SDK derives (map space, layouts and links are the SDK's).
-import { ELEMENT_TYPES } from '@onlyworlds/sdk';
+import { ELEMENT_TYPES, FIELD_SCHEMA, SERVER_FIELDS } from '@onlyworlds/sdk';
 import type { Row } from './types';
 
 const TYPES: ReadonlySet<string> = new Set(ELEMENT_TYPES);
@@ -55,4 +55,32 @@ export function cp(a: string, b: string): number {
 /** Names in a reading order: case and accents folded, then code point order as the tie. */
 export function byName(a: string, b: string): number {
   return a.localeCompare(b, undefined, { sensitivity: 'base' }) || cp(a, b);
+}
+
+/**
+ * What a served body holds that a create may not carry, or would leave out: the server's own columns, its
+ * marks on a body it did not serve whole, and what it works out for a reader. `hidden` is one a create reads
+ * by itself, so the caller says it.
+ */
+const SERVED_ONLY: ReadonlySet<string> = new Set([...SERVER_FIELDS, 'world', 'hidden', 'known_of', 'x_served_trimmed', 'left_out_seal', 'date_labels']);
+
+/** Whether a served key goes with an element that is made again as it was: every one but those, one this page does not know too. */
+export function goesBack(key: string): boolean {
+  return !SERVED_ONLY.has(key);
+}
+
+const EXTENSION = /^(x|atlas|shadow)_/;
+/** Whether this page knows a key of this type: a field of the standard as its SDK has it, or an extension's. */
+export function known(type: string, key: string): boolean {
+  return key === 'id' || key === 'type' || key === 'hidden' || EXTENSION.test(key) || key in ((FIELD_SCHEMA as Record<string, object>)[type] ?? {});
+}
+
+/**
+ * The body again without a key the server would not take, when it is one this page does not know: one the
+ * server keeps to itself and this page has never heard of. Null when the refusal is about anything else.
+ */
+export function withoutUnknown(type: string, body: Readonly<Record<string, unknown>>, param: unknown): Record<string, unknown> | null {
+  if (typeof param !== 'string' || !(param in body) || known(type, param)) return null;
+  const { [param]: _, ...rest } = body;
+  return rest;
 }

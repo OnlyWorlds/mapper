@@ -67,7 +67,8 @@ export interface Scene {
   /** `mapSpace`'s `out` for this Map, said only when its reads are complete; null until then. */
   out: OwMapSpace['out'] | null;
   complete: boolean;
-  counts: { pins: number; zones: number; elements: number; lines: number; labels: number };
+  /** `zones` counts the regions and the lines, `regions` the first alone. */
+  counts: { pins: number; zones: number; regions: number; elements: number; lines: number; labels: number };
   /** The Map's own z_max as `mapSpace` read it, for a z past the depth. */
   zMax: number | null;
   /** Milliseconds the derive took. */
@@ -355,7 +356,7 @@ export function build(input: BuildInput, cache: GraphCache): Scene {
     grid,
     out: input.complete ? ms.out : null,
     complete: input.complete,
-    counts: { pins: pins.length, zones: zones.length, elements: byElement.size, lines: lines.length, labels: labels.length },
+    counts: { pins: pins.length, zones: zones.length, regions: zones.filter((z) => z.shape === 'polygon').length, elements: byElement.size, lines: lines.length, labels: labels.length },
     zMax: own?.z_max ?? null,
     ms: performance.now() - t0,
     placed: placedOn(slice.mapId, ms.pins),

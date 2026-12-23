@@ -245,7 +245,7 @@ export class Renderer {
         const p = this.pathOf(z);
         if (!p || z.id === v.without) continue;
         const ink = zoneInk(z);
-        ctx.strokeStyle = withAlpha(ink.colour ?? theme.road, ink.stroke);
+        ctx.strokeStyle = ink.colour ?? theme.road;
         ctx.lineWidth = (ink.told ? 2 : 1.5) * px;
         ctx.setLineDash(ink.dashed ? [6 * px, 4 * px] : []);
         ctx.stroke(p);

@@ -1103,7 +1103,7 @@ for (const [vp, opts] of [
     faults.push({ match: `/zone/?ids=`, answer: json(429, { error: { code: 'rate_limited', message: 'Too many requests.' } }, { 'RateLimit-Reset': '2' }) });
     await page.goto(`${site.url}/?world=${M}&map=${M_SPACE}&at=${AT}`);
     await page.waitForSelector('.status .failure .retry');
-    check(`${vp} a failed read is said in place`, (await page.textContent('.status .failure')).includes('The markers read did not reach OnlyWorlds'));
+    check(`${vp} a failed read is said in place`, (await page.textContent('.status .failure')).includes('The points read did not reach OnlyWorlds'));
     const cam = await mapper(() => window.__mapper.camera);
     const vpw = opts.viewport;
     check(`${vp} at from the address wins over the fit`, Math.abs(cam.cx - 1200) < 1 && Math.abs(Math.min(vpw.width, vpw.height) / cam.s - 600) < 1, JSON.stringify(cam));
@@ -1130,14 +1130,14 @@ for (const [vp, opts] of [
     });
     const during = await read();
     check(`${vp} while a read waits on a 429, every unread row says "Not read yet", none "cannot see"`, during.waiting && during.complete === false && during.rows > 0 && during.notYet === during.rows && during.unseen === 0, JSON.stringify(during));
-    check(`${vp} while a read waits on a 429, the count line says it is partial, never 0 zones or 0 link lines`, during.waiting && /^\d[\d,]* pins? (so far )?· zones and links still being read$/.test(during.counts ?? '') && !/\b0 (zones|link lines)\b/.test(during.counts ?? ''), String(during.counts));
+    check(`${vp} while a read waits on a 429, the count line says it is partial, never 0 regions or 0 link lines`, during.waiting && /^\d[\d,]* pins? (so far )?· regions, lines and links still being read$/.test(during.counts ?? '') && !/\b0 (regions|link lines)\b/.test(during.counts ?? ''), String(during.counts));
     await snap('read-wait');
     await complete();
     await page.waitForTimeout(300);
     const after = await read();
     const counts = await mapper(() => window.__mapper.scene.counts);
     check(`${vp} once the read goes on after the wait, the rows mend: named, none "Not read yet"`, !after.waiting && after.complete && after.rows === during.rows && after.notYet === 0 && after.unseen === 0, JSON.stringify(after));
-    check(`${vp} once the read goes on after the wait, the count line counts everything`, after.counts === `${counts.pins} pins · ${counts.zones} zones · ${counts.elements} elements · ${counts.lines} link lines` && counts.zones > 0 && counts.lines > 0, String(after.counts));
+    check(`${vp} once the read goes on after the wait, the count line counts everything`, after.counts === `${counts.pins} pins · ${[[counts.regions, 'region'], [counts.zones - counts.regions, 'line']].filter(([n]) => n > 0).map(([n, w]) => `${n} ${w}${n === 1 ? '' : 's'}`).join(' · ')} · ${counts.elements} elements · ${counts.lines} link lines` && counts.zones > 0 && counts.lines > 0, String(after.counts));
   });
 
   // A read of the elements held on a 429, Moppetopia's saved layout in 3D, as a stranger meets it:

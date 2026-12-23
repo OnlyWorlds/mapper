@@ -480,7 +480,7 @@ function refusal(item: SaveItem | null, error: BatchSlot['error'] | null, d: Dra
 
 /** A link to something no longer in the world, said by what it is to the person. */
 function goneWords(field: string, item: SaveItem, world: string): string | null {
-  if (field === 'location') return `The place this map belongs to is no longer in ${world}. Take it off the map, then press Save.`;
+  if (field === 'location') return `The Location this map belongs to is no longer in ${world}. Take it off the map, then press Save.`;
   if (field === 'parent_map') return `The map this one lies in is no longer in ${world}. Take it off this map, then press Save.`;
   if (field !== 'element_id') return null;
   const pin = calledItem(item);

@@ -9,8 +9,8 @@ export function plural(n: number, one: string, many = one + 's'): string {
 
 const OUT_WORDS: Record<string, (n: number) => string> = {
   no_point: (n) => `${plural(n, 'row')} without a whole x and y`,
-  no_markers: (n) => `${plural(n, 'zone')} with no placed marker`,
-  dangling: (n) => `${plural(n, 'marker')} whose zone or map was not served`,
+  no_markers: (n) => `${plural(n, 'region or line', 'regions or lines')} with no placed point`,
+  dangling: (n) => `${plural(n, 'point')} whose region, line or map was not served`,
   no_map: (n) => `${plural(n, 'pin')} whose map was not served`,
 };
 
@@ -51,8 +51,14 @@ export function progressLine(steps: readonly ReadStep[], waiting = false): strin
   return `Reading ${s.name}, read ${i + 1} of ${steps.length}.`;
 }
 
+/** A map's regions and its lines, each kind it has; one with neither says so once: "1 region · 2 lines", "0 regions". */
+function outlineWords(c: Pick<Scene['counts'], 'zones' | 'regions'>): string[] {
+  const lines = c.zones - c.regions;
+  return [...(c.regions || !lines ? [plural(c.regions, 'region')] : []), ...(lines ? [plural(lines, 'line')] : [])];
+}
+
 export function countsLine(c: Scene['counts']): string {
-  return [plural(c.pins, 'pin'), plural(c.zones, 'zone'), plural(c.elements, 'element'), plural(c.lines, 'link line')].join(' · ');
+  return [plural(c.pins, 'pin'), ...outlineWords(c), plural(c.elements, 'element'), plural(c.lines, 'link line')].join(' · ');
 }
 
 /** How far a Map's reads have come: its Pins all read, its Zones all read, a read stopped by a failure. */
@@ -85,9 +91,9 @@ export function nameWords(info: { name: string | null; served: boolean }, comple
  */
 export function partialCountsLine(c: Scene['counts'], so: ReadSoFar): string {
   const rest = so.stopped ? 'not read yet' : 'still being read';
-  if (!so.pins) return `${plural(c.pins, 'pin')} so far · zones and links ${rest}`;
-  if (!so.zones) return `${plural(c.pins, 'pin')} · zones and links ${rest}`;
-  return [plural(c.pins, 'pin'), plural(c.zones, 'zone'), plural(c.elements, 'element'), `links ${rest}`].join(' · ');
+  if (!so.pins) return `${plural(c.pins, 'pin')} so far · regions, lines and links ${rest}`;
+  if (!so.zones) return `${plural(c.pins, 'pin')} · regions, lines and links ${rest}`;
+  return [plural(c.pins, 'pin'), ...outlineWords(c), plural(c.elements, 'element'), `links ${rest}`].join(' · ');
 }
 
 /** An unsaved layout has no Pins or Zones of its own: its elements and link lines only. */

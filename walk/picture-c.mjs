@@ -121,7 +121,6 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     for (const q of QUAD) await click(page, ...q);
     await move(page, 640, 620);
     await sleep(120);
-    if (shots) await shot(page, 'desk-1366-drawing-four-points');
     const first = await at(page, 700, 720);
     await page.mouse.move(first.x + 7, first.y + 5);
     const lit = await tool(page);
@@ -130,7 +129,6 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     check('C1 the first point lights where a press would close, and that press finishes with no fifth point', near([lit.light ?? [0, 0]], [[700, 720]]) && done?.k === 'naming' && near(done.points, QUAD), JSON.stringify([lit, done]));
     await page.fill('.zf-name', 'Thornmere');
     await page.fill('.zf-kind', 'Forest');
-    if (shots) await shot(page, 'desk-1366-card-after-the-last-point');
     await page.click('.zone-add');
     await idle(page);
     const z = zoneNamed(keel, 'Thornmere');
@@ -154,6 +152,61 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     check('C1 a line drawn is a line in the world, Enter in the name adds it', ending === 'Press Finish at the end of the line.' && r?.shape === 'line' && near(world(keel, r.id), [[300, 200], [700, 240], [1100, 200]]), JSON.stringify([ending, r]));
     check('the world is never told of it as a sketch or a Pin', writes(keel).every((w) => w.path === '/bulk/'), posts(keel).join());
     check('draw: no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
+    await ctx.close();
+  });
+
+  // still. The map stays where it is whatever comes and goes over it: what was under the pointer stays there.
+  await part('still', async () => {
+    const { ctx, page } = await session(OWNER, LAPTOP);
+    await openMap(page, ISLE, 'The Low Isles');
+    check('the line over the map counts regions, and names a Location by its own name', (await text(page, '.counts')) === '4 pins · 1 region · 5 elements · 3 link lines' && (await text(page, '.go-in-note p')) === 'A Location with a map of its own opens on a double press.', JSON.stringify([await text(page, '.counts'), await text(page, '.go-in-note p')]));
+    const stands = () => page.evaluate(() => [window.__mapper.pointOf(0, 0, 0), window.__mapper.pointOf(1600, 1000, 0)].flatMap((p) => [p.x, p.y]).map((n) => Math.round(n * 100) / 100).join());
+    const was = await stands();
+    const seen = {};
+    const look = async (state) => {
+      await sleep(250);
+      seen[state] = await stands();
+    };
+    await begin(page);
+    await look('drawing');
+    // At the map's right edge, some of it under where the side card comes.
+    for (const q of [[1250, 760], [1590, 760], [1590, 500], [1250, 500]]) await click(page, ...q);
+    await look('with points');
+    await page.keyboard.press('Enter');
+    await look('the form');
+    await page.fill('.zf-name', 'Thornmere');
+    await page.click('.zone-add');
+    await idle(page);
+    await look('added, its card open');
+    await page.click('.card .close');
+    await look('the card closed');
+    await openCard(page, 1450, 700);
+    await look('the card opened');
+    await page.click('.zone-reshape');
+    await look('changing the outline');
+    await page.click('.tool-cancel');
+    await look('cancelled');
+    await page.click('.zone-delete');
+    await page.click('.zone-delete-yes');
+    await idle(page);
+    await look('deleted');
+    await page.click('.board-bar .undo');
+    await idle(page);
+    await look('undone');
+    await page.click('.go-in-known');
+    await look('the first-time line put away');
+    const moved = Object.entries(seen).filter(([, at]) => at !== was);
+    check('the map neither moves nor changes its size when a line over it, the form or the card comes or goes', moved.length === 0 && Object.keys(seen).length === 11, JSON.stringify([was, moved]));
+    // The same with the side card over part of the map.
+    await page.click('.zoom button >> nth=0');
+    await page.keyboard.press('Escape');
+    await sleep(250);
+    const near_ = await stands();
+    await begin(page);
+    for (const q of [[1000, 760], [1200, 760], [1200, 500], [1000, 500]]) await click(page, ...q);
+    await page.keyboard.press('Enter');
+    await sleep(250);
+    check('nor when the map is near and the form opens over the outline’s side', (await stands()) === near_, JSON.stringify([near_, await stands()]));
     await ctx.close();
   });
 
@@ -241,10 +294,8 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     await add(page, 'Thornmere');
     const z = zoneNamed(keel, 'Thornmere').id;
     keel.log.length = 0;
-    if (shots) await shot(page, 'desk-1366-region-selected');
     await page.click('.zone-reshape');
     await sleep(150);
-    if (shots) await shot(page, 'desk-1366-changing-the-outline');
     check('C3 the outline’s own line and presses, Remove point at rest with none chosen', (await line(page)) === 'Drag a point to move it, or a small one to add a point.' && (await page.locator('.tool-remove').isDisabled()) && (await tool(page)).points.length === 4);
     await dragMap(page, QUAD[2], [1020, 620]);
     const moved = (await tool(page)).points;
@@ -377,6 +428,8 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     const OPEN = [[880, 780], [1160, 780], [1160, 610], [880, 610]];
     const { keel, ctx, page, errors } = await session(OWNER, LAPTOP, { mod: (rows) => {
       rows.zone.push({ id: id(61), name: 'Old March', shape: 'polygon', supertype: 'March' }, { id: id(62), name: 'New March', shape: 'polygon', supertype: 'March' }, { id: id(64), name: 'Gullstone', shape: 'polygon' });
+      rows.zone.push({ id: id(65), name: 'Causeway', shape: 'line', atlas_color: '#c93a34', atlas_opacity: 0.1 });
+      [[300, 150], [900, 150]].forEach(([x, y], i) => rows.marker.push({ id: id(95 + i), name: '', map: ISLE, zone: id(65), x, y, order: i }));
       // Alone in open sea, and narrower than its name until the map is brought near.
       [[1440, 880], [1500, 880], [1500, 940], [1440, 940]].forEach(([x, y], i) => rows.marker.push({ id: id(90 + i), name: '', map: ISLE, zone: id(64), x, y, order: i }));
     } });
@@ -400,12 +453,12 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     check('C5 the colour chosen is the region’s own, and no opacity is written that nobody set', z?.atlas_color === '#8a58c4' && !('atlas_opacity' in z) && !('supertype' in z), JSON.stringify(z));
     await sleep(200);
     const names = () => page.evaluate(() => window.__mapper.zoneNames.map((n) => n.text).sort());
-    check('C5 its name stands on the map', (await names()).join() === 'The Fen,Thornmere', (await names()).join());
+    check('C5 its name stands on the map', (await names()).join() === 'Causeway,The Fen,Thornmere', (await names()).join());
     await page.click('.zoom button >> nth=1');
     await page.click('.zoom button >> nth=1');
     await page.click('.zoom button >> nth=1');
     await sleep(400);
-    check('C5 zoomed out, it does not fit and is not drawn', (await names()).length === 0, (await names()).join());
+    check('C5 zoomed out, neither region’s name fits, and neither is drawn', (await names()).every((n) => n === 'Causeway'), (await names()).join());
     await page.click('.zoom button >> nth=2');
     await sleep(400);
     const far = await names();
@@ -422,7 +475,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     const off = await names();
     await page.click('.names-toggle');
     await sleep(100);
-    check('C5 one press beside Show links turns the names off, and on', back === 'The Fen,Thornmere' && off.length === 0 && (await names()).length === 2 && (await page.evaluate(() => { const b = [...document.querySelectorAll('.tools button')].map((e) => e.textContent); return b.indexOf('Region names') - b.indexOf('Show links'); })) === 1);
+    check('C5 one press beside Show links turns the names off, and on', back === 'Causeway,The Fen,Thornmere' && off.length === 0 && (await names()).length === 3 && (await page.evaluate(() => { const b = [...document.querySelectorAll('.tools button')].map((e) => e.textContent); return b.indexOf('Region names') - b.indexOf('Show links'); })) === 1);
     // A Pin put where the name stands: the Pin's name wins.
     const spot = await page.evaluate(() => { const n = window.__mapper.zoneNames.find((q) => q.text === 'Thornmere'); return [n.x, n.y]; });
     const w = await page.evaluate(() => { const n = window.__mapper.zoneNames.find((q) => q.text === 'Thornmere').rect; return (n[2] - n[0]) / 2 + 20; });
@@ -440,7 +493,8 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     await openMap(page, ISLE, 'The Low Isles');
     await sleep(300);
     const meet = await page.evaluate(() => ({ pins: window.__mapper.labels.map((l) => l.text), zones: window.__mapper.zoneNames.map((n) => n.text) }));
-    check('C5 where a Pin’s name and a region’s meet, the Pin’s stands', meet.pins.includes('Ada') && !meet.zones.includes('Thornmere'), JSON.stringify(meet));
+    const name = await page.evaluate(() => { const v = window.__mapper; const z = v.zoneNames.find((q) => q.text === 'Thornmere'); const p = v.labels.find((l) => l.text === 'Ada').rect; return z && { y: z.y, clear: v.labels.every(({ rect: r }) => r[0] >= z.rect[2] || r[2] <= z.rect[0] || r[1] >= z.rect[3] || r[3] <= z.rect[1]), beside: p[0] < z.rect[2] && p[2] > z.rect[0] }; });
+    check('C5 where a Pin’s name and a region’s meet, the Pin’s stands, and the region’s a line or two above or below it', meet.pins.includes('Ada') && !!name && name.clear && name.beside && Math.abs(name.y - spot[1]) * s > 10 && Math.abs(name.y - spot[1]) * s < 40, JSON.stringify([meet, name, spot]));
     // The card: each changed in place, saved when left.
     keel.log.length = 0;
     await openCard(page, 900, 630);
@@ -471,6 +525,15 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     await page.click('.zone-card .swatch-own');
     await idle(page);
     check('C5 the colour of its kind again: its own is taken off', keel.row(WORLD, 'zone', z.id).atlas_color === null);
+    // A line: no opacity to give, and one another tool wrote is neither drawn nor touched.
+    await page.keyboard.press('Escape');
+    const strong = (await drawn(page, 600, 150)).split(',').map(Number);
+    await openCard(page, 600, 150);
+    const offered = await page.evaluate(() => ({ opacity: document.querySelectorAll('.zone-card .zf-opacity').length, labels: [...document.querySelectorAll('.zone-card .zf label, .zone-card .zf-label')].map((l) => l.firstChild.textContent.trim()) }));
+    await page.fill('.zf-name', 'Tide Road');
+    await page.press('.zf-name', 'Enter');
+    await idle(page);
+    check('C5 a line’s card has a name, a kind and a colour and no opacity; one it holds is not drawn and is left alone', strong[0] > strong[1] + 60 && offered.opacity === 0 && offered.labels.join() === 'Name,Kind,Colour' && keel.row(WORLD, 'zone', id(65)).atlas_opacity === 0.1 && keel.row(WORLD, 'zone', id(65)).name === 'Tide Road', JSON.stringify([strong, offered]));
     check('look: no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close();
   });
@@ -486,7 +549,6 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     await sleep(80);
     const lit = await tool(page);
     const said = await line(page);
-    if (shots) await shot(page, 'desk-1366-a-snap');
     await page.mouse.click(corner.x + 6, corner.y + 5);
     const placed = (await tool(page)).points[1];
     check('C6 near another region’s point, that point lights and a press lands on it exactly', lit.light?.join() === '570,660' && placed.join() === '570,660', JSON.stringify([lit, placed]));
@@ -711,34 +773,48 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
   });
 
   if (shots) {
-    // The five states once more, wide; the first four of the narrow ones are taken where they are checked.
-    const { ctx, page } = await session(OWNER, DESK);
-    await openMap(page, ISLE, 'The Low Isles');
-    await begin(page);
-    for (const q of QUAD) await click(page, ...q);
-    await move(page, 640, 620);
-    await sleep(120);
-    await shot(page, 'desk-1689-drawing-four-points');
-    await page.keyboard.press('Enter');
-    await page.fill('.zf-name', 'Thornmere');
-    await page.fill('.zf-kind', 'Forest');
-    await shot(page, 'desk-1689-card-after-the-last-point');
-    await page.click('.zone-add');
-    await idle(page);
-    await sleep(300);
-    await shot(page, 'desk-1689-region-selected');
-    await page.click('.zone-reshape');
-    await sleep(150);
-    await shot(page, 'desk-1689-changing-the-outline');
-    const a = await at(page, ...QUAD[3]);
-    const b = await at(page, 570, 540);
-    await page.mouse.move(a.x, a.y);
-    await page.mouse.down();
-    await page.mouse.move(b.x + 5, b.y + 4, { steps: 8 });
-    await sleep(120);
-    await shot(page, 'desk-1689-a-snap');
-    await page.mouse.up();
-    await ctx.close();
+    // The states a reader looks at, each on a page opened for it, so the map stands the same in all.
+    for (const [size, opts] of [['1366', LAPTOP], ['1689', DESK]]) {
+      const { ctx, page } = await session(OWNER, opts);
+      await openMap(page, ISLE, 'The Low Isles');
+      await begin(page);
+      for (const q of QUAD) await click(page, ...q);
+      await move(page, 640, 620);
+      await sleep(150);
+      await shot(page, `desk-${size}-drawing-four-points`);
+      await page.keyboard.press('Enter');
+      await page.fill('.zf-name', 'Thornmere');
+      await page.fill('.zf-kind', 'Forest');
+      await page.press('.zf-kind', 'Tab');
+      await sleep(150);
+      await shot(page, `desk-${size}-card-after-the-last-point`);
+      await page.click('.zone-add');
+      await idle(page);
+      await page.mouse.move(4, 400);
+      await sleep(300);
+      await shot(page, `desk-${size}-region-selected`);
+      await page.click('.zone-reshape');
+      await sleep(150);
+      await shot(page, `desk-${size}-changing-the-outline`);
+      const a = await at(page, ...QUAD[3]);
+      const b = await at(page, 570, 540);
+      await page.mouse.move(a.x, a.y);
+      await page.mouse.down();
+      await page.mouse.move(b.x + 5, b.y + 4, { steps: 8 });
+      await sleep(150);
+      await shot(page, `desk-${size}-a-snap`);
+      await page.mouse.up();
+      await page.click('.tool-cancel');
+      await page.click('.card .close');
+      await add(page, 'Salt Road', [[420, 300], [700, 330], [900, 290], [1150, 340]], 'line');
+      await page.fill('.zf-kind', 'Road');
+      await page.press('.zf-kind', 'Tab');
+      await idle(page);
+      await page.mouse.move(4, 400);
+      await sleep(300);
+      await shot(page, `desk-${size}-line-selected`);
+      await ctx.close();
+    }
   }
 }
 

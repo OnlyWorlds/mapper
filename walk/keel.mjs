@@ -515,6 +515,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     const schema = FIELD_SCHEMA[it.type];
     for (const [f, v] of Object.entries(e)) {
       if (f === 'id' || /^(x_|atlas_|shadow_)/.test(f) || ['world', 'type', 'created_at', 'updated_at', 'change_seq', 'hidden'].includes(f)) continue;
+      if (extraFields[it.type]?.includes(f)) continue;
       if (!schema[f]) return bad(`Unknown field: ${f}`, f);
       if (schema[f].type === 'integer' && v !== null && !(Number.isInteger(v) && Math.abs(v) <= 2147483647)) return bad(`${f} must be an integer.`, f);
     }

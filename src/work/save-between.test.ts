@@ -596,7 +596,7 @@ it('a map whose Location is gone from the world is saved without it', async () =
   const { keel, save, lacks } = await setup(d);
   keel.deleteDirect(W, 'location', LOC);
   const r = stopped(await save(d));
-  expect(r).toMatchObject({ why: 'row', row: { id: d.id, type: 'map', field: 'location' }, words: 'The place this map belongs to is no longer in Sikelia. Take it off the map, then press Save.' });
+  expect(r).toMatchObject({ why: 'row', row: { id: d.id, type: 'map', field: 'location' }, words: 'The Location this map belongs to is no longer in Sikelia. Take it off the map, then press Save.' });
   const without = setLocation(r.draft, null);
   expect((await save(without)).ok).toBe(true);
   expect(lacks(without)).toBe('');

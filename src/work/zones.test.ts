@@ -22,12 +22,13 @@ const SQUARE = [mk(20, 100, 100, 0, { description: 'the ford' }), mk(21, 300, 10
 const headers = { 'content-type': 'application/json' };
 const fails = (status: number, code: string, more: object = {}, h: object = {}) => ({ status, headers: { ...headers, ...h }, body: JSON.stringify({ error: { code, message: 'x', ...more } }) });
 
-function setup({ worldPin = null as string | null, markers = SQUARE, wrap = (f: typeof fetch) => f } = {}) {
+function setup({ worldPin = null as string | null, markers = SQUARE, zone = {} as object, extraFields = {} as Record<string, string[]>, wrap = (f: typeof fetch) => f } = {}) {
   const keel = playedKeel({
+    extraFields,
     worlds: [{ id: W, name: 'World', pin: worldPin, rows: {
       map: [{ id: MAP, name: 'Isle', ...{ width: 2000, height: 2000 } }, { id: OTHER, name: 'Far', width: 900, height: 900 }],
       character: [{ id: BEN, name: 'Ben' }],
-      zone: [{ id: FEN, name: 'The Fen', shape: 'polygon', supertype: 'Marsh' }],
+      zone: [{ id: FEN, name: 'The Fen', shape: 'polygon', supertype: 'Marsh', ...zone }],
       marker: markers, pin: [{ id: PIN, name: '', map: MAP, element_type: 'character', element_id: BEN, x: 50, y: 60 }],
     } }],
     keys: { [OWNER]: { world: W, scope: 'write', kind: 'owner', role: 'owner', account: 'acc' } },
@@ -366,6 +367,31 @@ describe('a region deleted', () => {
     await undo();
     expect(there()).toEqual([[100, 100], [300, 100], [300, 300], [100, 300]]);
     expect(board.status).toBeNull();
+  });
+
+  it('comes back with a field this page does not know, on it and on its points; one the server keeps to itself is left out, and it can still be deleted again', async () => {
+    const known = setup({ zone: { climate: { wet: true } }, markers: [{ ...SQUARE[0], depth_note: 'deep' }, ...SQUARE.slice(1)], extraFields: { zone: ['climate'], marker: ['depth_note'] } });
+    known.board.zones.remove(FEN, MAP, known.ask().difference);
+    await known.idle();
+    await known.undo();
+    expect([known.keel.row(W, 'zone', FEN)!.climate, known.keel.row(W, 'marker', id(20))!.depth_note]).toEqual([{ wet: true }, 'deep']);
+    const { board, keel, idle, undo, redo, there, ask } = setup({ zone: { seen_count: 9 }, markers: SQUARE.map((m) => ({ ...m, seen_count: 1 })) });
+    board.zones.remove(FEN, MAP, ask().difference);
+    await idle();
+    await undo();
+    expect([board.status, there()?.length, 'seen_count' in keel.row(W, 'zone', FEN)!]).toEqual([null, 4, false]);
+    await redo();
+    expect([board.status, keel.row(W, 'zone', FEN)]).toEqual([null, null]);
+  });
+
+  it('a point taken out comes back with such a field too, or without it where the server will not have it', async () => {
+    for (const extraFields of [{ marker: ['depth_note'] }, {}] as Record<string, string[]>[]) {
+      const { board, keel, idle, here, undo, there } = setup({ markers: [{ ...SQUARE[0], depth_note: 'deep' }, ...SQUARE.slice(1)], extraFields });
+      board.zones.outline(here(), removePoint(here(), id(20)));
+      await idle();
+      await undo();
+      expect([board.status, there()?.length, keel.row(W, 'marker', id(20))!.depth_note]).toEqual([null, 4, extraFields.marker ? 'deep' : undefined]);
+    }
   });
 
   it('what the server clears with it, the links to it, is no one’s change: the rows that held one can be changed and taken back as before', async () => {

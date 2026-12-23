@@ -20,9 +20,9 @@ import {
   elementGoneWords, elsewhereWords, goneWords, KEY_NOT_MADE_LINE, KEY_REFUSED_LINE, keyWords, leftWords, MAP_LOST_LINE, mapNeedsPinWords, mapGoneWords, NO_NAME, NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PAGE_ERROR_LINE,
   PIN_ASK_LINE, pinCancelledWords, PIN_PERSON_ASK_LINE, PIN_REQUIRED_LINE, PIN_WRONG_LINE, pinWallWords, PROPOSAL_LINE, refusalWords, SIGN_IN_AGAIN_LINE, undoAllowed, UndoStack, type NotDone, type UndoEntry,
 } from '../core/board';
-import { putBackBody, readsAs, withoutUnknown } from '../core/put-back';
+import { putBackBody, readsAs } from '../core/put-back';
 import { holdsLink, type Offer, type RelationPlan } from '../core/link';
-import { linkId, str } from '../core/rows';
+import { linkId, str, withoutUnknown } from '../core/rows';
 import { seqOf, type WorldStore } from '../core/store';
 import type { Row } from '../core/types';
 import type { Shape } from '../core/outline';
@@ -1075,7 +1075,7 @@ export class Board {
             return settle({ row: await this.client.create('pin', a.body, a.key) });
           } catch (err) {
             // A key this page does not know and keel keeps by itself: the Pin goes without it (nothing was written).
-            const rest = isApi(err, 422) ? withoutUnknown(a.body, err.param) : null;
+            const rest = isApi(err, 422) ? withoutUnknown('pin', a.body, err.param) : null;
             if (!rest) return settle(this.settles(err) ? await this.settlePutBack(a) : { refused: err });
             a.body = rest;
             a.key = crypto.randomUUID();

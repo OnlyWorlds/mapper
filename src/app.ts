@@ -2382,7 +2382,7 @@ export class App {
       notes.push(`Drawn over the map ${ground.name}.`);
       let where = reading.marginRead ? `at ${reading.groundOffset[0]}, ${reading.groundOffset[1]}` : 'at 0, 0';
       if (reading.kind === 'layout3d') where += `, at height ${reading.groundZRead ? reading.groundZ : 0} in 3D`;
-      const what = ground.picture ? 'Its picture and zones are drawn under the pins' : 'It has no picture, so only its zones are drawn';
+      const what = ground.picture ? 'Its picture, regions and lines are drawn under the pins' : 'It has no picture, so only its regions and lines are drawn';
       about.push(`The map ${ground.name} is placed ${where}. ${what}; its own pins are not drawn.`);
     }
     if (reading.pictureRefused) notes.push('This map names a picture that is not on a secure (https) address, so it is not drawn.');
@@ -2487,8 +2487,8 @@ export class App {
 
     const steps: ReadStep[] = [
       { name: 'pins', state: 'waiting', calls: 0 },
-      { name: 'markers', state: 'waiting', calls: 0 },
-      { name: 'zones', state: 'waiting', calls: 0 },
+      { name: 'points', state: 'waiting', calls: 0 },
+      { name: 'regions and lines', state: 'waiting', calls: 0 },
       { name: 'elements', state: 'waiting', calls: 0 },
     ];
     const status: MapStatus = { progress: null, long: null, wait: null, failure: null, drawing: null, notes, count: null, about };

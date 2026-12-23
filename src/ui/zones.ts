@@ -214,7 +214,6 @@ export class ZoneTools implements MapTool {
     this.readKinds();
     this.form = this.makeForm(s);
     this.set(s);
-    this.view?.keepInView(o.points);
     this.form.querySelector<HTMLInputElement>('.zf-name')?.focus({ preventScroll: true });
   }
 
@@ -445,9 +444,9 @@ export class ZoneTools implements MapTool {
 
   // ---- what is drawn over the map
 
-  private inkOf(shape: Shape, look: Look): Pick<Overlay, 'colour' | 'dashed' | 'fill' | 'stroke'> {
+  private inkOf(shape: Shape, look: Look): Pick<Overlay, 'colour' | 'dashed' | 'fill'> {
     const ink = zoneInk({ shape, tone: toneOf(look.kind, null), colour: look.colour, opacity: look.opacity });
-    return { colour: ink.colour ?? this.view!.usualColour(shape), dashed: ink.dashed, fill: ink.fill ?? FILL_AS_USUAL, stroke: ink.stroke };
+    return { colour: ink.colour ?? this.view!.usualColour(shape), dashed: ink.dashed, fill: ink.fill ?? FILL_AS_USUAL };
   }
 
   overlay(): Overlay | null {
@@ -860,7 +859,7 @@ export class ZoneTools implements MapTool {
   }
 }
 
-/** Name, Kind, Colour and Opacity, on the form of a new one and on the card of one that is there. */
+/** Name, Kind and Colour, and a region's Opacity, on the form of a new one and on the card of one that is there. */
 class Fields {
   readonly el: HTMLElement;
   private readonly name: HTMLInputElement;
@@ -901,7 +900,8 @@ class Fields {
       h('div', { class: 'zf' }, h('label', { for: this.name.id }, 'Name'), this.name),
       h('div', { class: 'zf' }, h('label', { for: this.kind.id }, 'Kind'), this.kind, this.offered),
       h('div', { class: 'zf zf-colour', role: 'group', 'aria-labelledby': `zf-colour-${n}` }, h('span', { class: 'zf-label', id: `zf-colour-${n}` }, 'Colour ', this.colourSaid), h('div', { class: 'swatches' }, this.own, ...this.swatches.map((s) => s.b), this.anyBox)),
-      h('div', { class: 'zf' }, h('label', { for: this.opacity.id }, 'Opacity ', this.opacitySaid), this.opacity));
+      // An opacity is how strongly an area is filled: a line has none to give.
+      shape === 'polygon' && h('div', { class: 'zf' }, h('label', { for: this.opacity.id }, 'Opacity ', this.opacitySaid), this.opacity));
     this.typing(this.name, 'name', () => (this.look.name = this.name.value));
     this.typing(this.kind, 'kind', () => (this.look.kind = this.kind.value));
     this.typing(this.opacity, 'opacity', () => (this.look.opacity = Number(this.opacity.value) / 100));
@@ -1002,8 +1002,7 @@ class Fields {
     this.anyBox.style.setProperty('--ink', named === null ? colour! : 'transparent');
     if (this.any.value !== (colour ?? ofKind)) this.any.value = colour ?? ofKind;
     this.colourSaid.textContent = named ?? colour!;
-    const usual = this.shape === 'line' ? 1 : FILL_AS_USUAL;
-    const pct = Math.round((opacity ?? usual) * 100);
+    const pct = Math.round((opacity ?? FILL_AS_USUAL) * 100);
     if (Number(this.opacity.value) !== pct) this.opacity.value = String(pct);
     this.opacitySaid.textContent = `${pct}%`;
   }

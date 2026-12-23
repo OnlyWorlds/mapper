@@ -27,16 +27,28 @@ describe('the names of regions', () => {
     expect(place([zone('r', 'Mill road', [[100, 100], [300, 100]], 'line')])[0]).toMatchObject({ x: 200, y: 100 });
     expect(place([zone('r', 'Mill road', [[100, 100], [140, 100]], 'line')])).toEqual([]);
   });
-  it('give way to a Pin, to a Pin’s name and to the page’s boxes', () => {
+  it('give way to a Pin, to a Pin’s name and to the page’s boxes: one height up, one down, then two, and then no name', () => {
     const z = zone('a', 'Fenmere', box(100, 100, 200, 100));
+    const [{ rect, y }] = place([z]);
+    /** How many of its heights from its spot the name stands with these rows taken; null for no name. */
+    const step = (rows: number[]) => {
+      const got = place([z], { taken: rows.map((r) => [rect[2] - 2, rect[1] - 16 * r + 2, rect[2] + 40, rect[3] - 16 * r - 2]) });
+      return got.length ? Math.round((got[0].y - y) / 16) : null;
+    };
+    expect([step([]), step([0]), step([0, 1]), step([0, 1, -1]), step([0, 1, -1, 2]), step([0, 1, -1, 2, -2])]).toEqual([0, 1, -1, 2, -2, null]);
+    expect(place([z], { taken: [[rect[2] + 1, rect[1], rect[2] + 40, rect[3]]] })[0].y).toBe(y);
+    // A Pin on the spot itself: the name stands over it.
+    expect(place([z], { dots: [{ anchor: 'p', sx: (rect[0] + rect[2]) / 2, sy: (rect[1] + rect[3]) / 2, r: 4.5 }] })[0].y).toBe(y + 16);
+  });
+  it('is never moved to where it does not fit', () => {
+    // Room for one line of text at the spot, and none above or below it.
+    const z = zone('a', 'F', box(100, 100, 20, 20));
     const [{ rect }] = place([z]);
-    expect(place([z], { taken: [[rect[2] - 2, rect[1], rect[2] + 40, rect[3]]] })).toEqual([]);
-    expect(place([z], { taken: [[rect[2] + 1, rect[1], rect[2] + 40, rect[3]]] })).toHaveLength(1);
-    expect(place([z], { dots: [{ anchor: 'p', sx: (rect[0] + rect[2]) / 2, sy: (rect[1] + rect[3]) / 2, r: 4.5 }] })).toEqual([]);
+    expect(place([z], { taken: [rect] })).toEqual([]);
   });
   it('one with no name says nothing, and of two that meet the larger region’s stands', () => {
     expect(place([zone('a', null, box(100, 100, 200, 100))])).toEqual([]);
-    const got = place([zone('small', 'Inner', box(150, 110, 100, 80)), zone('large', 'Outer', box(100, 100, 200, 100))]);
+    const got = place([zone('small', 'Inner', box(150, 140, 100, 20)), zone('large', 'Outer', box(100, 100, 200, 100))]);
     expect(got.map((n) => n.text)).toEqual(['Outer']);
   });
   it('a spot is looked for again only when the points change', () => {

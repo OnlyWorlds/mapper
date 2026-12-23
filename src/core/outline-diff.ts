@@ -12,9 +12,8 @@
 //
 // The writes go one at a time, and any of them may be the last that lands. So they are ordered for an
 // outline to read right after each: the points in their order, none lost, each new one in its place.
-import { isOwnField } from '@onlyworlds/sdk';
 import { byOrder, freshOrders, ORDER_MAX, ORDER_STEP, readOutline, sameOutline, type Outline, type Vertex } from './outline';
-import { whole } from './rows';
+import { goesBack, known, whole } from './rows';
 import type { Row } from './types';
 
 type Kind = 'zone' | 'marker';
@@ -45,10 +44,13 @@ export type Write =
   | { op: 'patch'; type: Kind; id: string; fields: Fields }
   | { op: 'delete'; type: Kind; id: string };
 
-/** A row as it can be created again: its own fields and its type, and `hidden` when it was hidden (else it would come back shown). */
+/**
+ * A row as it can be created again: its type and all it held but what the server keeps to itself (a field
+ * this page does not know goes too), and `hidden` when it was hidden (else it would come back shown).
+ */
 function kept(type: Kind, row: Row): Row {
   const out: Row = { type, id: row.id };
-  for (const [k, v] of Object.entries(row)) if (isOwnField(type, k)) out[k] = v;
+  for (const [k, v] of Object.entries(row)) if (goesBack(k)) out[k] = v;
   if (row.hidden === true) out.hidden = true;
   return out;
 }
@@ -269,7 +271,8 @@ function said(v: unknown): string | null {
 /**
  * Whether a difference still stands on these rows: what it changes is as it was then, what it removes
  * is there with its own fields as they were, and what it creates is not there. An undo that no longer
- * stands would write over another person's change.
+ * stands would write over another person's change. A key this page does not know is compared only where
+ * the difference holds it: on a row made here the server may serve one of its own.
  */
 export function stands(rows: readonly Row[], d: Difference): boolean {
   // An `order` that is no whole number was read as none.
@@ -284,7 +287,7 @@ export function stands(rows: readonly Row[], d: Difference): boolean {
       const row = now.get(r.id);
       if (!row) return false;
       const is = kept(r.type as Kind, row);
-      return Object.keys({ ...is, ...r }).every((k) => said(is[k]) === said(r[k]) || (k === 'order' && numbered.has(r.id)));
+      return Object.keys({ ...is, ...r }).every((k) => said(is[k]) === said(r[k]) || (!(k in r) && k !== 'type' && !known(r.type as Kind, k)) || (k === 'order' && numbered.has(r.id)));
     });
 }
 

@@ -20,13 +20,13 @@ describe('the look a person gave a region', () => {
     expect([zoneOpacity(0.4), zoneOpacity(0), zoneOpacity(40), zoneOpacity(-1), zoneOpacity('0.4'), zoneOpacity(NaN)]).toEqual([0.4, 0, 1, 0, null, null]);
   });
   it('its own colour first, then its kind’s tone, then today’s; a border keeps its dash', () => {
-    expect(zoneInk({ shape: 'polygon', tone: 'water', colour: '#c93a34', opacity: 0.5 })).toEqual({ colour: '#c93a34', dashed: false, fill: 0.5, stroke: 1, told: true });
+    expect(zoneInk({ shape: 'polygon', tone: 'water', colour: '#c93a34', opacity: 0.5 })).toEqual({ colour: '#c93a34', dashed: false, fill: 0.5, told: true });
     expect(zoneInk({ shape: 'polygon', tone: 'water' })).toMatchObject({ colour: '#2f6fb5', fill: null });
-    expect(zoneInk({ shape: 'polygon' })).toEqual({ colour: null, dashed: false, fill: null, stroke: 1, told: false });
+    expect(zoneInk({ shape: 'polygon' })).toEqual({ colour: null, dashed: false, fill: null, told: false });
     expect(zoneInk({ shape: 'line', tone: 'border', colour: '#c93a34' })).toMatchObject({ dashed: true, colour: '#c93a34' });
   });
-  it('an opacity is a line’s own, and never so faint that the line is lost', () => {
-    expect([zoneInk({ shape: 'line', opacity: 0.6 }).stroke, zoneInk({ shape: 'line', opacity: 0 }).stroke, zoneInk({ shape: 'line' }).stroke]).toEqual([0.6, 0.25, 1]);
+  it('an opacity a line holds changes nothing of how it is drawn', () => {
+    expect(zoneInk({ shape: 'line', colour: '#c93a34', opacity: 0.1 })).toEqual(zoneInk({ shape: 'line', colour: '#c93a34' }));
   });
   it('an alpha is written as the canvas takes it', () => {
     expect([withAlpha('#c93a34', 0), withAlpha('#c93a34', 0.5), withAlpha('#c93a34', 1)]).toEqual(['#c93a3400', '#c93a3480', '#c93a34']);

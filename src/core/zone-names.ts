@@ -1,5 +1,5 @@
-// The names of regions and lines on a map: each at its one spot (`nameSpot`), drawn only where it fits
-// (`nameFits`), and never where it would meet a Pin, a Pin's name, another region's name or a box of the
+// The names of regions and lines on a map: each at its spot (`nameSpot`), or one or two of the text's own
+// heights above or below it where that is taken, drawn only where it fits (`nameFits`), and never where it would meet a Pin, a Pin's name, another region's name or a box of the
 // page. Pins' names are placed first, so theirs win.
 import type { Dot } from './labels';
 import { nameFits, nameSpot, type NameSpot } from './outline-name';
@@ -29,6 +29,9 @@ export interface NamesView {
   dots: readonly Dot[];
   max: number;
 }
+
+/** Where a name is tried, in its own heights from its spot, up first: the middle, then one step each way, then two. */
+const STEPS = [0, 1, -1, 2, -2];
 
 const over = (a: readonly number[], b: readonly number[]) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 
@@ -63,13 +66,20 @@ export function placeZoneNames(zones: readonly ZoneItem[], v: NamesView, spots: 
     const [bx, by] = v.toScreen(x1, y0);
     if (bx < 0 || by < 0 || ax > v.w || ay > v.h) continue;
     const spot = spots.get(z);
-    if (!spot || !nameFits(z.shape, z.points.map(([x, y]) => ({ x, y })), spot, width / v.scale, v.height / v.scale)) continue;
-    const [sx, sy] = v.toScreen(spot.x, spot.y);
-    const rect: ZoneName['rect'] = [sx - width / 2, sy - v.height / 2, sx + width / 2, sy + v.height / 2];
-    if (rect[0] < 0 || rect[1] < 0 || rect[2] > v.w || rect[3] > v.h) continue;
-    if (v.taken.some((t) => over(rect, t)) || out.some((o) => over(rect, o.rect))) continue;
-    if (v.dots.some((d) => Math.hypot(Math.max(rect[0], Math.min(d.sx, rect[2])) - d.sx, Math.max(rect[1], Math.min(d.sy, rect[3])) - d.sy) < d.r + 1)) continue;
-    out.push({ anchor: z.id, text: z.name!, x: spot.x, y: spot.y, rect });
+    if (!spot) continue;
+    const ring = z.points.map(([x, y]) => ({ x, y }));
+    const free = (rect: ZoneName['rect']) => rect[0] >= 0 && rect[1] >= 0 && rect[2] <= v.w && rect[3] <= v.h
+      && !v.taken.some((t) => over(rect, t)) && !out.some((o) => over(rect, o.rect))
+      && !v.dots.some((d) => Math.hypot(Math.max(rect[0], Math.min(d.sx, rect[2])) - d.sx, Math.max(rect[1], Math.min(d.sy, rect[3])) - d.sy) < d.r + 1);
+    for (const step of STEPS) {
+      const at = { x: spot.x, y: spot.y + (step * v.height) / v.scale };
+      if (!nameFits(z.shape, ring, at, width / v.scale, v.height / v.scale)) continue;
+      const [sx, sy] = v.toScreen(at.x, at.y);
+      const rect: ZoneName['rect'] = [sx - width / 2, sy - v.height / 2, sx + width / 2, sy + v.height / 2];
+      if (!free(rect)) continue;
+      out.push({ anchor: z.id, text: z.name!, x: at.x, y: at.y, rect });
+      break;
+    }
   }
   return out;
 }

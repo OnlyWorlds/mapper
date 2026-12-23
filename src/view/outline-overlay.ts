@@ -14,9 +14,8 @@ export interface Overlay {
   open: boolean;
   colour: string;
   dashed: boolean;
-  /** The fill's strength, 0 to 1 (a region), and the line's own. */
+  /** The fill's strength, 0 to 1 (a region's alone). */
   fill: number;
-  stroke: number;
   /** Where the next point would land, or null with no pointer over the map. */
   next: At | null;
   /** A stroke being traced, as the hand has it. */
@@ -66,7 +65,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, o: Overlay, screen: (
   }
   if (pts.length > 1) {
     path(pts, o.shape === 'polygon' && !o.open);
-    line(2.25, o.dashed ? [6, 4] : [], withAlpha(o.colour, o.stroke));
+    line(2.25, o.dashed ? [6, 4] : [], o.colour);
   }
   if (o.trail && o.trail.length > 1) {
     path(o.trail.map(([x, y]) => screen(x, y)), false);

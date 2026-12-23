@@ -141,6 +141,17 @@ describe('a Zone made and removed', () => {
   it('comes back without `known_of`, which the server refuses in a write', () => {
     expect(writes(inverse(zoneRemoved({ ...zone, known_of: true }, markers, 'm').difference))[0]).not.toHaveProperty('body.known_of');
   });
+  it('comes back with a field this page does not know, on it and on its points', () => {
+    const w = writes(inverse(zoneRemoved({ ...zone, climate: 'wet' }, [{ ...markers[0], depth_note: 'deep' }], 'm').difference));
+    expect(w.map((x) => 'body' in x && x.body)).toMatchObject([{ climate: 'wet' }, { depth_note: 'deep', description: 'the ford' }]);
+  });
+  it('a key the server serves of its own on a new row does not stop its undo; one that was there and changed does', () => {
+    const d = zoneMade({ name: 'New' }, { ...before, points: before.points.map((p) => ({ ...p, row: null })) });
+    const made = applied([], d);
+    expect(stands(made.map((r) => ({ ...r, seen_count: 3 })), inverse(d))).toBe(true);
+    const gone = zoneRemoved({ ...zone, climate: 'wet' }, markers, 'm').difference;
+    expect(stands([{ ...zone, climate: 'dry' }, ...markers], gone)).toBe(false);
+  });
   it('comes back hidden when it was hidden', () => {
     expect(writes(inverse(zoneRemoved({ ...zone, hidden: true }, markers, 'm').difference))[0]).toMatchObject({ body: { hidden: true } });
   });

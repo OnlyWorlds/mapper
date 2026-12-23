@@ -212,7 +212,7 @@ function dropClickAt(x: number, y: number): void {
 }
 
 /** Said once on a device, over the first map that has such places. */
-const GO_IN_LINE = 'Places with a map of their own open on a double press.';
+const GO_IN_LINE = 'A Location with a map of its own opens on a double press.';
 /** Under the pointer, after the name of a place that has a map of its own. */
 const GO_IN_TIP = ' · go in';
 
@@ -838,20 +838,6 @@ export class MapView implements ModeHost {
   zonePoints(id: string): number | null {
     const it = this.scene?.byId.get(`zone:${id}@${this.reading.id}`);
     return it?.kind === 'zone' ? it.points.length : null;
-  }
-
-  /** An outline moved out from under the side card, when it stands under it and there is room beside. */
-  keepInView(points: readonly XY[]): void {
-    if (!this.camera || this.els.panel.hidden) return;
-    const right = this.els.panel.getBoundingClientRect().left - this.root.getBoundingClientRect().left - 16;
-    const xs = points.map((p) => toScreen(this.camera!, this.view, p.x, p.y)[0]);
-    const over = Math.max(...xs) - right;
-    if (over <= 0) return;
-    const by = Math.min(over, Math.max(0, Math.min(...xs) - 16));
-    if (by <= 0) return;
-    this.camera = panBy(this.camera, -by, 0);
-    this.scheduleRest(0);
-    this.invalidate();
   }
 
   // ---- the names of regions and lines
@@ -2037,14 +2023,14 @@ export class MapView implements ModeHost {
       const notAbove0 = [this.reading.width, this.reading.height].some((n) => n !== null && n <= 0);
       const lead = notAbove0 ? 'This map’s written size is not above 0' : 'This map has no written size';
       if (s.frame.from === 'picture') out.push(`${lead}; it takes its picture’s size.`);
-      else if (s.frame.from === 'points') out.push(`${lead}; it is sized to fit its pins and zones.`);
+      else if (s.frame.from === 'points') out.push(`${lead}; it is sized to fit its pins, regions and lines.`);
       else if (s.frame.from === 'plan') {
         // One side written (above 0), the other missing: said as one side, never as no size at all.
         const written = [this.reading.width, this.reading.height].filter((n) => n !== null && n > 0).length;
-        out.push(written === 1 ? 'This map’s written size is missing on one side; that side is drawn at least 2,000 long, longer where its pins and zones reach.' : `${lead}; it is drawn at least 2,000 wide and 2,000 high, larger where its pins and zones reach.`);
+        out.push(written === 1 ? 'This map’s written size is missing on one side; that side is drawn at least 2,000 long, longer where its pins, regions and lines reach.' : `${lead}; it is drawn at least 2,000 wide and 2,000 high, larger where its pins, regions and lines reach.`);
       }
       else if (s.frame.from === 'none' && notAbove0) out.push(`${lead}; it is drawn at a size of its own.`);
-      if (this.reading.depth !== null && s.zMax !== null && s.zMax > this.reading.depth) out.push(`Some of its pins and zones stand higher than the map’s depth of ${this.reading.depth}; they are drawn where written.`);
+      if (this.reading.depth !== null && s.zMax !== null && s.zMax > this.reading.depth) out.push(`Some of its pins, regions and lines stand higher than the map’s depth of ${this.reading.depth}; they are drawn where written.`);
     }
     out.push(...(this.status.about ?? []));
     return out;

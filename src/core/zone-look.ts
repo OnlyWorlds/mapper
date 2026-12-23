@@ -7,8 +7,6 @@ import type { Row } from './types';
 
 /** How strongly an area is filled when nobody said: a light wash, so the map shows through. */
 export const FILL_AS_USUAL = 0.12;
-/** A line is never drawn fainter than this, so none is lost on its map. */
-export const LINE_FAINTEST = 0.25;
 
 /** A colour as a world holds it: `#rgb` or `#rrggbb`, answered as `#rrggbb` in lower case; anything else is none. */
 export function zoneColour(v: unknown): string | null {
@@ -27,9 +25,8 @@ export interface ZoneInk {
   /** The colour it was given, or null: its tone's, else the theme's. */
   colour: string | null;
   dashed: boolean;
-  /** An area's fill (null: as usual) or a line's stroke. */
+  /** How strongly an area is filled (null: as usual). A line has no fill, so an opacity it holds is not drawn. */
   fill: number | null;
-  stroke: number;
   /** It has a colour of its own or a tone, so its edge is drawn a little wider. */
   told: boolean;
 }
@@ -37,12 +34,10 @@ export interface ZoneInk {
 /** What a Zone is drawn with. A border keeps its dash whatever its colour. */
 export function zoneInk(z: { shape: Shape; tone?: Tone | null; colour?: string | null; opacity?: number | null }): ZoneInk {
   const tone = z.tone ? toneLook(z.tone) : null;
-  const opacity = z.opacity ?? null;
   return {
     colour: z.colour ?? tone?.colour ?? null,
     dashed: tone?.dashed ?? false,
-    fill: z.shape === 'polygon' ? opacity : null,
-    stroke: z.shape === 'line' && opacity !== null ? Math.max(LINE_FAINTEST, opacity) : 1,
+    fill: z.shape === 'polygon' ? z.opacity ?? null : null,
     told: !!(z.colour || tone),
   };
 }

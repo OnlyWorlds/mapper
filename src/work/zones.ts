@@ -21,7 +21,7 @@ import type { Outline, Shape } from '../core/outline';
 import { difference, inverse, isEmpty, stands, unmoved, writes, zoneChanged, zoneMade, zoneRemoved, type Difference, type Write } from '../core/outline-diff';
 import { partOf, partWords, type ZoneDraft } from '../core/outline-part';
 import { readsAs } from '../core/put-back';
-import { str } from '../core/rows';
+import { str, withoutUnknown } from '../core/rows';
 import { seqOf } from '../core/store';
 import type { Row } from '../core/types';
 import { couldNotWords, halfWayWords, NO_ZONE_NAME, partlyWords, PROGRESS_FROM, savedUnreadWords, savingWords, zoneBackAlreadyWords, zoneGoneWords, zoneMapGoneWords, type ZoneWhat } from '../core/zone-words';
@@ -406,6 +406,7 @@ export class ZoneActs {
         row = await this.send(j, w);
       } catch (e) {
         if (e instanceof OwPreconditionFailedError || (w.op !== 'create' && (isApi(e, 404) || isApi(e, 410)))) throw new Moved();
+        if (w.op === 'create' && isApi(e, 422) && this.without(j, w.type, w.id, e.param)) continue;
         // An id already there: this act's own row from a lost answer, or another hand's.
         if (isApi(e, 409, 'id_conflict') || isApi(e, 409, 'idempotency_error')) {
           if (j.tries++) throw new Moved();
@@ -421,6 +422,24 @@ export class ZoneActs {
       j.tries = 0;
       this.took(j, w, row);
     }
+  }
+
+  /**
+   * A row to be made again held a key this page does not know, and the server will not take it: it goes
+   * without that key (nothing was written), here and in what Undo and Redo hold. False for any other refusal.
+   */
+  private without(j: Job, type: string, id: string, param: unknown): boolean {
+    const row = j.d.create.find((r) => r.id === id);
+    if (!row || !withoutUnknown(type, row, param)) return false;
+    const cut = (rows: readonly Row[]) => rows.map((r) => (r.id === id ? ((withoutUnknown(type, r, param) ?? r) as Row) : r));
+    const less = (d: Difference): Difference => ({ ...d, create: cut(d.create), remove: cut(d.remove) });
+    j.d = less(j.d);
+    j.sends = writes(j.d);
+    j.draft = { ...j.draft, d: j.d };
+    j.entry = { ...j.entry, zone: { ...j.entry.zone!, d: less(j.entry.zone!.d) } };
+    j.keys.delete(id);
+    j.batches?.forEach((b, i) => (j.batches![i] = b.map((it) => (it.element.id === id ? { ...it, element: cut([it.element as Row])[0] as SaveItem['element'] } : it))));
+    return true;
   }
 
   private send(j: Job, w: Write): Promise<Row | null> {
@@ -502,6 +521,7 @@ export class ZoneActs {
         const got = readBatch(left, answer);
         if (got.is === 'refused') {
           const why = got.error;
+          if (got.item && this.without(j, got.item.type, got.item.element.id, why?.param)) continue;
           if (why?.code === 'invalid_link' && why.param === 'map') throw new Stop(zoneMapGoneWords(j.name));
           throw new Stop(refusalWords(j.name, j.notDone, 'change'));
         }
