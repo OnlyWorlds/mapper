@@ -867,14 +867,9 @@ export class ZoneTools implements MapTool {
     if (sameOutline(s.before, s.now)) return this.stop(s.zone);
     const { board } = this.o;
     if (board.off) this.o.tryAgain();
-    // Refused (the sign-in ended): what was changed stays in hand, not saved.
-    if (!board.zones.outline(s.before, s.now)) return;
-    // No key could be made for it, the account having no PIN: it was never sent, and comes back into the hand.
-    const over = board.on(() => {
-      if (board.zones.held(s.zone)) return;
-      over();
-      if (board.off) this.keepFor(s);
-    });
+    // Not taken (the sign-in ended): what was changed stays in hand, not saved. Refused later, or given up at the
+    // PIN, with nothing of it in the world: it comes back into the hand as it was.
+    if (!board.zones.outline(s.before, s.now, (end, whole) => end === 'not' && whole && this.keepFor(s))) return;
     this.stop(s.zone);
   }
 
