@@ -527,8 +527,8 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     check('C5 the colour of its kind again: its own is taken off', keel.row(WORLD, 'zone', z.id).atlas_color === null);
     // A line: no opacity to give, and one another tool wrote is neither drawn nor touched.
     await page.keyboard.press('Escape');
-    // The reddest pixel across it: the line is two pixels wide.
-    const across = await Promise.all([-2, -1, 0, 1, 2].map((d) => drawn(page, 600, 150, 0, d)));
+    // The reddest pixel across it, clear of its name, which stands at its middle.
+    const across = await Promise.all([-2, -1, 0, 1, 2].map((d) => drawn(page, 380, 150, 0, d)));
     const strong = across.map((c) => c.split(',').map(Number)).sort((a, b) => b[0] - b[1] - a[0] + a[1])[0];
     await openCard(page, 600, 150);
     const offered = await page.evaluate(() => ({ opacity: document.querySelectorAll('.zone-card .zf-opacity').length, labels: [...document.querySelectorAll('.zone-card .zf label, .zone-card .zf-label')].map((l) => l.firstChild.textContent.trim()) }));
