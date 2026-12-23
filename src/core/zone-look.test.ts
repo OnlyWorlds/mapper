@@ -4,7 +4,8 @@ import { readMap } from './kinds';
 import { sliceFor } from './slice';
 import { WorldStore } from './store';
 import type { Row, ZoneItem } from './types';
-import { kindOf, kindsOffered, SWATCHES, withAlpha, zoneColour, zoneInk, zoneOpacity } from './zone-look';
+import { TONES } from './tones';
+import { kindOf, kindsOffered, RING, SWATCHES, withAlpha, zoneColour, zoneInk, zoneOpacity } from './zone-look';
 
 const lum = (hex: string) => {
   const c = [0, 2, 4].map((i) => parseInt(hex.slice(1 + i, 3 + i), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
@@ -35,6 +36,24 @@ describe('the look a person gave a region', () => {
     expect(SWATCHES).toHaveLength(8);
     const grounds = ['#f7f6f2', '#e6e3db', '#1a1c20', '#0f1012'].map(lum).concat([0.673]);
     for (const s of SWATCHES) for (const g of grounds) expect(ratio(lum(s.colour), g), s.name).toBeGreaterThanOrEqual(3);
+  });
+});
+
+/** A colour in OKLab, where a distance is about how different two look. */
+const oklab = (hex: string) => {
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(1 + i, 3 + i), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  const [l, m, s] = [0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b, 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b, 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b].map(Math.cbrt);
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+};
+
+describe('the colours beside each other', () => {
+  it('each swatch is told apart from the other seven and from every tone', () => {
+    const others = [...SWATCHES.map((s) => ({ name: s.name, colour: s.colour })), ...TONES.map((t) => ({ name: `the ${t.tone} tone`, colour: t.look.colour }))];
+    const apart = (a: string, b: string) => Math.hypot(...oklab(a).map((v, i) => v - oklab(b)[i]));
+    for (const s of SWATCHES) for (const o of others) if (o.name !== s.name) expect(apart(s.colour, o.colour), `${s.name} and ${o.name}`).toBeGreaterThan(0.045);
+  });
+  it('the ring round a selected one stands at 3:1 or more on any ground, by its light band or its dark rim', () => {
+    for (let ground = 0; ground <= 1; ground += 0.01) expect(Math.max(ratio(lum(RING.light), ground), ratio(lum(RING.dark), ground)), `luminance ${ground}`).toBeGreaterThanOrEqual(3);
   });
 });
 

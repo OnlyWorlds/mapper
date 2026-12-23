@@ -12,6 +12,8 @@ export const DRAW_ROWS: readonly { shape: Shape; name: string; hint: string | nu
   { shape: 'line', name: 'A line', hint: 'a road, a river, a border' },
 ];
 export const NAMES_TOGGLE = 'Region names';
+/** The press on a region's or a line's card that shows its points. */
+export const MOVE_POINTS = 'Move its points';
 /** On a phone, where nothing is drawn or changed: said on the card of someone who could at a computer. */
 export const AT_A_COMPUTER = 'Its name, look and outline can be changed at a computer.';
 

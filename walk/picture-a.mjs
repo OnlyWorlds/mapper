@@ -531,13 +531,13 @@ export async function pictureWalk({ browser, which, check: count, base, only = n
       await sleep(200);
       const on = await state();
       const lined = await strip(page, ...mid);
-      check(`A4 ${name} opens with its lines off, and one button shows them`, off.shown === false && off.lines > 0 && off.buttons === 'Show links:false' && on.shown === true && on.buttons === 'Show links:true' && bare !== lined, JSON.stringify({ off, on, bare, lined }));
+      check(`A4 ${name} opens with its lines off, and one button shows them`, off.shown === false && off.lines > 0 && off.buttons === 'Links:false' && on.shown === true && on.buttons === 'Links:true' && bare !== lined, JSON.stringify({ off, on, bare, lined }));
       if (mapId === LAYOUT) check('A1 a layout is never placed by hand: no tools on it', (await page.locator('.board-toggle').count()) === 0);
       await goBack(page);
     }
     await openMap(page, PLAN, 'Cellar plan');
     const plan = await state();
-    check('A4 a plan’s board keeps its lines on, with the same button', plan.shown === true && plan.buttons === 'Show links:true' && plan.lines === 1, JSON.stringify(plan));
+    check('A4 a plan’s board keeps its lines on, with the same button', plan.shown === true && plan.buttons === 'Links:true' && plan.lines === 1, JSON.stringify(plan));
     await ctx.close();
   });
 

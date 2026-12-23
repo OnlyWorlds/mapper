@@ -15,7 +15,7 @@ import { toneOf } from '../core/tones';
 import type { Row, ZoneItem } from '../core/types';
 import { FILL_AS_USUAL, kindOf, kindsOffered, SWATCHES, zoneColour, zoneInk, zoneOpacity } from '../core/zone-look';
 import {
-  AT_A_COMPUTER, deleteAsk, discardAsk, DRAW, DRAW_ROWS, drawingLine, namingLine, NOT_COUNTED_LINE, nounOf, NO_ZONE_NAME, NOT_SAVED_YET, shapeName, SHAPING_KEYS_LINE, SHAPING_LINE, snapLine, TOO_SMALL_LINE, type ZoneWhat,
+  AT_A_COMPUTER, deleteAsk, discardAsk, DRAW, DRAW_ROWS, drawingLine, namingLine, NOT_COUNTED_LINE, nounOf, NO_ZONE_NAME, MOVE_POINTS, NOT_SAVED_YET, shapeName, SHAPING_KEYS_LINE, SHAPING_LINE, snapLine, TOO_SMALL_LINE, type ZoneWhat,
 } from '../core/zone-words';
 import { plural } from '../core/words';
 import { DOUBLE_MS } from '../core/ways';
@@ -940,7 +940,7 @@ export class ZoneTools implements MapTool {
       yes.focus({ preventScroll: true });
       return;
     }
-    const shapeIt = button('Change the outline', () => this.reshape(c.id), { class: 'zone-reshape' });
+    const shapeIt = button(MOVE_POINTS, () => this.reshape(c.id), { class: 'zone-reshape' });
     const del = button('Delete', () => void this.askDelete(c.id), { class: 'danger zone-delete' });
     shapeIt.disabled = rest;
     del.disabled = rest || a?.is === 'counting';

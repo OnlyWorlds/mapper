@@ -429,13 +429,13 @@ export class MapView implements ModeHost {
     this.kindEl = kind;
     // The toolbar's toggles say their state (aria-pressed, and the pressed look): their words stay the same.
     const listBtn = button('List', () => this.toggleList(), { class: 'toggle list-toggle', 'aria-pressed': 'false', 'aria-controls': 'panel' });
-    const linesBtn = button('Show links', () => this.toggleLines(), { class: 'toggle lines-toggle', 'aria-pressed': 'false' });
+    const linesBtn = button('Links', () => this.toggleLines(), { class: 'switch lines-toggle', 'aria-pressed': 'false' });
     this.viewBtn = reading.kind === 'layout3d' ? button('Flat', () => this.toggleView(), { class: 'view-toggle' }) : null;
     const counts = h('p', { class: 'counts', 'aria-live': 'polite' });
     const quiet = h('div', { class: 'quiet-row' }, counts);
     const extra = h('div', { class: 'extra' });
     const lines = h('div', { class: 'status', 'aria-live': 'polite' });
-    this.namesBtn = button(NAMES_TOGGLE, () => this.toggleNames(), { class: 'toggle names-toggle', 'aria-pressed': 'true', hidden: true });
+    this.namesBtn = button(NAMES_TOGGLE, () => this.toggleNames(), { class: 'switch names-toggle', 'aria-pressed': 'true', hidden: true });
     const toolLine = h('div', { class: 'tool-row', hidden: true });
     // On a phone the bar keeps to one row: the press for the names stands at the head of the List.
     const tools = h('div', { class: 'tools' }, this.viewBtn, listBtn, linesBtn, isPhone() ? null : this.namesBtn);
@@ -2208,6 +2208,53 @@ export class MapView implements ModeHost {
       this.clearPending = false;
       this.keepClear();
     }
+    if (!open && this.aside) {
+      const { from, to } = this.aside;
+      this.aside = null;
+      if (this.camera === to) {
+        this.camera = from;
+        this.invalidate();
+      }
+    }
+  }
+
+  /** On a phone, where the page moved the map for the sheet: it goes back when the sheet closes, unless the person moved it since. */
+  private aside: { from: Camera; to: Camera } | null = null;
+
+  private moveAside(to: Camera): void {
+    if (isPhone() && this.camera) this.aside = { from: this.aside?.to === this.camera ? this.aside.from : this.camera, to };
+    this.camera = to;
+    this.settled = true;
+    this.scheduleRest(0);
+    this.invalidate();
+  }
+
+  /**
+   * On a phone a selected region or line stands in the part the sheet leaves free: the whole picture in its
+   * middle where it has the room, else the region's own middle there, and no more ground beside the picture
+   * than need be.
+   */
+  private showRegion(z: ZoneItem): void {
+    if (!isPhone() || this.is3d || !this.camera || !this.scene || this.els.panel.hidden) return;
+    const root = this.root.getBoundingClientRect();
+    const sheet = this.els.panel.getBoundingClientRect().top - root.top;
+    if (sheet <= this.view.h * 0.3) return;
+    const top = this.els.head.getBoundingClientRect().bottom - root.top;
+    const c = this.camera;
+    const [x0, y0] = toScreen(c, this.view, 0, this.scene.frame.h);
+    const [x1, y1] = toScreen(c, this.view, this.scene.frame.w, 0);
+    const [zx0, zy0] = toScreen(c, this.view, z.bbox[0], z.bbox[3]);
+    const [zx1, zy1] = toScreen(c, this.view, z.bbox[2], z.bbox[1]);
+    /** How far one axis moves: the picture [a, b] and the region [p, q] in the free part [lo, hi]. */
+    const by = (a: number, b: number, p: number, q: number, lo: number, hi: number) => {
+      const mid = (lo + hi) / 2;
+      if (b - a <= hi - lo) return mid - (a + b) / 2;
+      return Math.max(hi - b, Math.min(lo - a, mid - (p + q) / 2));
+    };
+    const dx = by(x0, x1, zx0, zx1, 0, this.view.w);
+    const dy = by(y0, y1, zy0, zy1, top + 8, sheet - 8);
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+    this.moveAside(panBy(c, dx, dy));
   }
 
   /** Set when a press or the element view selects: the selected Pin is then kept clear of the card. */
@@ -2224,7 +2271,11 @@ export class MapView implements ModeHost {
     const pin = pins[0];
     // A sketch just made (its card opened at once) is kept clear as a selected Pin is: flat only.
     const sketch = !pin && this.sketchSelected && !this.is3d ? this.sketchList().find((k) => k.id === this.sketchSelected) ?? null : null;
-    if (!pin && !sketch) return;
+    if (!pin && !sketch) {
+      const zone = [...this.selection].map((id) => s.byId.get(id)).find((it): it is ZoneItem => it?.kind === 'zone');
+      if (zone) this.showRegion(zone);
+      return;
+    }
     const root = this.root.getBoundingClientRect();
     const top = this.els.head.getBoundingClientRect().bottom - root.top;
     let right = this.view.w;
@@ -2259,10 +2310,7 @@ export class MapView implements ModeHost {
     if (x0 >= m && x1 <= right - m && y0 >= top + m && y1 <= bottom - m && pts.every((q) => clear(q[0], q[1]))) return;
     const sx = (x0 + x1) / 2;
     const sy = (y0 + y1) / 2;
-    this.camera = { ...this.camera, cx: this.camera.cx + (sx - tx) / this.camera.s, cy: this.camera.cy - (sy - ty) / this.camera.s };
-    this.settled = true;
-    this.scheduleRest(0);
-    this.invalidate();
+    this.moveAside({ ...this.camera, cx: this.camera.cx + (sx - tx) / this.camera.s, cy: this.camera.cy - (sy - ty) / this.camera.s });
   }
 
   private renderCard(): void {

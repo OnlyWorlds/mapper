@@ -481,7 +481,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     const off = await names();
     await page.click('.names-toggle');
     await sleep(100);
-    check('C5 one press beside Show links turns the names off, and on', back === 'Causeway,The Fen,Thornmere' && off.length === 0 && (await names()).length === 3 && (await page.evaluate(() => { const b = [...document.querySelectorAll('.tools button')].map((e) => e.textContent); return b.indexOf('Region names') - b.indexOf('Show links'); })) === 1);
+    check('C5 one press beside Links turns the names off, and on', back === 'Causeway,The Fen,Thornmere' && off.length === 0 && (await names()).length === 3 && (await page.evaluate(() => { const b = [...document.querySelectorAll('.tools button')].map((e) => e.textContent); return b.indexOf('Region names') - b.indexOf('Links'); })) === 1);
     // A Pin put where the name stands: the Pin's name wins.
     const spot = await page.evaluate(() => { const n = window.__mapper.zoneNames.find((q) => q.text === 'Thornmere'); return [n.x, n.y]; });
     const w = await page.evaluate(() => { const n = window.__mapper.zoneNames.find((q) => q.text === 'Thornmere').rect; return (n[2] - n[0]) / 2 + 20; });
@@ -832,7 +832,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       await page.mouse.up({ clickCount: 2 });
       await sleep(200);
       const now = await page.evaluate(() => ({ k: window.__mapper.tool?.k, opacity: document.querySelector('.zf-opacity')?.value, own: document.querySelector('.swatch-own')?.getAttribute('aria-pressed'), ask: [...document.querySelectorAll('.discard-ask')].some((e) => !e.hidden && e.getClientRects().length), focus: document.activeElement?.className }));
-      if (now.k !== 'naming' || now.opacity !== '12' || now.own !== 'true' || now.ask || !/zf-name/.test(now.focus)) wrong.push(`${q}: ${JSON.stringify(now)}`);
+      if (now.k !== 'naming' || now.opacity !== '25' || now.own !== 'true' || now.ask || !/zf-name/.test(now.focus)) wrong.push(`${q}: ${JSON.stringify(now)}`);
       if (now.k) {
         await sleep(500);
         await page.click('.zone-discard');
@@ -858,7 +858,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     await openCard(page, 440, 550);
     await sleep(600);
     await twice('.zone-reshape');
-    seen.push(['Change the outline', (await tool(page))?.k === 'shaping' && (await tool(page)).chosen === null]);
+    seen.push(['Move its points', (await tool(page))?.k === 'shaping' && (await tool(page)).chosen === null]);
     await sleep(500);
     await twice('.tool-done');
     seen.push(['Done', (await tool(page)) === null && (await page.locator('.zone-card').isVisible())]);
@@ -921,7 +921,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       if (!(await came(page)) || !/West$/.test(field === '.zf-name' ? z.name : z.supertype ?? '')) lost.push(`${field} then ${press}: ${z.name}, ${z.supertype}, ${(await tool(page))?.k}`);
       await ctx.close();
     }
-    check('a name or a kind typed and then Change the outline or Delete pressed: it is saved, and the press happens', lost.length === 0, lost.join(' | '));
+    check('a name or a kind typed and then Move its points or Delete pressed: it is saved, and the press happens', lost.length === 0, lost.join(' | '));
 
     const { keel, ctx, page } = await session(OWNER, LAPTOP);
     await openMap(page, ISLE, 'The Low Isles');
@@ -985,6 +985,91 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     const saved = await edge();
     check('and once it is in the world it looks like any other', zoneNamed(keel, 'Thornmere') !== null && saved.runs === 1 && !(await page.locator('.board-status').isVisible()), JSON.stringify([saved, zoneNamed(keel, 'Thornmere')?.name]));
     await ctx.close();
+  });
+
+  // ring. A selected one in its own colour inside a ring; the form by keyboard alone; the bar's three kinds of press.
+  await part('ring', async () => {
+    const { keel, ctx, page } = await session(OWNER, LAPTOP);
+    await openMap(page, ISLE, 'The Low Isles');
+    const words = await page.evaluate(() => [...document.querySelectorAll('.tools button')].map((b) => [b.textContent, b.getAttribute('aria-pressed'), Math.round(b.getBoundingClientRect().left), Math.round(b.getBoundingClientRect().right)]));
+    const gaps = words.slice(1).map((w, i) => w[2] - words[i][3]);
+    check('the bar: Draw, then Elements and List, then the switches Links and Region names, a wider gap between the three', words.map((w) => w[0]).join() === 'Draw,Elements,List,Links,Region names' && words[3][1] === 'false' && words[4][1] === 'true' && gaps[0] > gaps[1] + 4 && gaps[2] > gaps[1] + 4 && gaps[3] <= gaps[1] + 1, JSON.stringify([words, gaps]));
+    // By keyboard alone from the last point on: by Enter, and after the press that closes it.
+    const got = [];
+    for (const [i, close] of [false, true].entries()) {
+      await begin(page);
+      const at0 = i * 420;
+      const pts = QUAD.map(([x, y]) => [x + at0, y]);
+      for (const q of pts) await click(page, ...q);
+      if (close) await click(page, ...pts[0]);
+      else await page.keyboard.press('Enter');
+      const focus = await page.evaluate(() => document.activeElement?.className);
+      await page.keyboard.type(`Typed ${i}`);
+      await page.keyboard.press('Enter');
+      await idle(page);
+      await until(page, () => window.__mapper.tool === null);
+      const z = zoneNamed(keel, `Typed ${i}`);
+      got.push(focus === 'zf-name' && z !== null && near(world(keel, z.id), pts) && Object.keys(z).every((k) => !/^(atlas_|supertype)/.test(k)));
+      await page.keyboard.press('Escape');
+      await sleep(550);
+    }
+    check('after the last point the cursor is in Name, and typing it and Enter add the region with the rest as it stands', got.every(Boolean), got.join());
+    const z = zoneNamed(keel, 'Typed 1');
+    await openCard(page, 1240, 640);
+    check('a region with no opacity of its own is filled at 25%', (await text(page, '.zone-card .zf:last-child .zf-said')) === '25%', await text(page, '.zone-card .zf:last-child .zf-said'));
+    await page.click('.zone-card .swatch[aria-label="Red"]');
+    await idle(page);
+    await page.mouse.move(5, 400);
+    await sleep(200);
+    // Across the middle of its upper edge, from outside in: the dark rim, the light band, its own red, and the two again.
+    const across = await page.evaluate(([a, b]) => {
+      const c = document.querySelector('canvas.surface-flat');
+      const r = c.getBoundingClientRect();
+      const k = c.width / r.width;
+      const [p, q] = [window.__mapper.pointOf(...a, 0), window.__mapper.pointOf(...b, 0)];
+      const [x, y] = [(p.x + q.x) / 2 - r.left, (p.y + q.y) / 2 - r.top];
+      return [...Array(15).keys()].map((i) => [...c.getContext('2d').getImageData(Math.round(x * k), Math.round((y - 7 + i) * k), 1, 1).data].slice(0, 3)).map(([R, G, B]) => (R > G + 70 && R > B + 70 ? 'own' : Math.min(R, G, B) > 215 ? 'light' : Math.max(R, G, B) < 90 ? 'dark' : '-')).filter((v, i, l) => v !== '-' && v !== l[i - 1]);
+    }, [[QUAD[0][0] + 420, QUAD[0][1]], [QUAD[1][0] + 420, QUAD[1][1]]]);
+    check('a selected region keeps the colour chosen on its card, inside a ring of a light band and a dark rim', across.join() === 'dark,light,own,light,dark' && keel.row(WORLD, 'zone', z.id).atlas_color === '#c93a34', across.join());
+    check('the card says Move its points', (await text(page, '.zone-reshape')) === 'Move its points');
+    const undo = await page.evaluate(() => { const c = getComputedStyle(document.querySelector('.board-bar .undo')); const a = document.createElement('a'); a.href = '#'; document.body.append(a); const l = getComputedStyle(a).color; a.remove(); return [c.color === l, c.textDecorationLine]; });
+    check('Undo looks as a link does', undo.join() === 'true,underline', undo.join());
+    await ctx.close();
+  });
+
+  // sheet. On a phone what is selected stands in the free part, and the map goes back when the sheet closes.
+  await part('sheet', async () => {
+    const big = (rows) => { rows.zone.push({ id: id(66), name: 'Low March', shape: 'polygon' }); [[300, 420], [800, 420], [800, 160], [300, 160]].forEach(([x, y], i) => rows.marker.push({ id: id(97 + i) === id(100) ? id(197) : id(97 + i), name: '', map: ISLE, zone: id(66), x, y, order: i })); };
+    const { ctx, page } = await session(OWNER, PHONE, { mod: big });
+    await openMap(page, ISLE, 'The Low Isles');
+    const place = () => page.evaluate(() => { const [a, b] = [window.__mapper.pointOf(0, 1000, 0), window.__mapper.pointOf(1600, 0, 0)]; const top = document.querySelector('.top').getBoundingClientRect().bottom; const p = document.querySelector('.panel'); const low = p.hidden ? innerHeight : p.getBoundingClientRect().top; return { left: a.x, right: innerWidth - b.x, above: a.y - top, below: low - b.y, names: window.__mapper.zoneNames.map((n) => n.text) }; });
+    const was = await place();
+    const p = await at(page, 700, 200);
+    await page.touchscreen.tap(p.x, p.y);
+    await sleep(500);
+    const now = await place();
+    check('on a phone a selected region’s map stands in the middle of the part the sheet leaves free, with its name', Math.abs(now.above - now.below) <= 3 && Math.abs(now.left - now.right) <= 2 && now.above > 20 && now.names.includes('Low March') && (await selected(page)).length === 1, JSON.stringify([was, now]));
+    if (shots) await shot(page, 'phone-390-large-region-selected');
+    await page.tap('.card .close');
+    await sleep(300);
+    const back = await place();
+    check('and when the sheet closes the map stands where it stood', Math.abs(back.above - was.above) < 1 && Math.abs(back.left - was.left) < 1, JSON.stringify([was, back]));
+    await ctx.close();
+    const s = await session(OWNER, { ...PHONE, viewport: { width: 390, height: 553 } });
+    await openMap(s.page, ISLE, 'The Low Isles');
+    const at_ = () => s.page.evaluate(() => { const a = window.__mapper.pointOf(0, 1000, 0); return [Math.round(a.x), Math.round(a.y)].join(); });
+    const first = await at_();
+    const mill = await at(s.page, 620, 420);
+    await s.page.touchscreen.tap(mill.x, mill.y);
+    await sleep(600);
+    const aside = await at_();
+    s.keel.fault({ on: (r) => r.m === 'DELETE', then: NO(500, 'internal') });
+    await s.page.tap('.card .take-off');
+    await s.page.tap('.card .take-off-yes');
+    await until(s.page, () => !!document.querySelector('.board-status:not([hidden])'));
+    await sleep(300);
+    check('on a phone 553 high, moved for the sheet and the save failed, the map is back where it stood', aside !== first && (await at_()) === first, JSON.stringify([first, aside, await at_()]));
+    await s.ctx.close();
   });
 
   // keys. An outline changed by the keyboard alone; and the small things about keys and room.
@@ -1146,6 +1231,16 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       await page.mouse.move(4, 400);
       await sleep(300);
       await shot(page, `desk-${size}-line-selected`);
+      // One region selected in each of three colours.
+      await page.click('.card .close');
+      await openCard(page, 860, 620);
+      for (const colour of ['Red', 'Indigo', 'Gold']) {
+        await page.click(`.zone-card .swatch[aria-label="${colour}"]`);
+        await idle(page);
+        await page.mouse.move(4, 400);
+        await sleep(250);
+        await shot(page, `desk-${size}-region-selected-${colour.toLowerCase()}`);
+      }
       await ctx.close();
     }
   }

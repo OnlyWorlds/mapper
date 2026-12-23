@@ -5,8 +5,14 @@ import { SHAPE_WORDS, toneLook, TONES, type Tone } from './tones';
 import type { Shape } from './outline';
 import type { Row } from './types';
 
-/** How strongly an area is filled when nobody said: a light wash, so the map shows through. */
-export const FILL_AS_USUAL = 0.12;
+/** How strongly an area is filled when nobody said: the map still shows through. */
+export const FILL_AS_USUAL = 0.25;
+
+/**
+ * The ring round a selected region or line: a light band and a dark rim outside it, the same in both themes,
+ * so that on any ground, light or dark, one of the two stands at 3:1 or more. Its own colour stays inside.
+ */
+export const RING = { light: '#ffffff', dark: '#1d1f24' } as const;
 
 /** A colour as a world holds it: `#rgb` or `#rrggbb`, answered as `#rrggbb` in lower case; anything else is none. */
 export function zoneColour(v: unknown): string | null {
@@ -50,15 +56,16 @@ export function withAlpha(hex: string, alpha: number): string {
 
 /**
  * The eight swatches: one value for both themes, each 3:1 or more against every ground a map is drawn on
- * here (as the tones are; `zone-look.test.ts` measures it).
+ * here (as the tones are), and each told apart from the other seven and from every tone (`zone-look.test.ts`
+ * measures both). No green is among them: the forest's own is the only one with room inside those limits.
  */
 export const SWATCHES: readonly { name: string; colour: string }[] = [
   { name: 'Red', colour: '#c93a34' },
   { name: 'Orange', colour: '#b85c1c' },
   { name: 'Gold', colour: '#8f6f14' },
-  { name: 'Green', colour: '#4b7f2a' },
   { name: 'Teal', colour: '#1f7f7c' },
   { name: 'Blue', colour: '#3d6fd1' },
+  { name: 'Indigo', colour: '#6a4be8' },
   { name: 'Purple', colour: '#8a58c4' },
   { name: 'Pink', colour: '#c03a83' },
 ];

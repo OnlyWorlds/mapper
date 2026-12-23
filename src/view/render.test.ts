@@ -6,7 +6,7 @@ import { zoneItem, type Scene } from '../core/scene';
 import type { PinItem } from '../core/types';
 import { MAP_SIGN, PIN_R, Renderer, type Theme, type ViewPass } from './render';
 
-const THEME: Theme = { mode: 'light', bg: '#eee', frame: '#fff', zone: '#555', zoneFill: 'rgba(0,0,0,0.07)', road: '#765', line: 'rgba(0,0,0,0.27)', pinRing: '#fff', pinNone: '#888', label: '#111', halo: '#fffd', accent: '#c2410c', hover: '#0e7490', font: 'sans-serif' };
+const THEME: Theme = { mode: 'light', bg: '#eee', frame: '#fff', zone: '#555', road: '#765', line: 'rgba(0,0,0,0.27)', pinRing: '#fff', pinNone: '#888', label: '#111', halo: '#fffd', accent: '#c2410c', hover: '#0e7490', font: 'sans-serif' };
 
 /** A context that records what it is asked to draw, in order: a word's text, a circle's radius. */
 function recording() {

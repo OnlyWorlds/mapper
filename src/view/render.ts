@@ -9,7 +9,7 @@ import type { Scene } from '../core/scene';
 import type { Item, ItemKind, PinItem, ZoneItem } from '../core/types';
 import { levelFor, type Picture } from './picture';
 import { TYPE_ICON_PATHS } from './type-icons';
-import { FILL_AS_USUAL, withAlpha, zoneInk } from '../core/zone-look';
+import { FILL_AS_USUAL, RING, withAlpha, zoneInk } from '../core/zone-look';
 import { samePoints, type ZoneName } from '../core/zone-names';
 import { drawOverlay, type Overlay } from './outline-overlay';
 
@@ -18,7 +18,6 @@ export interface Theme {
   bg: string;
   frame: string;
   zone: string;
-  zoneFill: string;
   road: string;
   line: string;
   pinRing: string;
@@ -39,7 +38,6 @@ export function readTheme(el: Element): Theme {
     bg: v('--map-bg', '#eceae4'),
     frame: v('--map-frame', '#f7f6f2'),
     zone: v('--zone', '#5b6b7a'),
-    zoneFill: v('--zone-fill', 'rgba(91,107,122,0.08)'),
     road: v('--road', '#7a6a55'),
     line: v('--link', 'rgba(60,70,90,0.45)'),
     pinRing: v('--pin-ring', '#ffffff'),
@@ -244,7 +242,7 @@ export class Renderer {
         if (!p || z.id === v.without) continue;
         const ink = zoneInk(z);
         const colour = ink.colour ?? theme.zone;
-        ctx.fillStyle = ink.fill === null && !ink.colour ? theme.zoneFill : withAlpha(colour, ink.fill ?? FILL_AS_USUAL);
+        ctx.fillStyle = withAlpha(colour, ink.fill ?? FILL_AS_USUAL);
         ctx.strokeStyle = colour;
         ctx.lineWidth = (ink.told ? 1.75 : 1.25) * px;
         ctx.setLineDash(ink.dashed ? [6 * px, 4 * px] : []);
@@ -289,13 +287,6 @@ export class Renderer {
       if (it.kind === 'zone') {
         const p = this.pathOf(it);
         if (!p) return;
-        // Its own colour stays inside the emphasis, so a colour chosen on its card is seen on the map.
-        const saving = savingZones.has(id);
-        ctx.lineWidth = (width + (saving ? 4.5 : 2.5)) * px;
-        ctx.stroke(p);
-        const ink = zoneInk(it);
-        ctx.strokeStyle = saving ? theme.frame : ink.colour ?? (it.shape === 'line' ? theme.road : theme.zone);
-        ctx.lineWidth = 2 * px;
         ctx.stroke(p);
       } else if (it.kind === 'line') {
         ctx.beginPath();
@@ -304,7 +295,32 @@ export class Renderer {
         ctx.stroke();
       }
     };
-    for (const id of v.selection) emph(id, theme.accent, 3);
+    // A selected region or line in its own colour, with a ring round it: a colour chosen on its card is seen.
+    const ringed = (id: string) => {
+      const it = scene.byId.get(id);
+      const p = it?.kind === 'zone' && !v.hidden.has('zone') && id !== v.without ? this.pathOf(it) : undefined;
+      if (!p || it?.kind !== 'zone') return;
+      const ink = zoneInk(it);
+      const colour = ink.colour ?? (it.shape === 'line' ? theme.road : theme.zone);
+      const saving = savingZones.has(id);
+      const own = saving ? 6 : 2.5;
+      const line = (width: number, c: string, dash: number[] = []) => {
+        ctx.setLineDash(dash);
+        ctx.strokeStyle = c;
+        ctx.lineWidth = width * px;
+        ctx.stroke(p);
+      };
+      line(own + 7, RING.dark);
+      line(own + 4, RING.light);
+      line(own, colour, ink.dashed && !saving ? [6 * px, 4 * px] : []);
+      // One not in the world yet stays hollow inside its ring.
+      if (saving) line(2.5, theme.frame);
+      ctx.setLineDash([]);
+    };
+    for (const id of v.selection) {
+      if (scene.byId.get(id)?.kind === 'zone') ringed(id);
+      else emph(id, theme.accent, 3);
+    }
     if (v.hover && !v.selection.has(v.hover)) emph(v.hover, theme.hover, 2.5);
 
     // In screen space from here. Every word is drawn first and every Pin over it, the selected one
@@ -329,7 +345,8 @@ export class Renderer {
         ctx.strokeStyle = theme.halo;
         ctx.lineWidth = 3;
         ctx.strokeText(n.text, sx, sy);
-        ctx.fillStyle = v.hover === n.anchor || v.selection.has(n.anchor) ? theme.accent : theme.label;
+        // A name keeps its ink when its region is selected: the ring says that.
+        ctx.fillStyle = v.hover === n.anchor && !v.selection.has(n.anchor) ? theme.accent : theme.label;
         ctx.fillText(n.text, sx, sy);
       }
     }

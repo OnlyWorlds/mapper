@@ -608,8 +608,8 @@ for (const [vp, opts] of [
     await page.click('.card .close');
 
     // The lines button.
-    await page.click('button:has-text("Show links")');
-    check(`${vp} the lines button shows the links, and says it is pressed`, (await mapper(() => window.__mapper.linesShown)) === true && (await page.getAttribute('button.lines-toggle', 'aria-pressed')) === 'true' && (await page.textContent('button.lines-toggle')) === 'Show links');
+    await page.click('button:text-is("Links")');
+    check(`${vp} the lines button shows the links, and says it is pressed`, (await mapper(() => window.__mapper.linesShown)) === true && (await page.getAttribute('button.lines-toggle', 'aria-pressed')) === 'true' && (await page.textContent('button.lines-toggle')) === 'Links');
     await page.waitForTimeout(200);
     await snap('links-on');
 
@@ -690,7 +690,7 @@ for (const [vp, opts] of [
     const fits5 = await page.evaluate(() => { const b = document.querySelector('.top .status'); return b ? { sh: b.scrollHeight, ch: b.clientHeight } : null; });
     check(`${vp} every line over the layout is read whole, none cut at the box's edge`, !!fits5 && fits5.sh <= fits5.ch + 1, JSON.stringify(fits5));
     await page.click('button.lines-toggle');
-    check(`${vp} one button shows a layout's lines`, (await page.locator('button:has-text("Show links")').count()) === 1 && (await mapper(() => window.__mapper.linesShown)) === true);
+    check(`${vp} one button shows a layout's lines`, (await page.locator('button:text-is("Links")').count()) === 1 && (await mapper(() => window.__mapper.linesShown)) === true);
     await page.waitForTimeout(300);
     await snap('layout');
     if (phone) {
@@ -1710,9 +1710,9 @@ for (const [vp, opts] of [
     await complete();
     if (phone) {
       const map = await small();
-      check(`${vp} every press on a read-only map is 44 px tall on a phone (Back, List, Show links, +, -, Fit)`, map.length === 0, JSON.stringify(map.slice(0, 8)));
+      check(`${vp} every press on a read-only map is 44 px tall on a phone (Back, List, Links, +, -, Fit)`, map.length === 0, JSON.stringify(map.slice(0, 8)));
     }
-    const look = (sel) => mapper((q) => { const b = document.querySelector(q); if (!b) return null; const c = getComputedStyle(b); return { pressed: b.getAttribute('aria-pressed'), bg: c.backgroundColor, edge: c.borderTopColor, shadow: c.boxShadow, text: b.textContent }; }, sel);
+    const look = (sel) => mapper((q) => { const b = document.querySelector(q); if (!b) return null; const c = getComputedStyle(b); return { pressed: b.getAttribute('aria-pressed'), bg: c.backgroundColor, edge: c.borderTopColor, shadow: c.boxShadow, track: getComputedStyle(b, '::before').backgroundColor, text: b.textContent }; }, sel);
     const listOff = await look('button.list-toggle');
     await page.click('button.list-toggle');
     const listOn = await look('button.list-toggle');
@@ -1722,7 +1722,7 @@ for (const [vp, opts] of [
     const linesOn = await look('button.lines-toggle');
     const toolForced = await forcedLook('button.list-toggle[aria-pressed="true"]', '.zoom button');
     if (which === 'chromium') check(`${vp} under forced colours a pressed toggle keeps a Highlight edge, more than bold`, !!toolForced && toolForced.media && toolForced.on !== toolForced.off && toolForced.shadow !== 'none', JSON.stringify(toolForced));
-    check(`${vp} Show links says it is pressed, and looks it, its word the same`, linesOff?.pressed === 'false' && linesOn?.pressed === 'true' && linesOn.bg !== linesOff.bg && linesOn.shadow !== 'none' && linesOn.text === 'Show links', JSON.stringify({ linesOff, linesOn }));
+    check(`${vp} Links says it is pressed, and looks it, its word the same`, linesOff?.pressed === 'false' && linesOn?.pressed === 'true' && !!linesOff.track && linesOn.track !== linesOff.track && linesOn.text === 'Links', JSON.stringify({ linesOff, linesOn }));
     await snap('closewalk-toolbar-pressed');
     // The List scrolled to its foot, then a row pressed: the Selected card starts at the sheet's top.
     await mapper(() => { const p = document.querySelector('.panel'); p.scrollTop = p.scrollHeight; });
