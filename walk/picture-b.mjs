@@ -275,6 +275,7 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     const w = await session();
     const { page } = w;
     await page.goto(`${PROD}/`);
+    check('somebody who made no map has nothing kept for one', await page.evaluate(async () => !(await indexedDB.databases()).length));
     check('the home offers a map from a picture to a person with no world and no account', (await text(page, '.new-from-picture')) === 'New map from a picture' && !(await shown(page, '#drafts-h')));
     await page.click('.new-from-picture');
     await page.waitForSelector('.drop-frame');
@@ -738,7 +739,13 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     await panelRests(page);
     check('a wrong PIN says so', (await text(page, '.save-line')) === 'That PIN is not right. Type it again.' && (await page.inputValue('#save-pin')) === '', await text(page, '.save-line'));
     await page.fill('#save-pin', PIN);
-    await next(page, '.save-with-pin', { clickCount: 2, delay: 5 });
+    // The very same press twice over, before the page has drawn anything of the first.
+    await sleep(520);
+    await page.evaluate(() => {
+      const b = document.querySelector('.save-with-pin');
+      b.click();
+      b.click();
+    });
     await until(page, () => /picture/.test(document.querySelector('.save-step-words')?.textContent ?? ''));
     check('while it runs, its step and how far, and no other press', (await text(page, '.save-step-words')) === 'Step 1 of 3: sending the picture.' && (await shown(page, '.save-progress')) && (await acts(page)).length === 0, [await text(page, '.save-step-words'), await acts(page)]);
     await page.keyboard.press('Escape');

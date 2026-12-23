@@ -3,7 +3,7 @@
 // question. Read from the browser's store alone: no request is made for it.
 import type { DraftSummary } from '../core/draft';
 import { changedWords, DELETE_HERE, deleteHereAsk, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_LISTED_LINE, ofWorldWords, ON_THIS_COMPUTER } from '../core/draft-words';
-import type { DraftStore } from '../net/drafts';
+import { DRAFT_DB, type DraftStore } from '../net/drafts';
 import { button, clear, h, isPhone } from './dom';
 import { initial } from './home';
 
@@ -38,6 +38,15 @@ async function cover(picture: Blob): Promise<HTMLCanvasElement> {
     return c;
   } finally {
     b.close();
+  }
+}
+
+/** Whether this browser holds the maps' database at all: asked first, so that a visit alone never makes one. Where that cannot be asked, it may. */
+async function anyHere(): Promise<boolean> {
+  try {
+    return (await indexedDB.databases()).some((d) => d.name === DRAFT_DB);
+  } catch {
+    return true;
   }
 }
 
@@ -117,6 +126,7 @@ export function draftCards(o: DraftCardsOptions): HTMLElement {
   };
 
   const fill = async (words: string | null = null): Promise<void> => {
+    if (!(await anyHere())) return;
     const got = await o.store.list();
     if (o.signal.aborted) return;
     clear(grid);
