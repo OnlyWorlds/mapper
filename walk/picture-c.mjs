@@ -849,6 +849,14 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
         await page.click('.discard-yes').catch(() => wrong.push(`${how}: no Discard`));
         await sleep(100);
         if ((await tool(page)) || (await text(page, '.zone-card h2')) !== 'The Fen') wrong.push(`${how}: not back on its card`);
+        // A change taken back is none.
+        await sleep(500);
+        await page.click('.zone-reshape');
+        await dragMap(page, [430, 540], [380, 500]);
+        await page.keyboard.press('Control+z');
+        await leave();
+        await sleep(100);
+        if ((await asked(page)) || (await tool(page))) wrong.push(`${how}: asked after the change was undone`);
         await page.keyboard.press('Escape');
       }
       if (writes(keel).length) wrong.push('something was written');
@@ -947,7 +955,13 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       await page.keyboard.press('Enter');
       await idle(page);
       const saved = await asks();
-      check('a name typed on a card and not left is asked about before a reload, and only then', !still && !inIt && typed && !same && !saved && zoneNamed(keel, 'The Fens') !== null, JSON.stringify([still, inIt, typed, same, saved]));
+      await page.click('.zf-kind');
+      await page.keyboard.type('Marsh');
+      const kind = await asks();
+      await page.keyboard.press('Escape');
+      await page.click('.zf-name');
+      await page.keyboard.press('End');
+      check('a name or a kind typed on a card and not left is asked about before a reload, and only then', kind && !(await asks()) && !still && !inIt && typed && !same && !saved && zoneNamed(keel, 'The Fens') !== null, JSON.stringify([still, inIt, typed, same, saved]));
       await page.keyboard.type(' two');
       await page.evaluate(() => history.back());
       await page.waitForSelector('.world-page .map-row');
