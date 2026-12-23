@@ -336,8 +336,10 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     await page.keyboard.press('Delete');
     check('C3 a region never falls under three points: Remove point rests, and Delete does nothing', three === 3 && rests && (await tool(page)).points.length === 3 && writes(keel).length === 0);
     await page.click('.tool-cancel');
+    await sleep(500);
+    await page.click('.discard-yes');
     await sleep(150);
-    check('C3 Cancel writes nothing and gives the card back', writes(keel).length === 0 && near(world(keel, z), QUAD) && near((await page_(page, z)).points, QUAD) && (await page.locator('.zone-card').isVisible()));
+    check('C3 Cancel, once its question is answered, writes nothing and gives the card back', writes(keel).length === 0 && near(world(keel, z), QUAD) && near((await page_(page, z)).points, QUAD) && (await page.locator('.zone-card').isVisible()));
     // The whole shape, thrown far past the corner: it stops at the edge, its form as it was.
     await page.click('.zone-reshape');
     await dragWhole(page, 50, -30);
@@ -362,6 +364,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     await page.keyboard.press('Delete');
     check('C3 a line never falls under two points', (await tool(page)).points.length === 2);
     await page.keyboard.press('Escape');
+    await page.click('.discard-yes');
     // Out and back on itself: the handle pressed says which edge takes the point.
     await page.keyboard.press('Escape');
     await add(page, 'Dead end', [[300, 120], [700, 120], [400, 120]], 'line');
@@ -1374,6 +1377,9 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       await shot(page, `desk-${size}-a-snap`);
       await page.mouse.up();
       await page.click('.tool-cancel');
+      await sleep(500);
+      await shot(page, `desk-${size}-the-question-before-changes-go`);
+      await page.click('.discard-yes');
       await page.click('.card .close');
       await add(page, 'Salt Road', [[420, 300], [700, 330], [900, 290], [1150, 340]], 'line');
       await page.fill('.zf-kind', 'Road');
