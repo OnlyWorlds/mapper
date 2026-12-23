@@ -376,7 +376,9 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     // Clear of every Pin and its name.
     const OPEN = [[880, 780], [1160, 780], [1160, 610], [880, 610]];
     const { keel, ctx, page, errors } = await session(OWNER, LAPTOP, { mod: (rows) => {
-      rows.zone.push({ id: id(61), name: 'Old March', shape: 'polygon', supertype: 'March' }, { id: id(62), name: 'New March', shape: 'polygon', supertype: 'March' });
+      rows.zone.push({ id: id(61), name: 'Old March', shape: 'polygon', supertype: 'March' }, { id: id(62), name: 'New March', shape: 'polygon', supertype: 'March' }, { id: id(64), name: 'Gullstone', shape: 'polygon' });
+      // Alone in open sea, and narrower than its name until the map is brought near.
+      [[1440, 880], [1500, 880], [1500, 940], [1440, 940]].forEach(([x, y], i) => rows.marker.push({ id: id(90 + i), name: '', map: ISLE, zone: id(64), x, y, order: i }));
     } });
     await openMap(page, ISLE, 'The Low Isles');
     await begin(page);
@@ -404,6 +406,14 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     await page.click('.zoom button >> nth=1');
     await sleep(400);
     check('C5 zoomed out, it does not fit and is not drawn', (await names()).length === 0, (await names()).join());
+    await page.click('.zoom button >> nth=2');
+    await sleep(400);
+    const far = await names();
+    const gull = await at(page, 1470, 910);
+    await page.mouse.move(gull.x, gull.y);
+    for (let i = 0; i < 5; i++) await page.mouse.wheel(0, -200);
+    await sleep(500);
+    check('C5 a region narrower than its name has none on the map, and has it once the map is near', !far.includes('Gullstone') && (await names()).includes('Gullstone'), JSON.stringify([far, await names()]));
     await page.click('.zoom button >> nth=2');
     await sleep(400);
     const back = (await names()).join();
