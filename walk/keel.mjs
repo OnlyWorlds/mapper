@@ -59,6 +59,7 @@
 //     would have gone still say 201. Links are checked against the batch and the world together, and a row
 //     that links to a refused one is refused too. Unknown keys, over 1,000 rows, a wrong `create_only`:
 //     422 for the whole; over 2.5 MB: 413. An answer is kept under its Idempotency-Key, refusals included.
+//   - GET /{type}/{id}/backlinks: the head of every element that links to it (`source_type` for one type).
 // Faults are queued by the walk: `keel.fault({ on, then })`, used once each (see `handle`).
 
 import { FIELD_SCHEMA } from '@onlyworlds/sdk';
@@ -111,6 +112,8 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
   };
   const idem = new Map();
   const faults = [];
+  /** Requests a fault told to land late: carried out when the walk calls `land()`. */
+  const late = [];
   const log = [];
   /** Account tokens, by the token: { id, account, client, revoked }. */
   const tokens = new Map();
@@ -156,6 +159,10 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     },
     clearFaults() {
       faults.length = 0;
+    },
+    /** What was told to land late lands now: the answers nobody hears. */
+    land() {
+      return late.splice(0).map((go) => go());
     },
     /** A row as keel holds it now (null when deleted or never there). */
     row(world, type, id) {
@@ -219,6 +226,20 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     return out;
   }
 
+  /** The heads of the elements that link to one, each with the fields it does so through. */
+  function linkingTo(w, type, id, source) {
+    const out = [];
+    for (const t of source ? [source] : TYPES) {
+      const fields = Object.entries(linkFieldsOf(t)).filter(([, d]) => d.target === type).map(([f]) => f);
+      for (const r of w.rows.get(t).values()) {
+        const via = fields.filter((f) => [r[f]].flat().includes(id));
+        if (t === 'pin' && r.element_type === type && r.element_id === id) via.push('element');
+        if (via.length) out.push({ id: r.id, type: t, name: r.name ?? '', via });
+      }
+    }
+    return out;
+  }
+
   /** The first link in `fields` that names an element the world does not hold, as keel refuses it, or null. */
   function badLink(w, type, fields) {
     const lf = linkFieldsOf(type);
@@ -264,9 +285,9 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
   /**
    * One request: { method, url, headers (lowercase keys), body (string) } → an answer
    * { status, headers, body }, or { abort: true } (the network failed), or { hang: true } (no answer).
-   * A fault { on(req) → bool, then: 'lose' | 'drop' | 'hang' | answer | (req) → answer, delayMs } is
+   * A fault { on(req) → bool, then: 'lose' | 'drop' | 'late' | 'hang' | answer | (req) → answer, delayMs } is
    * used once: 'lose' writes and then fails on the way back (the answer is lost, the write landed);
-   * 'drop' fails before anything is written.
+   * 'drop' fails before anything is written; 'late' fails too, and is written at the next `land()`.
    */
   function handle(req) {
     const u = new URL(req.url);
@@ -280,6 +301,10 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     if (f >= 0) [fault] = faults.splice(f, 1);
     if (fault?.then === 'drop') return { abort: true };
     if (fault?.then === 'hang') return { hang: true };
+    if (fault?.then === 'late') {
+      late.push(() => (u.origin === UPLOAD_ORIGIN ? mediaHost(m, p, req) : route(m, p, u, req, entry)));
+      return { abort: true };
+    }
     if (fault?.then && typeof fault.then === 'object') return fault.then;
     if (fault && typeof fault.then === 'function') {
       const a = fault.then(entry);
@@ -637,6 +662,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       if (!k && !w.public && !reader) return json(404, envelope('not_found', 'World not found.'));
       if (id) {
         const r = table.get(id);
+        if (r && parts[2] === 'backlinks') return json(200, { data: linkingTo(w, type, id, u.searchParams.get('source_type')), has_more: false, next_cursor: null });
         if (r) return json(200, r);
         if (w.tomb.has(id)) return json(410, { ...envelope('gone', 'This element was deleted.'), change_seq: w.tomb.get(id) });
         return json(404, envelope('not_found', 'Not found.'));
@@ -748,6 +774,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       if (k.kind === 'agent' && w.proposals) return json(403, envelope('proposed_only', 'A seat may not delete here.'));
       table.delete(id);
       w.tomb.set(id, ++w.seq);
+      scrub(w, id);
       return json(204, null);
     }
     return json(405, envelope('method_not_allowed', 'Not here.'));
