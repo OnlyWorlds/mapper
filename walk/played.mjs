@@ -1346,7 +1346,7 @@ for (const [vp, opts] of [
       await rp.screenshot({ path: `.scratch/shots/played-${which}-${vp}-${String(++shot).padStart(2, '0')}-sikelia-river.png` });
     }
     await rp.close();
-    check(`${vp} notes6: a river pressed: its card says Zone, then "River" (the shape word left out)`, !!river && riverCard?.type === 'Zone' && riverCard?.said === 'River', JSON.stringify({ river: river?.id ?? null, riverCard }));
+    check(`${vp} notes6: a river pressed: its card says a line and its points, then "River" (the shape word left out)`, !!river && /^Line · \d+ points$/.test(riverCard?.type ?? '') && riverCard?.said === 'River', JSON.stringify({ river: river?.id ?? null, riverCard }));
     // notes6: the way back is the house's back control: an arrow and the name of where it goes (the
     // world's page, All maps), said to a screen reader as "Back to All maps".
     const back9 = await page.evaluate(() => { const b = document.querySelector('.mapview button.back'); return b ? { seen: b.innerText.replace(/\s+/g, ' ').trim(), name: b.querySelector('.back-name')?.textContent ?? null, arrowHidden: b.querySelector('.back-arrow')?.getAttribute('aria-hidden') ?? null, said: b.textContent.replace('←', '').replace(/\s+/g, ' ').trim(), h: Math.round(b.getBoundingClientRect().height) } : null; });
