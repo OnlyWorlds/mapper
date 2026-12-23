@@ -100,7 +100,6 @@ export class SavePanel {
       });
     }
     // Nothing closes it while the map is on its way; else Escape is Cancel. (Asked for twice, a browser may close it all the same.)
-    this.d.addEventListener('keydown', (e) => e.key === 'Escape' && this.busy && e.preventDefault());
     this.d.addEventListener('cancel', (e) => {
       e.preventDefault();
       if (!this.busy) this.close();
@@ -116,6 +115,11 @@ export class SavePanel {
     this.d.addEventListener('close', () => this.busy && !this.gone && this.d.isConnected && this.d.showModal());
   }
 
+  /** At the window: while the map is on its way nothing in the panel has the focus, and the key would pass it by. */
+  private readonly noEscape = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && this.busy && !document.querySelector('.leave-dialog[open]')) e.preventDefault();
+  };
+
   get open(): boolean {
     return this.d.open;
   }
@@ -123,6 +127,7 @@ export class SavePanel {
   show(): void {
     if (this.d.open) return;
     document.body.append(this.d);
+    window.addEventListener('keydown', this.noEscape, true);
     this.d.showModal();
     // A stop said before is said again only while its map is still half there.
     if (!this.draft.save) this.stop = null;
@@ -137,6 +142,7 @@ export class SavePanel {
   close(): void {
     this.pin.value = '';
     this.letWorldGo();
+    window.removeEventListener('keydown', this.noEscape, true);
     this.d.close();
     this.d.remove();
   }

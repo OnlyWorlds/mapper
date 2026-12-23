@@ -757,10 +757,14 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     });
     await until(page, () => /picture/.test(document.querySelector('.save-step-words')?.textContent ?? ''));
     check('while it runs, its step and how far, and no other press', (await text(page, '.save-step-words')) === 'Step 1 of 3: sending the picture.' && (await shown(page, '.save-progress')) && (await acts(page)).length === 0, [await text(page, '.save-step-words'), await acts(page)]);
+    await page.evaluate(() => {
+      window.shut = 0;
+      document.querySelector('.save-dialog').addEventListener('close', () => window.shut++);
+    });
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Control+z');
-    check('Escape does not close it, and no act is taken on the map', (await page.locator('.save-dialog[open]').count()) === 1 && JSON.stringify((await draft(page))?.zones) === JSON.stringify(was.zones), await draft(page));
+    check('Escape does not close it, not for a moment, and no act is taken on the map', (await page.evaluate(() => window.shut)) === 0 && (await page.locator('.save-dialog[open]').count()) === 1 && JSON.stringify((await draft(page))?.zones) === JSON.stringify(was.zones), await draft(page));
     check('it is saved', await inWorld(page), await text(page, '.save-dialog'));
     await sleep(300);
     const steps = await page.evaluate(() => [...new Set(window.steps)]);
