@@ -88,8 +88,10 @@ export interface Act {
   unsettled?: boolean;
   /** Whether it still has something to send after the write on the wire. */
   more?(): boolean;
-  /** No key could be made for it now: it waits for Try again in place of being dropped, and is told. */
+  /** No key could be made for it now, or it was put back to wait: it waits for Try again in place of being dropped, and is told. */
   waits?(): void;
+  /** Whether any of it was ever sent. An act that waits and says no is as unsent as a queued one; one that does not say may be in. */
+  mayBeIn?(): boolean;
 }
 
 /** The act met the PIN wall's "A PIN is required" (or a PIN refused): it is held, and the PIN asked. */
@@ -359,7 +361,7 @@ export class Board {
     this.ask = null;
     let dropped = 0;
     for (const a of acts) {
-      if (!a.unsettled) dropped++;
+      if (!a.unsettled || a.mayBeIn?.() === false) dropped++;
       this.dropOrKeep(a, 'pin');
     }
     // Leaving the world leaves its sketches (the dialog said so).
@@ -440,10 +442,12 @@ export class Board {
     this.unsettled = [];
   }
 
-  /** An act taken off unsent: an unsettled create goes back to wait, anything else is dropped. */
-  private dropOrKeep(a: Act, why: DropWhy): void {
-    if (a.unsettled) this.unsettled.push(a);
-    else a.drop(why);
+  /** An act taken off unsent: one that may be in the world goes back to wait, and is told; anything else is dropped. */
+  private dropOrKeep(a: Act, why: DropWhy, words?: string): void {
+    if (a.unsettled && (a.mayBeIn?.() ?? true)) {
+      this.unsettled.push(a);
+      a.waits?.();
+    } else a.drop(why, words);
   }
 
   /** Try again: the creates not yet settled are read again. */
@@ -657,15 +661,13 @@ export class Board {
 
   /** The tools go off with this line: the act that met it and every act waiting are dropped unsent. */
   private turnOff(line: string, act: Act | null): void {
-    const acts = [...(act ? [act] : []), ...(this.held ? [this.held] : []), ...this.queue];
+    const acts = [...(act ? [act] : []), ...(this.held ? [this.held] : []), ...this.queue, ...this.unsettled];
     this.held = null;
     this.queue = [];
+    this.unsettled = [];
     this.ask = null;
     this.off = line;
-    for (const a of acts) {
-      if (a.unsettled) this.unsettled.push(a);
-      else a.drop('key', line);
-    }
+    for (const a of acts) this.dropOrKeep(a, 'key', line);
     this.say(line);
     this.changed();
     this.o.onOff?.(line);

@@ -292,6 +292,7 @@ export class ZoneActs {
       pin: o.id, name: o.name, notDone: o.notDone, run: () => this.run(j), drop: () => this.close(j, 'not'),
       more: () => j.done.length < j.sends.length,
       waits: () => j.onEnd?.('waits'),
+      mayBeIn: () => j.done.length > 0 || j.doubt || j.unheard.size > 0,
     };
     this.jobs.push(j);
     host.busy.add(o.id);
