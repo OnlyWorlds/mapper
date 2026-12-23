@@ -252,9 +252,11 @@ export class DraftBoard implements PanelBoard {
     return this.act(setSketchType(this.#now, id, type), doing(`choosing what ${this.sketch(id)?.name} is`));
   }
 
-  /** Every sketch element with nothing chosen yet. */
-  typeSketches(type: string): boolean {
-    return this.act(typeSketches(this.#now, type), doing('choosing what the new elements are'));
+  /** Every sketch element with nothing chosen yet takes what Save offered for it: no act of its own to undo, as the world chosen is none. */
+  typeRest(type: string): void {
+    if (!this.takesActs) return;
+    const next = typeSketches(this.#now, type);
+    if (next !== this.#now) this.set(next);
   }
 
   // ---- the map itself

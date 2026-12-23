@@ -103,6 +103,14 @@ export class SavePanel {
       e.preventDefault();
       if (!this.busy) this.close();
     });
+    // A private world's name is read after its map is drawn: the words that name it follow.
+    this.off = this.o.board.on(() => {
+      if (!this.d.open || this.busy) return;
+      this.drawWill();
+      if (this.stands.textContent) this.stands.textContent = standsWords(this.draft);
+      const give = this.giveBox.querySelector('#give-up-words');
+      if (give) give.textContent = giveUpWords(this.draft);
+    });
     this.d.addEventListener('close', () => this.busy && !this.gone && this.d.isConnected && this.d.showModal());
   }
 
@@ -132,9 +140,11 @@ export class SavePanel {
   /** The page is left: nothing is asked any more. */
   destroy(): void {
     this.gone = true;
+    this.off();
     if (this.d.isConnected) this.close();
   }
   private gone = false;
+  private readonly off: () => void;
 
   // ---- the steps
 
@@ -387,7 +397,7 @@ export class SavePanel {
   private async go(road: Road, unkept: boolean, typed: string, before: SavePanel['stop']): Promise<Saved | null> {
     const { board } = this.o;
     if (road === 'save' && !(await this.settleWorld(typed))) return null;
-    if (road === 'save') board.typeSketches('location');
+    if (road === 'save') board.typeRest('location');
     const { world } = this.draft;
     const way = await this.o.wayIn(world!.id);
     if (this.madeWith) await way.checkPin(this.madeWith);
