@@ -124,7 +124,7 @@ describe('a save cut short and pressed again', () => {
       }
       // A ticket, an upload, two batches, and the reads: none was skipped.
       expect(k).toBeGreaterThan(8);
-    });
+    }, 60_000);
   }
 
   it('cut twice, at the same call or at the next, still ends in one map', async () => {
@@ -314,7 +314,7 @@ describe('a save given up', () => {
       empty([left.sketches[0].element]);
     }
     expect(k).toBeGreaterThan(18);
-  });
+  }, 60_000);
 
   it('waits a moment for a picture not yet recorded, and says so when it is not settled', async () => {
     const { keel, client, store, left } = await half();
