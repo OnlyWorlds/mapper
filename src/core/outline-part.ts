@@ -19,6 +19,17 @@ export function partOf(d: Difference, done: readonly Write[]): Difference {
   };
 }
 
+/** What of a difference these writes leave to do, as a difference of its own. */
+export function restOf(d: Difference, done: readonly Write[]): Difference {
+  const has = new Set(done.map(key));
+  return {
+    create: d.create.filter((r) => !has.has(`create ${r.id}`)),
+    patch: d.patch.filter((p) => !has.has(`patch ${p.id}`)),
+    remove: d.remove.filter((r) => !has.has(`delete ${r.id}`)),
+    back: d.back,
+  };
+}
+
 interface Tally {
   made: number;
   moved: number;
@@ -39,14 +50,15 @@ const list = (parts: readonly string[]) => (parts.length < 2 ? parts.join('') : 
 
 /**
  * Which part of an act is in the world and which is not, by its points: "In the world from your change:
- * 2 of 3 moved points and 1 of 1 new points." Null when nothing of it shows.
+ * 2 of 3 moved points and 1 of 1 new points." Of an undo, what is taken back. Null when nothing of it shows.
  */
-export function partWords(all: readonly Write[], done: readonly Write[]): string | null {
+export function partWords(all: readonly Write[], done: readonly Write[], undoes = false): string | null {
   const [a, d] = [tally(all), tally(done)];
-  const said = ([['moved', 'moved'], ['made', 'new'], ['gone', 'removed']] as const)
+  // An undo takes a new point out and brings a removed one back.
+  const said = ([['moved', 'moved'], ['made', undoes ? 'removed' : 'new'], ['gone', undoes ? 'new' : 'removed']] as const)
     .filter(([k]) => a[k] > 0)
     .map(([k, word]) => `${d[k]} of ${a[k]} ${word} point${a[k] === 1 ? '' : 's'}`);
-  return d.made + d.moved + d.gone > 0 && said.length ? `In the world from your change: ${list(said)}.` : null;
+  return d.made + d.moved + d.gone > 0 && said.length ? `${undoes ? 'Taken back of your change' : 'In the world from your change'}: ${list(said)}.` : null;
 }
 
 /** An outline being written, drawn as it will be before the answers come. */

@@ -163,7 +163,15 @@ export interface UndoEntry {
   /** A take off: who had made the Pin (`created_by` as served; undefined when it was not). */
   by?: unknown;
   /** A region or a line drawn, changed or deleted: what the act wrote (core/outline-diff.ts), on which Map. */
-  zone?: { what: ZoneWhat; map: string; shape: Shape; d: Difference };
+  zone?: {
+    what: ZoneWhat;
+    map: string;
+    shape: Shape;
+    d: Difference;
+    /** It was deleted: how many links to it went with it, and who had made it (`created_by` as served). */
+    links?: number;
+    by?: unknown;
+  };
   /** A link: the holder's type, the field, its kind, the element it named, and a single link's value before. */
   link?: { type: string; field: string; kind: 'single_link' | 'multi_link'; other: string; otherName: string; old: string | null };
 }

@@ -3,8 +3,9 @@
 // `writes` in its order and ties each patch and delete to the change_seq it last read, which no
 // difference holds (an undo's rows have a newer one than the rows it was made from).
 //
-// A removed row comes back under its own id. onlyworlds.com takes a create of an id it deleted: the
-// check is on the rows that live, never on the record of deletes. So an earlier act on the same Zone
+// A removed row comes back under its own id. onlyworlds.com takes a create of an id it deleted from the
+// world's owner, a co-builder and whoever deleted it (anyone else is told `id_deleted`), and this page
+// writes for owners and co-builders. So an earlier act on the same Zone
 // or Marker can still be undone after it, and a link back to it can be put again. What the server
 // clears at a delete does not come back with the row: other elements' links to it, its files, its
 // review marks. (`known_of` is not one of them: the server works it out for each reader from the links on

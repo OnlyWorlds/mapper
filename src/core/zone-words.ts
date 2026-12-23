@@ -54,8 +54,10 @@ export function discardAsk(shape: Shape, points: number): string {
 }
 
 /** A sign-in ended with this under way, or not all sent: said with the words that say so. */
-export function lostWords(what: 'drawing' | 'outline', shape: Shape, name: string | null, part = false): string {
-  const end = part ? 'saved only in part' : 'not saved';
+export function lostWords(what: 'drawing' | 'outline', shape: Shape, name: string | null, how: 'not' | 'part' | 'unsure' = 'not'): string {
+  // Sent, and never answered: the person is told to look before drawing it again.
+  if (how === 'unsure') return what === 'drawing' ? `The ${nounOf(shape)} you were drawing was not confirmed: it may be in the world already.` : `Your changes to the outline${name ? ` of ${name}` : ''} were not confirmed: they may be in the world already.`;
+  const end = how === 'part' ? 'saved only in part' : 'not saved';
   return what === 'drawing' ? `The ${nounOf(shape)} you were drawing was ${end}.` : `Your changes to the outline${name ? ` of ${name}` : ''} were ${end}.`;
 }
 
@@ -71,10 +73,11 @@ export function unsavedDrawingWords(d: { shape: Shape; what: 'drawing' | 'outlin
 /** The read the question rests on did not come. */
 export const NOT_COUNTED_LINE = 'Could not count its points, so nothing was deleted. Check your connection and try again.';
 
-/** The question before a delete: how many points go, and where the region stays. */
-export function deleteAsk(name: string, shape: Shape, points: number, otherMaps: number): string {
+/** The question before a delete: how many points go, how many elements link to it, and where the region stays. */
+export function deleteAsk(name: string, shape: Shape, points: number, otherMaps: number, links = 0): string {
   const p = plural(points, 'point');
-  if (!otherMaps) return `Delete ${name} and its ${p}?`;
+  const linked = !links ? '' : links === 1 ? ' 1 element links to it; that link goes with it.' : ` ${plural(links, 'element')} link to it; those links go with it.`;
+  if (!otherMaps) return `Delete ${name} and its ${p}?${linked}`;
   return `Delete ${name} from this map, with its ${p} here? The ${nounOf(shape)} stays on ${otherMaps === 1 ? 'its other map' : `its ${otherMaps} other maps`}.`;
 }
 
@@ -109,9 +112,43 @@ export function couldNotWords(deletes: boolean, shape: Shape): string {
   return `Could not ${deletes ? 'delete' : 'save'} the ${nounOf(shape)}. Check your connection and try again.`;
 }
 
-/** A region changed by someone while a change to it was half written. */
-export function halfWayWords(name: string, part: string | null): string {
-  return `Someone changed ${name} while your change was being saved, so the rest was not sent. It is shown as it is now.${part ? ` ${part}` : ''}`;
+/** What an act was doing when it was stopped. */
+export type Doing = 'saved' | 'undone' | 'done again' | 'deleted';
+
+/** A region changed by someone while a change to it was half written. `finish`: the press that does the rest. */
+export function halfWayWords(name: string, part: string | null, doing: Doing = 'saved', finish: 'Undo' | 'Redo' | null = null): string {
+  const what = doing === 'deleted' ? 'it was being deleted' : `your change was being ${doing}`;
+  return `Someone changed ${name} while ${what}, so the rest was not sent. It is shown as it is now.${part ? ` ${part}` : ''}${finish ? ` Press ${finish} to finish.` : ''}`;
+}
+
+/** Its delete was sent and never answered, and somebody has changed it since: it may still go. */
+export function mayStillGoWords(name: string, part: string | null): string {
+  return `Someone changed ${name} while it was being deleted. The last delete was sent and not answered, so it may still go: open the map again to see.${part ? ` ${part}` : ''}`;
+}
+
+/** Taking it back would take a region from under others' links to it. */
+export function zoneLinkedWords(name: string, links: number, doing: 'undone' | 'done again'): string {
+  return `${name} was not ${doing}: ${links === 1 ? '1 element links' : `${plural(links, 'element')} link`} to it now. Delete on its card says what goes with it.`;
+}
+
+/** A deleted region put back: what did not come with it. Null when it came back as it was. */
+export function zoneBackWords(name: string, o: { yours: boolean; links: number; cut: number }): string | null {
+  if (!o.yours && !o.links && !o.cut) return null;
+  return [
+    `${name} is back${o.yours ? ', as yours now' : ''}.`,
+    ...(o.links ? [`${plural(o.links, 'link')} to it did not come back.`] : []),
+    ...(o.cut ? [`It is without ${o.cut === 1 ? 'a link' : plural(o.cut, 'link')} to what is no longer in the world.`] : []),
+  ].join(' ');
+}
+
+/** Drawn or put back, and changed by someone before it was read back. */
+export function zoneChangedSinceWords(name: string): string {
+  return `${name} was changed somewhere else since it was sent. It is shown as it is now.`;
+}
+
+/** It landed, and then its map left the world. */
+export function zoneOnNoMapWords(name: string): string {
+  return `${name} is in the world, and this map no longer is: someone deleted it. Go back to the world’s maps.`;
 }
 
 /** A change stopped half way by a refusal: the reason first, then what is in the world. */
@@ -123,8 +160,8 @@ export function zoneGoneWords(name: string): string {
   return `${name} is no longer in the world. Someone deleted it somewhere else.`;
 }
 
-export function zoneMapGoneWords(name: string): string {
-  return `${name} was not saved: this map is no longer in the world. Go back to the world’s maps.`;
+export function zoneMapGoneWords(name: string, notDone: string = 'saved'): string {
+  return `${name} was not ${notDone}: this map is no longer in the world. Go back to the world’s maps.`;
 }
 
 export function zoneBackAlreadyWords(name: string): string {

@@ -111,7 +111,7 @@ export function isGateway(e: unknown): boolean {
 }
 
 /** A 410's seq, where keel sends one beside its envelope. */
-function goneSeq(e: OwApiError): number | null {
+export function goneSeq(e: OwApiError): number | null {
   const d = e.detail as { change_seq?: unknown; error?: { change_seq?: unknown } } | null;
   const v = d && typeof d === 'object' ? d.change_seq ?? d.error?.change_seq : undefined;
   return typeof v === 'number' && Number.isInteger(v) ? v : null;
@@ -268,13 +268,14 @@ export class Board {
       },
       enqueue: (a) => this.enqueue(a),
       wait: (a) => this.wait(a),
-      say: (text, retry) => this.say(text, retry),
+      say: (text, retry, good) => this.say(text, retry, good),
       trouble: (e, name, notDone) => this.trouble(e, name, notDone),
       changed: () => this.changed(),
       saved: () => {
         this.saves++;
       },
       onUndo: (e) => this.undo.push(e),
+      offUndo: (e) => void this.undo.remove(e),
       onRedo: (e) => {
         this.redo.push(e as RedoEntry);
       },
@@ -306,8 +307,9 @@ export class Board {
   private say(text: string | null, retry = false, good = false): void {
     this.status = text;
     this.statusGood = good;
-    this.statusRetry = !!text && retry;
-    if (this.statusRetry) this.retryWords = text;
+    // Offered for as long as something waits for it, whatever this word is about.
+    this.statusRetry = !!text && (retry || this.unsettled.length > 0);
+    if (text && retry) this.retryWords = text;
     this.statusShown = false;
   }
 

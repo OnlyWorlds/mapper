@@ -1,0 +1,574 @@
+// What may happen between two steps of an act on a region or a line: somebody else, or this page's own write
+// landing late. The played server (walk/keel.mjs) carries a write out when the test says so.
+import { describe, expect, it } from 'vitest';
+import { keelFetch, playedKeel } from '../../walk/keel.mjs';
+import { elsewhereWords, SIGN_IN_AGAIN_LINE } from '../core/board';
+import { insertPoint, movePoint, moveShape, readOutline, removePoint, type Outline } from '../core/outline';
+import { zoneRemoved } from '../core/outline-diff';
+import { WorldStore } from '../core/store';
+import type { Row } from '../core/types';
+import { deleteAsk, zoneBackAlreadyWords, zoneGoneWords } from '../core/zone-words';
+import { ReadQueue } from '../net/api';
+import { WriteClient } from '../net/write';
+import { Board } from './board';
+import type { ZoneEnd } from './zones';
+
+const id = (n: number) => `0195e000-0000-7000-8000-${String(n).padStart(12, '0')}`;
+const [W, MAP, OTHER, FEN, ADA, PIN, MIST, THORN, THEIRS] = [1, 2, 3, 4, 5, 6, 7, 50, 40].map(id);
+const OWNER = 'ow_w_owner000000000000000000000000';
+const FRAME = { w: 2000, h: 2000 };
+const mk = (n: number, x: number, y: number, order: number): Row => ({ id: id(n), name: '', zone: FEN, map: MAP, x, y, order });
+const SQUARE = [mk(20, 100, 100, 0), mk(21, 300, 100, 100), mk(22, 300, 300, 200), mk(23, 100, 300, 300)];
+const headers = { 'content-type': 'application/json' };
+const fails = (status: number, code: string) => ({ status, headers, body: JSON.stringify({ error: { code, message: 'x' } }) });
+const isBulk = (r: { path: string }) => r.path.startsWith('/bulk');
+
+function setup() {
+  const keel = playedKeel({
+    worlds: [{ id: W, name: 'World', rows: {
+      map: [{ id: MAP, name: 'Isle', width: 2000, height: 2000 }, { id: OTHER, name: 'Far', width: 900, height: 900 }],
+      character: [{ id: ADA, name: 'Ada' }], phenomenon: [{ id: MIST, name: 'Mist' }],
+      zone: [{ id: FEN, name: 'The Fen', shape: 'polygon', supertype: 'Marsh', phenomena: [MIST] }],
+      marker: SQUARE, pin: [{ id: PIN, name: '', map: MAP, element_type: 'character', element_id: ADA, x: 50, y: 60 }],
+    } }],
+    keys: { [OWNER]: { world: W, scope: 'write', kind: 'owner', role: 'owner', account: 'acc' } },
+  });
+  const net = { off: false };
+  const answer = keelFetch(keel);
+  const fetch: typeof globalThis.fetch = async (i, init) => {
+    if (net.off) throw new TypeError('Failed to fetch');
+    return answer(i, init);
+  };
+  const store = new WorldStore();
+  for (const t of ['map', 'character', 'phenomenon', 'zone', 'marker', 'pin']) store.put(t, keel.rows(W, t));
+  const world = { store, pinCounts: new Map([[MAP, 1]]), elements: new Map<string, unknown>(), lists: new Map<string, Row[]>([['zone', keel.rows(W, 'zone')]]), meta: { counts: { types: { pin: 1, zone: 1, marker: 4 } as Record<string, unknown> } } };
+  const board = new Board(new WriteClient({ key: OWNER, pin: null, queue: new ReadQueue(), baseUrl: 'https://www.onlyworlds.com/api/v2', fetch, timeoutMs: 2000 }), world);
+  board.open();
+  const idle = () => board.idle();
+  const here = (zone = FEN): Outline => readOutline(store.get(zone)!, store.onMap('marker', MAP), MAP);
+  const there = (zone = FEN) => (keel.row(W, 'zone', zone) ? readOutline(keel.row(W, 'zone', zone)!, keel.rows(W, 'marker'), MAP).points.map((p) => [p.x, p.y]) : null);
+  const ask = () => zoneRemoved(keel.row(W, 'zone', FEN)!, keel.rows(W, 'marker').filter((m) => m.zone === FEN), MAP).difference;
+  /** Somebody else's row, straight into the world. */
+  const put = (type: string, row: { id: string } & Record<string, unknown>) => {
+    keel.worlds.get(W)!.rows.get(type)!.set(row.id, { type, change_seq: 1, ...row });
+    keel.patchDirect(W, type, row.id, {});
+  };
+  const point = (o: object = {}) => put('marker', { id: THEIRS, name: 'Ben point', zone: FEN, map: MAP, x: 650, y: 650, order: 150, ...o });
+  const undo = async () => (board.undoLast(), idle());
+  const redo = async () => (board.redoLast(), idle());
+  const sent = () => keel.log.filter((r) => r.m !== 'GET').map((r) => `${r.m} ${r.path.split('/')[1]}`);
+  /** The answer that matters is lost, and the page is cut off from then on. */
+  const cutOff = (on: (r: { m: string; path: string }) => boolean, then: 'lose' | 'drop') => {
+    let cut = false;
+    keel.fault({ on: (r) => on(r) && (cut = true), then });
+    keel.fault({ on: (r) => cut && r.m === 'GET', then: () => ((net.off = true), fails(503, 'unavailable')) });
+  };
+  const again = async () => {
+    net.off = false;
+    keel.clearFaults();
+    board.retry();
+    await idle();
+  };
+  return { keel, net, store, board, idle, here, there, ask, put, point, undo, redo, sent, cutOff, again };
+}
+type S = ReturnType<typeof setup>;
+
+const POINTS: [number, number][] = [[500, 500], [700, 500], [600, 700]];
+const drawing = (points = POINTS, shape: 'polygon' | 'line' = 'polygon', from = 51): Outline => ({ zone: THORN, map: MAP, shape, word: shape, points: points.map(([x, y], i) => ({ id: id(from + i), x, y, order: null, row: null })) });
+const thorn = (s: S, onEnd?: (e: ZoneEnd) => void) => s.board.zones.draw(drawing(), { name: 'Thorn' }, onEnd);
+const marker = (s: S, n: number) => s.keel.row(W, 'marker', id(n));
+
+describe('a region other people have used is not taken from under them', () => {
+  it('by the undo of its drawing: a point of theirs on it, here or on another map', async () => {
+    for (const map of [MAP, OTHER]) {
+      const s = setup();
+      thorn(s);
+      await s.idle();
+      s.point({ zone: THORN, map });
+      await s.undo();
+      expect(s.board.status).toBe(elsewhereWords('Thorn', 'undone'));
+      expect([marker(s, 40)!.zone, s.there(THORN)!.length, s.sent().filter((x) => x.startsWith('DELETE'))]).toEqual([THORN, map === MAP ? 4 : 3, []]);
+      expect(s.board.undoTop).toBeNull();
+    }
+  });
+
+  it('by the redo of its delete', async () => {
+    const s = setup();
+    s.board.zones.remove(FEN, MAP, s.ask());
+    await s.idle();
+    await s.undo();
+    s.point({ map: OTHER });
+    await s.redo();
+    expect([!!s.keel.row(W, 'zone', FEN), marker(s, 40)!.zone, s.there()!.length]).toEqual([true, FEN, 4]);
+  });
+
+  it('nor by an undo when an element links to it since: said, with the way that asks first', async () => {
+    const s = setup();
+    thorn(s);
+    await s.idle();
+    s.put('location', { id: id(60), name: 'Inn', zone: THORN });
+    await s.undo();
+    expect(s.board.status).toBe('Thorn was not undone: 1 element links to it now. Delete on its card says what goes with it.');
+    expect([s.keel.row(W, 'location', id(60))!.zone, s.there(THORN)!.length]).toEqual([THORN, 3]);
+  });
+
+  it('nor half way: a point put on it while its own points go keeps the region', async () => {
+    const s = setup();
+    let n = 0;
+    s.keel.fault({ on: (r) => r.m === 'DELETE' && ++n === 2, then: () => (s.point(), null) });
+    s.board.zones.remove(FEN, MAP, s.ask());
+    await s.idle();
+    expect([marker(s, 40)!.zone, !!s.keel.row(W, 'zone', FEN)]).toEqual([FEN, true]);
+    expect(s.board.status).toBe('Someone changed The Fen while it was being deleted, so the rest was not sent. It is shown as it is now. In the world from your change: 4 of 4 removed points.');
+    await s.undo();
+    expect(s.there()).toHaveLength(5);
+  });
+});
+
+it('a point somebody has written on is not taken out with its text', async () => {
+  const s = setup();
+  s.keel.patchDirect(W, 'marker', id(21), { name: 'The old gate', description: 'three pages' });
+  s.board.zones.outline(s.here(), removePoint(s.here(), id(21)));
+  await s.idle();
+  expect([s.sent(), marker(s, 21)!.description, s.board.status]).toEqual([[], 'three pages', elsewhereWords('The Fen')]);
+});
+
+describe('this page’s own change landing late is not somebody else’s', () => {
+  /** The nth change is held up; it lands right before it is sent again. */
+  const slow = (s: S, nth: number) => {
+    let n = 0;
+    s.keel.fault({ on: (r) => r.m === 'PATCH' && ++n === nth, then: 'late' });
+    s.keel.fault({ on: (r) => r.m === 'PATCH' && n >= nth, then: () => (s.keel.land(), null) });
+  };
+  it('a rename is saved, nothing is blamed, and Undo has it', async () => {
+    const s = setup();
+    slow(s, 1);
+    s.board.zones.fields(FEN, MAP, { name: 'Fenmere' }, 'name');
+    await s.idle();
+    expect([s.board.status, s.keel.row(W, 'zone', FEN)!.name, s.board.undoTop?.zone?.what]).toEqual([null, 'Fenmere', 'name']);
+    await s.undo();
+    expect(s.keel.row(W, 'zone', FEN)!.name).toBe('The Fen');
+  });
+  it('an outline goes on to its end, and so does its undo', async () => {
+    const s = setup();
+    const was = s.there();
+    slow(s, 2);
+    s.board.zones.outline(s.here(), moveShape(s.here(), { x: 10, y: 0 }, FRAME));
+    await s.idle();
+    expect([s.board.status, s.there()]).toEqual([null, was!.map(([x, y]) => [x + 10, y])]);
+    slow(s, 1);
+    await s.undo();
+    expect([s.board.status, s.there()]).toEqual([null, was]);
+  });
+});
+
+describe('a new region is saved only when all of it is there', () => {
+  async function waiting() {
+    const s = setup();
+    const ends: ZoneEnd[] = [];
+    s.cutOff(isBulk, 'lose');
+    thorn(s, (e) => ends.push(e));
+    await s.idle();
+    expect(ends).toEqual(['waits']);
+    return { ...s, ends };
+  }
+  it('its Zone deleted before Try again: said, and none is made with no points', async () => {
+    const s = await waiting();
+    s.keel.deleteDirect(W, 'zone', THORN);
+    await s.again();
+    expect([s.board.status, s.keel.row(W, 'zone', THORN), s.board.saves, s.board.undoTop, s.ends]).toEqual([zoneGoneWords('Thorn'), null, 0, null, ['waits', 'not']]);
+  });
+  it('all of it deleted: it is not made again', async () => {
+    const s = await waiting();
+    for (const n of [51, 52, 53]) s.keel.deleteDirect(W, 'marker', id(n));
+    s.keel.deleteDirect(W, 'zone', THORN);
+    await s.again();
+    expect([s.board.status, s.keel.row(W, 'zone', THORN), marker(s, 51)]).toEqual([zoneGoneWords('Thorn'), null, null]);
+  });
+  it('one of its points deleted: shown as it is, counted from the last read, and Undo takes back the rest', async () => {
+    const s = await waiting();
+    s.keel.deleteDirect(W, 'marker', id(52));
+    await s.again();
+    expect(s.board.status).toBe('Thorn was changed somewhere else since it was sent. It is shown as it is now. In the world from your change: 2 of 3 new points.');
+    expect([s.there(THORN), s.board.saves]).toEqual([[[500, 500], [600, 700]], 0]);
+    await s.undo();
+    expect([s.keel.row(W, 'zone', THORN), marker(s, 51)]).toEqual([null, null]);
+  });
+  it('its map deleted: said, never counted as saved', async () => {
+    const s = await waiting();
+    s.keel.deleteDirect(W, 'map', MAP);
+    await s.again();
+    expect([s.board.status, s.board.saves]).toEqual(['Thorn is in the world, and this map no longer is: someone deleted it. Go back to the world’s maps.', 0]);
+  });
+  it('an answer that is not the server’s to a second batch is no save: it is looked for, and sent', async () => {
+    const s = setup();
+    let n = 0;
+    s.keel.fault({ on: (r) => isBulk(r) && ++n === 2, then: { status: 200, headers, body: '{}' } });
+    const many = Array.from({ length: 1200 }, (_, i) => [i, i % 2] as [number, number]);
+    s.board.zones.draw(drawing(many, 'line', 5000), { name: 'Road' });
+    await s.idle();
+    expect([s.board.status, s.there(THORN)!.length]).toEqual([null, 1200]);
+  }, 20_000);
+  it('over 999 points, refused half way and added again under another name: it is this page’s own first half', async () => {
+    const s = setup();
+    let n = 0;
+    s.keel.fault({ on: (r) => isBulk(r) && ++n === 2, then: fails(403, 'permission_denied') });
+    const many = Array.from({ length: 1200 }, (_, i) => [i, i % 2] as [number, number]);
+    const o = drawing(many, 'line', 5000);
+    s.board.zones.draw(o, { name: 'Road', atlas_color: '#112233' });
+    await s.idle();
+    s.board.zones.draw(o, { name: 'The long road' });
+    await s.idle();
+    expect([s.board.status, s.there(THORN)!.length]).toEqual([null, 1200]);
+    expect(s.keel.row(W, 'zone', THORN)).toMatchObject({ name: 'The long road', atlas_color: null });
+    // One press takes back all of it, and none is left of the first try.
+    await s.undo();
+    expect([s.keel.row(W, 'zone', THORN), s.keel.rows(W, 'marker').length, s.board.undoTop, s.board.status]).toEqual([null, 4, null, null]);
+  }, 60_000);
+  it('that half renamed by somebody else is theirs', async () => {
+    const s = setup();
+    let n = 0;
+    s.keel.fault({ on: (r) => isBulk(r) && ++n === 2, then: fails(403, 'permission_denied') });
+    const o = drawing(Array.from({ length: 1001 }, (_, i) => [i, i % 2] as [number, number]), 'line', 5000);
+    s.board.zones.draw(o, { name: 'Road' });
+    await s.idle();
+    s.keel.patchDirect(W, 'zone', THORN, { name: 'Theirs' });
+    s.board.zones.draw(o, { name: 'The long road' });
+    await s.idle();
+    expect([s.board.status, s.keel.row(W, 'zone', THORN)!.name]).toEqual([zoneBackAlreadyWords('The long road'), 'Theirs']);
+  }, 20_000);
+});
+
+describe('a new point on an outline', () => {
+  /** Two points moved apart and one put in: writes of its own, not a batch. */
+  const mixed = (o: Outline) => movePoint(insertPoint(o, { x: 200, y: 100 }, FRAME, () => id(90)).outline, id(23), { x: 90, y: 310 }, FRAME, null);
+  const alone = (o: Outline) => insertPoint(o, { x: 200, y: 100 }, FRAME, () => id(90)).outline;
+  it.each([['with a move', mixed], ['alone', alone]] as const)('%s, deleted by somebody before Try again, is not shown as saved', async (_how, change) => {
+    for (const what of ['point', 'region']) {
+      const s = setup();
+      s.cutOff((r) => r.m === 'POST', 'lose');
+      s.board.zones.outline(s.here(), change(s.here()));
+      await s.idle();
+      s.keel.deleteDirect(W, 'marker', id(90));
+      if (what === 'region') {
+        for (const m of SQUARE) s.keel.deleteDirect(W, 'marker', m.id);
+        s.keel.deleteDirect(W, 'zone', FEN);
+      }
+      await s.again();
+      expect(s.board.status, what).toMatch(what === 'region' ? /no longer in the world/ : /changed/);
+      expect([s.store.has(id(90)), s.store.has(FEN), marker(s, 90)], what).toEqual([false, what === 'point', null]);
+      // Known for gone at once: nothing of the act goes after it.
+      expect(s.sent().filter((x) => x.startsWith('PATCH')), what).toEqual([]);
+    }
+  });
+  it.each([['with a move', mixed], ['alone', alone]] as const)('%s, that waited, is not put into the form somebody gave the region meanwhile', async (_how, change) => {
+    const s = setup();
+    s.keel.fault({ on: (r) => r.m === 'POST', then: fails(500, 'internal') });
+    s.board.zones.outline(s.here(), change(s.here()));
+    await s.idle();
+    expect(s.board.statusRetry).toBe(true);
+    [20, 21, 22, 23].forEach((n, i) => s.keel.patchDirect(W, 'marker', id(n), { x: 1000 + 10 * i, y: 1500 - i * i, order: (3 - i) * 100 }));
+    const theirs = s.there();
+    await s.again();
+    expect([s.there(), marker(s, 90)]).toEqual([theirs, null]);
+    expect(s.board.status).toMatch(/changed/);
+  });
+  it('that waited goes in when nobody touched the outline', async () => {
+    for (const change of [mixed, alone]) {
+      const s = setup();
+      s.cutOff((r) => r.m === 'POST', 'drop');
+      s.board.zones.outline(s.here(), change(s.here()));
+      await s.idle();
+      await s.again();
+      expect([s.board.status, s.there()!.length]).toEqual([null, 5]);
+    }
+  });
+});
+
+describe('what a delete takes with it', () => {
+  it('is counted before the question, and one linked since stops it', async () => {
+    const s = setup();
+    s.keel.patchDirect(W, 'pin', PIN, { element_type: 'zone', element_id: FEN });
+    s.put('location', { id: id(60), name: 'Inn', zone: FEN });
+    const links = await s.board.zones.linksTo(FEN);
+    expect(links.map((l) => l.id).sort()).toEqual([PIN, id(60)].sort());
+    expect(deleteAsk('The Fen', 'polygon', 4, 0, links.length)).toBe('Delete The Fen and its 4 points? 2 elements link to it; those links go with it.');
+    expect(deleteAsk('The Fen', 'polygon', 4, 0, 1)).toBe('Delete The Fen and its 4 points? 1 element links to it; that link goes with it.');
+    s.put('location', { id: id(61), name: 'Mill', zone: FEN });
+    s.board.zones.remove(FEN, MAP, s.ask(), links.map((l) => l.id));
+    await s.idle();
+    expect([s.board.status, s.there()!.length]).toEqual([elsewhereWords('The Fen', 'deleted'), 4]);
+    s.board.zones.remove(FEN, MAP, s.ask(), (await s.board.zones.linksTo(FEN)).map((l) => l.id));
+    await s.idle();
+    expect(s.keel.row(W, 'zone', FEN)).toBeNull();
+    await s.undo();
+    expect([s.board.status, s.board.statusGood]).toEqual(['The Fen is back. 3 links to it did not come back.', true]);
+  });
+  it('one made by somebody else comes back as this person’s, and that is said', async () => {
+    const s = setup();
+    for (const r of [s.keel.worlds.get(W)!.rows.get('zone')!.get(FEN)!, s.store.get(FEN)!]) r.created_by = 'mem-ben';
+    s.board.zones.remove(FEN, MAP, s.ask());
+    await s.idle();
+    await s.undo();
+    expect(s.board.status).toBe('The Fen is back, as yours now.');
+  });
+});
+
+describe('an undo can always be finished or passed', () => {
+  it('a region that linked to an element gone since comes back without that link, and says so', async () => {
+    const s = setup();
+    s.board.move(PIN, 400, 400);
+    await s.idle();
+    s.board.zones.remove(FEN, MAP, s.ask());
+    await s.idle();
+    s.keel.deleteDirect(W, 'phenomenon', MIST);
+    await s.undo();
+    expect([s.board.status, s.keel.row(W, 'zone', FEN)!.phenomena, s.there()!.length]).toEqual(['The Fen is back. It is without a link to what is no longer in the world.', [], 4]);
+    // Done again, it goes as it is now; and the act under it can be taken back.
+    await s.redo();
+    expect(s.keel.row(W, 'zone', FEN)).toBeNull();
+    await s.undo();
+    await s.undo();
+    expect(s.keel.row(W, 'pin', PIN)!.x).toBe(50);
+  });
+  it('stopped by their point on the region, it does not offer to finish what it cannot, and the act under it is next', async () => {
+    const s = setup();
+    s.board.move(PIN, 400, 400);
+    await s.idle();
+    thorn(s);
+    await s.idle();
+    s.keel.fault({ on: (r) => r.m === 'DELETE', then: () => (s.point({ zone: THORN }), null) });
+    await s.undo();
+    expect([s.board.status?.includes('Press Undo'), marker(s, 40)!.zone, s.board.undoTop?.act]).toEqual([false, THORN, 'move']);
+  });
+  it('a point it put back, unheard, and somebody took out again, is not put back a second time', async () => {
+    const s = setup();
+    s.board.zones.outline(s.here(), removePoint(s.here(), id(21)));
+    await s.idle();
+    s.cutOff(isBulk, 'lose');
+    await s.undo();
+    expect(marker(s, 21)).not.toBeNull();
+    s.keel.deleteDirect(W, 'marker', id(21));
+    await s.again();
+    expect([marker(s, 21), s.board.status]).toEqual([null, elsewhereWords('The Fen', 'undone')]);
+    // Never there, it is put back at Try again.
+    const n = setup();
+    n.board.zones.outline(n.here(), removePoint(n.here(), id(21)));
+    await n.idle();
+    n.cutOff(isBulk, 'drop');
+    await n.undo();
+    await n.again();
+    expect([n.there()!.length, n.board.status]).toEqual([4, null]);
+  });
+  it('one the server will never take leaves the list', async () => {
+    const s = setup();
+    s.board.move(PIN, 400, 400);
+    await s.idle();
+    s.board.zones.fields(FEN, MAP, { name: 'Fenmere' }, 'name');
+    await s.idle();
+    s.keel.fault({ on: (r) => r.m === 'PATCH', then: fails(422, 'invalid_request') });
+    await s.undo();
+    expect(s.board.undoTop?.act).toBe('move');
+  });
+  it('stopped half way it says so, and Undo finishes it', async () => {
+    const s = setup();
+    const was = s.there();
+    s.board.zones.outline(s.here(), moveShape(s.here(), { x: 10, y: 0 }, FRAME));
+    await s.idle();
+    let n = 0;
+    s.keel.fault({ on: (r) => r.m === 'PATCH' && ++n === 3, then: () => (s.keel.patchDirect(W, 'marker', id(21), { description: 'a note' }), null) });
+    await s.undo();
+    expect(s.board.status).toBe('Someone changed The Fen while your change was being undone, so the rest was not sent. It is shown as it is now. Taken back of your change: 2 of 4 moved points. Press Undo to finish.');
+    await s.undo();
+    expect([s.board.status, s.there(), marker(s, 21)!.description, s.board.undoTop]).toEqual([null, was, 'a note', null]);
+    await s.redo();
+    await s.redo();
+    expect(s.there()).toEqual(was!.map(([x, y]) => [x + 10, y]));
+  });
+});
+
+it('Try again is offered for as long as something waits, whatever was said last', async () => {
+  const s = setup();
+  s.net.off = true;
+  thorn(s);
+  await s.idle();
+  s.board.move(PIN, 400, 400);
+  await s.idle();
+  expect([s.board.unconfirmed, s.board.statusRetry]).toEqual([true, true]);
+  await s.again();
+  expect(s.there(THORN)).toEqual(POINTS);
+});
+
+it('a sign-in that ends with a drawing unconfirmed says that, not that it was not saved', async () => {
+  const s = setup();
+  s.cutOff(isBulk, 'lose');
+  thorn(s);
+  await s.idle();
+  s.board.end(SIGN_IN_AGAIN_LINE);
+  expect(s.board.lost).toEqual(['The region you were drawing was not confirmed: it may be in the world already.']);
+  const never = setup();
+  never.keel.fault({ on: isBulk, then: fails(429, 'quota_exceeded') });
+  thorn(never);
+  await never.idle();
+  never.board.end(SIGN_IN_AGAIN_LINE);
+  expect(never.board.lost).toEqual(['The region you were drawing was not saved.']);
+});
+
+// ---- the table: each call of each act cut, times what happens before the next step
+
+const outlined = (o: Outline) => removePoint(movePoint(insertPoint(o, { x: 100, y: 200 }, FRAME, () => id(90)).outline, id(21), { x: 310, y: 90 }, FRAME, null), id(22));
+const DO: Record<string, (s: S) => unknown> = {
+  draw: (s) => thorn(s),
+  outline: (s) => s.board.zones.outline(s.here(), outlined(s.here())),
+  field: (s) => s.board.zones.fields(FEN, MAP, { name: 'Fenmere' }, 'name'),
+  delete: (s) => s.board.zones.remove(FEN, MAP, s.ask()),
+};
+const ACTS = Object.keys(DO).flatMap((a) => [a, `undo ${a}`, `redo ${a}`]);
+/** The board as it stands right before the act, a moved Pin under it on Undo; and the press that starts it. */
+async function ready(act: string): Promise<{ s: S; go: () => void; zone: string }> {
+  const s = setup();
+  s.board.move(PIN, 400, 400);
+  await s.idle();
+  const [turn, of] = act.includes(' ') ? act.split(' ') : ['', act];
+  const zone = of === 'draw' ? THORN : FEN;
+  if (turn) {
+    DO[of](s);
+    await s.idle();
+    if (turn === 'redo') await s.undo();
+  }
+  s.keel.log.length = 0;
+  return { s, zone, go: turn === 'undo' ? () => void s.board.undoLast() : turn === 'redo' ? () => void s.board.redoLast() : () => void DO[of](s) };
+}
+
+/** Somebody else's doing. False: there is nothing yet, or no more, for it to be done to. */
+const EVENTS: Record<string, (s: S, zone: string) => boolean> = {
+  'nothing': () => true,
+  'their point added': (s, zone) => !!s.keel.row(W, 'zone', zone) && (s.point({ zone }), true),
+  'their text on a point': (s, zone) => onPoint(s, zone, 1, { name: 'The old gate', description: 'three pages' }),
+  'a point moved': (s, zone) => onPoint(s, zone, 1, { x: 999, y: 998 }),
+  'the region deleted': (s, zone) => {
+    if (!s.keel.row(W, 'zone', zone)) return false;
+    for (const m of s.keel.rows(W, 'marker')) if (m.zone === zone) s.keel.deleteDirect(W, 'marker', m.id);
+    s.keel.deleteDirect(W, 'zone', zone);
+    return true;
+  },
+  'its Zone alone deleted': (s, zone) => !!s.keel.row(W, 'zone', zone) && (s.keel.deleteDirect(W, 'zone', zone), true),
+  'the map deleted': (s) => (s.keel.deleteDirect(W, 'map', MAP), true),
+  'the linked element deleted': (s) => (s.keel.deleteDirect(W, 'phenomenon', MIST), true),
+};
+function onPoint(s: S, zone: string, n: number, change: object): boolean {
+  const m = s.keel.rows(W, 'marker').filter((x) => x.zone === zone)[n];
+  if (m) s.keel.patchDirect(W, 'marker', m.id, { ...change, by_ben: true });
+  return !!m;
+}
+
+const same = (a: unknown, b: unknown) => (a ?? null) === (b ?? null);
+/** What of the act is not in the world as it was to be. */
+function lacks(s: S, d: import('../core/outline-diff').Difference): string {
+  const at = (type: unknown, i: string) => s.keel.row(W, type as string, i);
+  const out = [
+    ...d.create.flatMap((r) => { const row = at(r.type, r.id); return !row ? [`no ${r.type}`] : ['map', 'zone', 'x', 'y', 'order', ...(r.type === 'zone' ? ['name'] : [])].filter((k) => k in r && !same(row[k], r[k])).map((k) => `${r.type}.${k}`); }),
+    ...d.patch.flatMap((p) => { const row = at(p.type, p.id); return !row ? [`no ${p.type}`] : Object.entries(p.to).filter(([k, v]) => !same(row[k], v)).map(([k]) => `${p.type}.${k}`); }),
+    ...d.remove.filter((r) => at(r.type, r.id)).map((r) => `${r.type} still there`),
+  ];
+  return [...new Set(out)].join(', ');
+}
+/** What of somebody else's is gone, or points at nothing by this page's doing. */
+function hurt(s: S, event: string, ben: Row[]): string {
+  const gone = ben.filter((b) => {
+    const row = s.keel.row(W, 'marker', b.id);
+    return !row || ['name', 'description', 'x', 'y'].some((k) => !same(row[k], b[k]) && (event !== 'their text on a point' || k === 'name' || k === 'description'));
+  });
+  if (gone.length) return 'theirs is deleted or written over';
+  const loose = ben.filter((b) => !s.keel.row(W, 'zone', String(s.keel.row(W, 'marker', b.id)!.zone)));
+  return loose.length ? 'their point belongs to no region' : '';
+}
+
+const rows: string[] = [];
+let left = 0;
+let unguarded = 0;
+describe('each call of each act cut, and something happening before the next step', () => {
+  it.each(ACTS)('%s: never said saved while it is not, never at somebody’s cost, and Undo can be passed', async (act) => {
+    const bad: string[] = [];
+    const plain = await ready(act);
+    plain.go();
+    await plain.s.idle();
+    expect(plain.s.board.status).toBeNull();
+    const calls = plain.s.keel.log.map((r) => r.m);
+    for (let i = 0; i < calls.length; i++) for (const how of ['lose', 'drop', 'late'] as const) for (const gap of ['at once', 'after a wait'] as const) for (const [event, happen] of Object.entries(EVENTS)) {
+      if (calls[i] === 'GET' && how !== 'drop') continue;
+      const { s, go, zone } = await ready(act);
+      const { keel, board, net } = s;
+      let ben: Row[] = [];
+      let done = false;
+      let happened = false;
+      let gone = true;
+      const event_ = () => {
+        done = true;
+        const before = new Set(keel.rows(W, 'marker').filter((m) => m.by_ben).map((m) => m.id));
+        happened = happen(s, zone);
+        ben = keel.rows(W, 'marker').filter((m) => (m.by_ben && !before.has(m.id)) || m.id === THEIRS);
+      };
+      const at = () => keel.log.length - 1;
+      keel.fault({ on: () => at() === i, then: how });
+      if (gap === 'at once') keel.fault({ on: () => at() > i, then: () => (event_(), null) });
+      else keel.fault({ on: () => gone && at() > i, then: () => ((net.off = true), fails(503, 'unavailable')) });
+      if (how === 'late') keel.fault({ on: (r) => at() > i && r.m !== 'GET', then: () => (keel.land(), null) });
+      go();
+      const d = board.zones.drafts[0].d;
+      await s.idle();
+      if (gap === 'after a wait') {
+        if (!board.statusRetry) {
+          left++;
+          continue;
+        }
+        event_();
+        net.off = gone = false;
+      }
+      if (!done || !happened) {
+        left++;
+        continue;
+      }
+      for (let k = 0; k < 4 && board.statusRetry; k++) {
+        board.retry();
+        await s.idle();
+      }
+      keel.clearFaults();
+      keel.land();
+      const status = board.status;
+      const said = status === null || board.statusGood;
+      const lack = lacks(s, d);
+      const wrong: string[] = [];
+      if (board.unconfirmed) wrong.push('it still waits');
+      if (lack && said) wrong.push(`nothing said, and the world has: ${lack}`);
+      if (event === 'nothing' && (lack || !said)) wrong.push(`with nobody about: ${lack || status}`);
+      // Not to be guarded from here: the Zone's own delete, out and unheard, lands after their point is on it. The
+      // server ties a delete to the Zone's seq, which a new point does not move. It is said that it may still go.
+      const open = how === 'late' && event === 'their point added' && i === calls.lastIndexOf('DELETE') && !keel.row(W, 'zone', zone) && /may still go/.test(status ?? '');
+      if (open) unguarded++;
+      const cost = open ? '' : hurt(s, event, ben);
+      if (cost) wrong.push(cost);
+      for (const r of d.create) if (s.store.has(r.id) && !keel.row(W, r.type as string, r.id)) wrong.push(`the page shows a ${r.type} that is not there`);
+      const holds = [board.undoTop, board.redoTop].map((e) => (e ? (e.act === 'zone' ? e.zone!.what : e.act) : 'none')).join(' / ');
+      // Every Undo in turn, then every Redo: none stands in the way of the next, and none costs anybody anything.
+      for (const turn of ['undo', 'redo'] as const) {
+        const top = () => (turn === 'undo' ? board.undoTop : board.redoTop);
+        let presses = 0;
+        for (; top() && presses < 9; presses++) await s[turn]();
+        if (top()) wrong.push(`${turn} never ends: ${board.status}`);
+        const after = open ? '' : hurt(s, event, ben);
+        if (after) wrong.push(`after ${turn}: ${after}`);
+        if (turn === 'undo' && event !== 'the map deleted' && keel.row(W, 'pin', PIN)!.x !== 50) wrong.push('the act under it was not taken back');
+      }
+      if (wrong.length) bad.push(`${how} ${i} ${calls[i]} ${gap}, ${event}: ${wrong.join('; ')}`);
+      rows.push(`| ${act} | ${i + 1} ${calls[i]}, ${how} | ${event}, ${gap} | ${lack || 'as it was to be'} | ${status ?? 'nothing'} | ${holds}${open ? ' (their point is on no region)' : ''} |`);
+    }
+    expect(bad).toEqual([]);
+  }, 120_000);
+
+  it('the one thing left open stays the one, and the table is there when it is asked for', () => {
+    expect(rows.length).toBeGreaterThan(700);
+    expect(unguarded).toBe(6);
+    if ((globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.TABLE) console.log(`TABLE ${rows.length}, and ${left} left out\n${rows.join('\n')}`);
+  });
+});
