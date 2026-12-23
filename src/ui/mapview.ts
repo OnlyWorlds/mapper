@@ -34,6 +34,7 @@ import { placeZoneNames, SpotCache, type ZoneName } from '../core/zone-names';
 import { NAMES_TOGGLE, shapeName } from '../core/zone-words';
 import type { XY } from '../core/outline';
 import type { Overlay } from '../view/outline-overlay';
+import { MOMENT_MS, stillHollow } from '../core/moment';
 import { MAP_NAME_LABEL, MAP_OF_LOCATION, MADE_AT_A_COMPUTER } from '../core/draft-words';
 import { clampDrop, clampMove, ELEMENTS_TOGGLE, endsSketchHold, namesSketch, offAskWords, SKETCH_NAME_LABEL, SKETCH_ROW_WORDS, NO_UNDO_LINE, STAYS_LINE, TAKE_OFF, TAKE_OFF_YES, TOUCH_GAP_PX, visibleMiddle, type Sketch } from '../core/board';
 
@@ -870,6 +871,39 @@ export class MapView implements ModeHost {
 
   /** Whether the list of elements was open when the board was swapped: the next one's stands as it did. */
   private listWas: boolean | null = null;
+
+  // ---- the moment it is saved
+
+  /** The Pins that fill, and since when; null outside that moment, and where less motion is asked for. */
+  private filling: { pins: readonly string[]; from: number } | null = null;
+  private momentTimer = 0;
+
+  /**
+   * The map is in its world a moment ago: the points that were sketch elements fill one after the other, and the
+   * words stand beside the map's name with a tick for as long. Only drawing: every press is taken meanwhile.
+   */
+  savedJustNow(words: string, pins: readonly string[]): void {
+    clearTimeout(this.momentTimer);
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) this.filling = { pins: pins.map((id) => `pin:${id}`), from: performance.now() };
+    const was = this.kindEl.textContent;
+    clear(this.kindEl);
+    this.kindEl.append(h('span', { 'aria-hidden': 'true' }, '\u2713 '), words);
+    this.kindEl.title = words;
+    this.root.classList.add('just-saved');
+    this.momentTimer = window.setTimeout(() => {
+      this.filling = null;
+      this.root.classList.remove('just-saved');
+      this.kindEl.textContent = was;
+      this.kindEl.removeAttribute('title');
+      this.invalidate();
+    }, MOMENT_MS);
+    this.invalidate();
+  }
+
+  /** The points not filled yet, as drawn now. */
+  get hollowNow(): string[] {
+    return this.filling ? stillHollow(this.filling.pins, performance.now() - this.filling.from) : [];
+  }
 
   /** The board's parts leave the bar and the panel. */
   private dropBoard(): void {
@@ -1983,7 +2017,9 @@ export class MapView implements ModeHost {
       return;
     }
     const busy = this.board ? [...this.board.saving()] : [];
-    const saving = this.board ? new Set(busy.map((id) => `pin:${id}`)) : undefined;
+    const hollow = this.hollowNow;
+    const saving = this.board || hollow.length ? new Set([...busy.map((id) => `pin:${id}`), ...hollow]) : undefined;
+    if (hollow.length) this.invalidate();
     const held = this.board?.zones?.saving() ?? [];
     const savingZones = held.length ? new Set(held.map((id) => `zone:${id}@${this.reading.id}`)) : undefined;
     const g = this.sketchGrab;
@@ -2911,6 +2947,7 @@ export class MapView implements ModeHost {
     this.stop3d();
     cancelAnimationFrame(this.frameReq);
     clearTimeout(this.restTimer);
+    clearTimeout(this.momentTimer);
     this.closeSketchAsk();
     for (const d of this.disposers) d();
     for (const d of this.waymarks) d();

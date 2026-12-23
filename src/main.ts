@@ -113,6 +113,10 @@ Object.defineProperty(window, '__mapper', {
     get board() {
       return app.boardState();
     },
+    /** The points that have not filled yet, in the moment after a save. */
+    get hollow() {
+      return app.map?.hollowNow ?? [];
+    },
     /** The open map that is only on this computer: what is drawn on it and how it is kept. */
     get draft() {
       return app.draftState();

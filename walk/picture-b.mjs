@@ -807,6 +807,68 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     await w.ctx.close();
   });
 
+  // moment. The points fill one after the other, beside the words; nothing waits for it (the look's third point).
+  await part('moment', async () => {
+    for (const still of [false, true]) {
+      const w = await session({ ...DESK, reducedMotion: still ? 'reduce' : 'no-preference' });
+      const { page } = w;
+      const how = still ? 'with less motion' : 'with motion';
+      await newFromHome(w, 'Moment.png');
+      for (const [i, n] of ['One', 'Two', 'Three', 'Four', 'Five'].entries()) await sketch(page, n, 300 + 120 * i, 400);
+      await page.keyboard.press('Escape');
+      await kept(page);
+      const ids = (await draft(page)).sketches.map((k) => k.id);
+      await openPanel(page);
+      await useKey(page);
+      await until(page, () => !!document.querySelector('.save-go'));
+      // Every frame from the save on: which points are hollow, what stands beside the name, how high the bar is, where the map is.
+      await page.evaluate((press) => {
+        window.frames_ = [];
+        const tick = () => {
+          const m = window.__mapper;
+          if (m.board?.on) {
+            const top = document.querySelector('.top').getBoundingClientRect();
+            const hollow = m.hollow;
+            window.frames_.push({ t: performance.now(), hollow: hollow.length, order: hollow.join(), by: document.querySelector('.kind').textContent, bar: top.height, cam: JSON.stringify(m.camera), quiet: getComputedStyle(document.querySelector('.saved-in')).visibility });
+            // A press on the last point, while it is still hollow.
+            if (window.frames_.length === 2 && press) {
+              const at = m.screenOf(m.pins().at(-1).id);
+              window.pressed = { hollow: hollow.length };
+              const c = document.querySelector('canvas.surface-flat');
+              for (const type of ['pointerdown', 'pointerup']) c.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: at.x, clientY: at.y, pointerId: 1, isPrimary: true, pointerType: 'mouse', button: 0, buttons: type === 'pointerdown' ? 1 : 0 }));
+              window.pressed.selected = m.selection.length;
+            }
+          }
+          if (!window.frames_.length || performance.now() - window.frames_[0].t < 1600) requestAnimationFrame(tick);
+          else window.over = true;
+        };
+        tick();
+      }, !still);
+      await next(page, '.save-go');
+      await until(page, () => !!document.querySelector('#save-pin')?.offsetParent || window.over, null, 20_000);
+      if (await shown(page, '#save-pin')) {
+        await page.fill('#save-pin', PIN);
+        await next(page, '.save-with-pin');
+      }
+      await until(page, () => window.over, null, 20_000);
+      const f = await page.evaluate(() => window.frames_);
+      const seen = [...new Set(f.map((x) => x.hollow))];
+      const spoke = f.filter((x) => x.by === '\u2713 Saved in Sikelia');
+      const long = spoke.length ? spoke.at(-1).t - spoke[0].t : 0;
+      if (still) check(`the moment ${how}: the points are simply filled`, seen.join() === '0', seen);
+      else {
+        const ends = f.find((x) => x.hollow === 0);
+        check(`the moment ${how}: the points fill one after the other, in under a second`, seen[0] >= 4 && seen.every((n, i) => !i || n < seen[i - 1]) && seen.length >= 4 && seen.at(-1) === 0 && ends.t - f[0].t < 1000, [seen, ends && ends.t - f[0].t]);
+        check(`the moment ${how}: a press during it is taken`, await page.evaluate(() => window.pressed.hollow > 0 && window.pressed.selected === 1 && window.__mapper.selection.length === 1), await page.evaluate(() => window.pressed));
+      }
+      check(`the moment ${how}: Saved in stands beside the name with a tick, then in the quiet line alone`, long > 600 && long < 1100 && spoke[0].quiet === 'hidden' && f.at(-1).by === 'a picture' && f.at(-1).quiet === 'visible' && (await text(page, '.saved-in')) === 'Saved in Sikelia', [long, f.at(-1)]);
+      check(`the moment ${how}: the bar keeps its height, and the map does not move`, new Set(f.map((x) => x.bar)).size === 1 && new Set(f.map((x) => x.cam)).size === 1, [...new Set(f.map((x) => `${x.bar} ${x.cam}`))]);
+      const rims = await page.evaluate((k) => k.every((i) => window.__mapper.pins().some((p) => p.id === `pin:${i}`)), ids);
+      check(`the moment ${how}: every one of them is on the map`, rims && w.errors.length === 0, w.errors);
+      await w.ctx.close();
+    }
+  });
+
   // new. A world made for the map: once, its PIN, its answer lost.
   await part('new', async () => {
     const w = await session(DESK, { npWorlds: true }, 'np');
@@ -1308,7 +1370,9 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     await openPanel(page);
     await next(page, '.save-go');
     await inWorld(page);
-    await sleep(500);
+    await sleep(150);
+    await shot(page, 'desk-1689-saved-moment');
+    await sleep(1200);
     await shot(page, 'desk-1689-saved');
     await w.ctx.close();
   }

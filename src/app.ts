@@ -1915,6 +1915,7 @@ export class App {
     this.shown = this.writer.state();
     document.title = `${name} · ${ws.meta.name} · OnlyWorlds mapper`;
     void this.mapPage(ws, { ...HOME, world: ws.id, map: id }, gen, null, null, { view, said });
+    view.savedJustNow(savedInWords(ws.meta.name), sketches.map((s) => s.id));
     view.focusMap();
   }
 

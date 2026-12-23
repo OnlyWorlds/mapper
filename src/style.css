@@ -623,6 +623,10 @@ a.back-to { color: var(--text); text-decoration: none; }
 @media (hover: hover) { .mapview:not(.tooling):has(.save-map) .draw-press:hover { border-color: var(--muted); } }
 .saved-in { display: inline-block; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 @media (max-width: 640px) { .quiet-row .saves-line.draft-state { display: inline-flex; align-items: center; } .quiet-row .saves-line.draft-state::before { content: none; } .draft-state .draft-where { display: none; } .quiet-row .save-map { min-height: 44px; } }
+/* The moment after the save: its words stand beside the name, then in the quiet row as before. */
+.mapview.just-saved .kind { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 600; }
+.mapview.just-saved .saved-in { visibility: hidden; }
+@media (max-width: 640px) { .mapview.just-saved .kind { display: inline; } }
 .make-map-of { margin: 0.5rem 0; }
 .new-map-picture-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; margin: 0.4rem 0 0.8rem; }
 .new-map-picture-row .hint { flex: 1 1 14rem; min-width: 0; }
