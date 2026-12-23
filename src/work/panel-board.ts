@@ -18,9 +18,12 @@ export interface ZoneSide {
   waiting(id: string): boolean;
   /** Its row as it is, or as it will be once what is queued on it lands. */
   rowNow(id: string): Row | null;
-  /** One drawn. `onEnd` is told how it ended and, where it was given another, the id it has. */
-  draw(o: Outline, fields: Record<string, unknown>, onEnd?: (end: ZoneEnd, id?: string) => void): boolean;
-  outline(before: Outline, after: Outline): boolean;
+  /**
+   * One drawn. `onEnd` is told how it ended; `whole`: refused with nothing of it kept, so it can be handed back as
+   * it was; and the id it has, where that is another than the outline's.
+   */
+  draw(o: Outline, fields: Record<string, unknown>, onEnd?: (end: ZoneEnd, whole: boolean, id?: string) => void): boolean;
+  outline(before: Outline, after: Outline, onEnd?: (end: ZoneEnd, whole: boolean) => void): boolean;
   fields(id: string, map: string, fields: Record<string, unknown>, what: ZoneWhat): boolean;
   remove(id: string, map: string, asked: Difference, links?: readonly string[]): boolean;
 }

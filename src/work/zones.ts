@@ -216,7 +216,7 @@ export class ZoneActs {
   // ---- the acts
 
   /** One drawn: its Zone and its Markers, all of them or none. Answers whether the act was taken. */
-  draw(o: Outline, fields: Record<string, unknown>, onEnd?: (end: ZoneEnd) => void): boolean {
+  draw(o: Outline, fields: Record<string, unknown>, onEnd?: (end: ZoneEnd, whole: boolean) => void): boolean {
     const d = zoneMade(fields, o);
     const name = String(fields.name ?? '') || NO_ZONE_NAME[o.shape];
     return this.start({ id: o.zone, map: o.map, name, shape: o.shape, what: 'drawing', notDone: 'saved', check: 'none', d, onEnd });

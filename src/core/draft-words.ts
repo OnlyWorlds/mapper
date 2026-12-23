@@ -10,7 +10,7 @@ export const NEW_FROM_PICTURE = 'New map from a picture';
 /** The first row of a world's New map. */
 export const FROM_PICTURE = 'From a picture';
 export const FROM_PICTURE_HINT = 'Your own map or drawing. It stays on this computer until you save it.';
-export const MAP_OF_LOCATION = 'Make a map of this Location';
+export const MAP_OF_LOCATION = 'Make a Map of this Location';
 /** On a phone, where a new map would start. */
 export const MADE_AT_A_COMPUTER = 'A new map from a picture is made at a computer.';
 
@@ -67,7 +67,7 @@ function typeSaid(type: string, n: number): string {
 /** Said before the save: what it will write, and where. What there is none of is left out. */
 export function willWriteWords(d: Draft): string {
   const c = saveCounts(d);
-  const parts = ['a map'];
+  const parts = ['a Map'];
   if (c.pins) parts.push(`${plural(c.pins, 'element')} on it`);
   if (c.regions) parts.push(plural(c.regions, 'region'));
   if (c.roads) parts.push(plural(c.roads, 'line'));

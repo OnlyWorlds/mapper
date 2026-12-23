@@ -234,7 +234,7 @@ function dropClickAt(x: number, y: number): void {
 }
 
 /** Said once on a device, over the first map that has such places. */
-const GO_IN_LINE = 'A Location with a map of its own opens on a double press.';
+const GO_IN_LINE = 'A Location with a Map of its own opens on a double press.';
 /** Under the pointer, after the name of a place that has a map of its own. */
 const GO_IN_TIP = ' · go in';
 

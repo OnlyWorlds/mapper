@@ -54,7 +54,7 @@ async function every(b: DraftBoard): Promise<string[]> {
   await did(b.renameSketch(s.id, 'Old mill'));
   await did(b.typeSketch(s.id, 'location'));
   let zone = '';
-  await did(b.zones.draw(points([[1, 1], [90, 1], [90, 90], [1, 90]], 'z', b.draft.id), { name: 'Reach' }, (end, id) => (zone = end === 'landed' ? id! : '')));
+  await did(b.zones.draw(points([[1, 1], [90, 1], [90, 90], [1, 90]], 'z', b.draft.id), { name: 'Reach' }, (end, _whole, id) => (zone = end === 'landed' ? id! : '')));
   await Promise.resolve();
   const outline = () => readOutline(b.zones.rowNow(zone)!, b.onMap('marker'), b.draft.id);
   let now = outline();
@@ -184,6 +184,51 @@ describe('its save', () => {
     // Saved now, the region taken back here is taken out there.
     expect((await board.save({ client }))?.ok).toBe(true);
     expect([keel.rows(W, 'zone').length, keel.rows(W, 'marker').length, keel.rows(W, 'pin').length, keel.rows(W, 'map').length]).toEqual([0, 0, 1, 1]);
+  });
+
+  it('stopped at the PIN with nothing sent, gives the map back as it was, for this world or another', async () => {
+    const { board, keel, client, kept } = await setup({ world: null });
+    (keel.worlds.get(W) as unknown as { pin: string }).pin = '2468';
+    board.addSketch('', 'Mill', 9, 9);
+    const was = board.draft;
+    board.chooseWorld({ id: W, name: 'Sikelia', private: false });
+    board.typeRest('location');
+    expect(await board.save({ client })).toMatchObject({ ok: false, why: 'pin' });
+    expect(keel.rows(W, 'map')).toHaveLength(0);
+    board.unchooseWorld(was);
+    await board.settled();
+    expect([drawing(board.draft), board.draft.world, board.draft.save]).toEqual([drawing(was), null, null]);
+    expect((await kept())!.world).toBeNull();
+  });
+
+  it('once something was sent, keeps the world it was sent to', async () => {
+    const { board, keel, client } = await setup({ world: null });
+    const was = board.draft;
+    board.chooseWorld({ id: W, name: 'Sikelia', private: false });
+    keel.fault({ on: (r) => r.m === 'POST' && r.path === '/bulk/', then: 'lose' });
+    await board.save({ client });
+    board.unchooseWorld(was);
+    expect(board.draft.world?.id).toBe(W);
+  });
+
+  // Other tools number an outline's points one by one; this one by hundreds.
+  it('reads and changes an outline in its order however its points are numbered, and saves it so', async () => {
+    for (const step of [1, 100]) {
+      const { idb, board: b0, keel, client } = await setup();
+      b0.zones.draw(points([[1, 1], [90, 1], [90, 90], [1, 90]], 'z', b0.draft.id), { name: 'Reach' });
+      const d = { ...b0.draft, markers: b0.draft.markers.map((m, i) => ({ ...m, order: i * step })) };
+      const b = new DraftBoard(d, PICTURE, new DraftStore(() => idb), false);
+      const zone = d.zones[0].id;
+      const now = () => readOutline(b.zones.rowNow(zone)!, b.onMap('marker'), d.id);
+      for (const y of [5, 7, 9]) {
+        const o = now();
+        expect(b.zones.outline(o, { ...o, points: [o.points[0], { id: `new ${y}`, x: 50, y, order: null, row: null }, ...o.points.slice(1)] })).toBe(true);
+      }
+      const want = [[1, 1], [50, 9], [50, 7], [50, 5], [90, 1], [90, 90], [1, 90]];
+      expect(now().points.map((p) => [p.x, p.y])).toEqual(want);
+      expect((await b.save({ client }))?.ok).toBe(true);
+      expect(keel.rows(W, 'marker').sort((p, q) => Number(p.order) - Number(q.order)).map((m) => [m.x, m.y])).toEqual(want);
+    }
   });
 
   it('given up, leaves the map here as one never saved', async () => {

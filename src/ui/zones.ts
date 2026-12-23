@@ -934,7 +934,7 @@ export class ZoneTools implements MapTool {
       p.add.disabled = !add;
       p.off.disabled = sent;
     };
-    const taken = board.zones.draw(s.o, body, (end, id) => {
+    const taken = board.zones.draw(s.o, body, (end, _whole, id) => {
       // The form was closed meanwhile, or the map left: what is refused comes back, never dropped.
       if (this.state !== s || this.gone) return end === 'not' ? this.keepFor(s) : undefined;
       if (end === 'landed') return this.stop(id ?? s.o.zone);

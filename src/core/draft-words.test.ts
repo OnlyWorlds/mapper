@@ -20,8 +20,8 @@ describe('the words of a map on this computer', () => {
   });
 
   it('say what a save writes, each kind by its own name and capital', () => {
-    expect(willWriteWords(full())).toBe('Save writes this into Sikelia: a map, 4 elements on it, 1 region, 1 line, 2 new Locations, 1 new Institution.');
-    expect(willWriteWords(start(null))).toBe('Save writes this into your world: a map.');
+    expect(willWriteWords(full())).toBe('Save writes this into Sikelia: a Map, 4 elements on it, 1 region, 1 line, 2 new Locations, 1 new Institution.');
+    expect(willWriteWords(start(null))).toBe('Save writes this into your world: a Map.');
   });
 
   it('never use the standard’s names for a map’s own rows, nor plead', () => {

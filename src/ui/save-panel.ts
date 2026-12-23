@@ -3,7 +3,7 @@
 // dialog, so the map beneath takes no press and no key while it is open. The save itself is the board's
 // (work/draft-board.ts); here are its words while it runs, and, where it stops, why, what of the map is in
 // the world, and the press that goes on. Give up stands under it from the first stop on.
-import type { DraftWorld } from '../core/draft';
+import type { Draft, DraftWorld } from '../core/draft';
 import { canBecome, setWorld, typeSketches } from '../core/draft';
 import { PICTURE_OPEN_LINE } from '../core/draft-save';
 import {
@@ -54,6 +54,8 @@ export class SavePanel {
   private listFailed = false;
   /** The world was chosen in this panel, so it can still be another while nothing binds the map to it. */
   private chose = false;
+  /** The map as it was before a world was chosen for it here. */
+  private before: Draft | null = null;
   private pinFor: { label: string; hint: string | null } | null = null;
   /** The PIN a first world was just made with: the account's from then on, so it is not asked for again. */
   private madeWith: string | null = null;
@@ -123,6 +125,7 @@ export class SavePanel {
     document.body.append(this.d);
     this.d.showModal();
     // A stop said before is said again only while its map is still half there.
+    if (!this.draft.save) this.stop = null;
     this.said = null;
     this.drawSign();
     this.drawTypes();
@@ -133,8 +136,15 @@ export class SavePanel {
 
   close(): void {
     this.pin.value = '';
+    this.letWorldGo();
     this.d.close();
     this.d.remove();
+  }
+
+  /** Closed with nothing sent, the choice of a world is only this panel's: the map is as it was. */
+  private letWorldGo(): void {
+    if (this.before) this.o.board.unchooseWorld(this.before);
+    if (!this.draft.world) this.before = null;
   }
 
   /** The page is left: nothing is asked any more. */
@@ -418,6 +428,11 @@ export class SavePanel {
         return null;
       }
     }
+    // The page was left while the way to the world was looked for: nothing is sent behind its back.
+    if (this.gone) {
+      this.letWorldGo();
+      return null;
+    }
     const run = { client: way.client, onStep: this.onStep, unkept };
     if (road === 'save') {
       const got = await board.save(run);
@@ -455,6 +470,7 @@ export class SavePanel {
       this.worldPick.value = world.id;
     }
     if (!world) return this.say(this.list?.length ? CHOOSE_WORLD_LINE : NO_WORLDS_LINE), false;
+    if (!this.draft.world) this.before = this.draft;
     this.o.board.chooseWorld(world);
     this.chose = true;
     return true;

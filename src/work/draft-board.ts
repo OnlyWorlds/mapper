@@ -274,6 +274,18 @@ export class DraftBoard implements PanelBoard {
     return true;
   }
 
+  /**
+   * A world chosen for a save that sent nothing is let go again, and with it what the save took for the new
+   * elements: the map is as it was before the press, and can go to another world. One an earlier save left in a
+   * world stays what it is there.
+   */
+  unchooseWorld(was: Draft): void {
+    const now = this.#now;
+    if (!this.takesActs || now.save || !now.world || was.world || now.pins.length || now.location || now.parent) return;
+    const types = new Map(was.sketches.map((s) => [s.id, s.type]));
+    this.set({ ...now, world: null, sketches: now.sketches.map((s) => (types.has(s.id) && !now.left?.[s.element] ? { ...s, type: types.get(s.id)! } : s)) });
+  }
+
   /** Its world read again: a private one's name, or whether it is private now. No change to the map. */
   learnWorld(world: DraftWorld): void {
     const was = this.#now;
@@ -320,9 +332,10 @@ export class DraftBoard implements PanelBoard {
         const made = addZone(this.#now, o.shape, o.points.map((p) => [p.x, p.y] as const), look);
         if (!this.act(made.draft, said('drawing', look.name || NO_ZONE_NAME[o.shape]))) return false;
         // Told as an answer is, after the call: the form is then as it is on a world's map.
-        queueMicrotask(() => onEnd?.('landed', made.id!));
+        queueMicrotask(() => onEnd?.('landed', false, made.id!));
         return true;
       },
+      // Taken or not at once: one not taken stays in the hand, so nothing is ever handed back later.
       outline: (before, after) => {
         const z = zone(before.zone);
         const d = difference(before, after);

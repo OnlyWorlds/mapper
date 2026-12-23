@@ -114,7 +114,7 @@ function makeKeel(mod = null) {
 
 /** Everything a Pin may hold beside its place: what a take off undone must bring back. */
 const FULL = { name: 'Ada, at the ford', description: 'Waiting', supertype: 'camp', z: 4, hidden: true, x_note: { by: 'hand', n: [1, 2] }, atlas_color: '#aa3300' };
-const GO_IN_LINE = 'A Location with a map of its own opens on a double press.';
+const GO_IN_LINE = 'A Location with a Map of its own opens on a double press.';
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const DESK = { viewport: { width: 1689, height: 950 } };

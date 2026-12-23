@@ -159,7 +159,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
   await part('still', async () => {
     const { ctx, page } = await session(OWNER, LAPTOP);
     await openMap(page, ISLE, 'The Low Isles');
-    check('the line over the map counts regions, and names a Location by its own name', (await text(page, '.counts')) === '4 pins · 1 region · 5 elements · 3 link lines' && (await text(page, '.go-in-note p')) === 'A Location with a map of its own opens on a double press.', JSON.stringify([await text(page, '.counts'), await text(page, '.go-in-note p')]));
+    check('the line over the map counts regions, and names a Location by its own name', (await text(page, '.counts')) === '4 pins · 1 region · 5 elements · 3 link lines' && (await text(page, '.go-in-note p')) === 'A Location with a Map of its own opens on a double press.', JSON.stringify([await text(page, '.counts'), await text(page, '.go-in-note p')]));
     const stands = () => page.evaluate(() => [window.__mapper.pointOf(0, 0, 0), window.__mapper.pointOf(1600, 1000, 0)].flatMap((p) => [p.x, p.y]).map((n) => Math.round(n * 100) / 100).join());
     const was = await stands();
     const seen = {};
