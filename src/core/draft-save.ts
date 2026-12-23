@@ -13,10 +13,9 @@
 // Whose a value in the world is, is read from the record of what was sent (`SentRow`): one this draft sent
 // at some time is its own and may be written over; any other is somebody else's and is never touched
 // (`readRow`, `touched`).
-import { ELEMENT_LABELS, FIELD_SCHEMA } from '@onlyworlds/sdk';
+import { FIELD_SCHEMA } from '@onlyworlds/sdk';
 import type { Draft, DraftSave, SentRow } from './draft';
 import type { Row } from './types';
-import { plural } from './words';
 
 /** The server's own cap on a batch's rows, and a body size under its 2.5 MB (2,621,440 bytes). */
 export const BATCH_ROWS = 1000;
@@ -276,22 +275,6 @@ export function staysWords(names: readonly string[], world: string | null): stri
   const more = names.length - said.length;
   const list = more ? `${said.join(', ')} and ${more.toLocaleString('en-US')} more` : said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}` : said[0];
   return `${list[0].toUpperCase()}${list.slice(1)} ${names.length === 1 ? 'stays' : 'stay'} in ${world ?? 'the world'}.`;
-}
-
-/** What a save will write, said before it: "a map, 12 pins, 3 regions, 2 roads". What there is none of is left out. */
-export function saveWords(d: Draft): string {
-  const c = saveCounts(d);
-  const parts = ['a map'];
-  if (c.pins) parts.push(plural(c.pins, 'pin'));
-  if (c.regions) parts.push(plural(c.regions, 'region'));
-  if (c.roads) parts.push(plural(c.roads, 'road'));
-  for (const [t, n] of c.made) parts.push(`${n.toLocaleString('en-US')} new ${typeName(t, n)}`);
-  return parts.join(', ');
-}
-
-function typeName(type: string, n: number): string {
-  if (!type) return n === 1 ? 'element' : 'elements';
-  return (n === 1 ? type : (ELEMENT_LABELS as Record<string, string>)[type] ?? type).toLowerCase();
 }
 
 /** Said beside it, whatever the world: the picture's address opens for anyone. */

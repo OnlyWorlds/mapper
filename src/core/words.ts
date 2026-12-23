@@ -57,8 +57,9 @@ function outlineWords(c: Pick<Scene['counts'], 'zones' | 'regions'>): string[] {
   return [...(c.regions || !lines ? [plural(c.regions, 'region')] : []), ...(lines ? [plural(lines, 'line')] : [])];
 }
 
+/** The elements placed on the map, then its regions and lines, then the links drawn between them. */
 export function countsLine(c: Scene['counts']): string {
-  return [plural(c.pins, 'pin'), ...outlineWords(c), plural(c.elements, 'element'), plural(c.lines, 'link line')].join(' · ');
+  return [plural(c.placed, 'element'), ...outlineWords(c), plural(c.lines, 'link line')].join(' · ');
 }
 
 /** How far a Map's reads have come: its Pins all read, its Zones all read, a read stopped by a failure. */
@@ -91,9 +92,9 @@ export function nameWords(info: { name: string | null; served: boolean }, comple
  */
 export function partialCountsLine(c: Scene['counts'], so: ReadSoFar): string {
   const rest = so.stopped ? 'not read yet' : 'still being read';
-  if (!so.pins) return `${plural(c.pins, 'pin')} so far · regions, lines and links ${rest}`;
-  if (!so.zones) return `${plural(c.pins, 'pin')} · regions, lines and links ${rest}`;
-  return [plural(c.pins, 'pin'), ...outlineWords(c), plural(c.elements, 'element'), `links ${rest}`].join(' · ');
+  if (!so.pins) return `${plural(c.placed, 'element')} so far · regions, lines and links ${rest}`;
+  if (!so.zones) return `${plural(c.placed, 'element')} · regions, lines and links ${rest}`;
+  return [plural(c.placed, 'element'), ...outlineWords(c), `links ${rest}`].join(' · ');
 }
 
 /** An unsaved layout has no Pins or Zones of its own: its elements and link lines only. */

@@ -102,6 +102,8 @@ export interface Stopped extends StopMore {
 /** A row that stays in the world though the draft lets it go. */
 export interface Stays extends RowName {
   name: string;
+  /** A Zone's: it is a region or a line to the person. */
+  shape?: unknown;
 }
 
 export interface Saved {
@@ -449,14 +451,18 @@ function landed(save: DraftSave, here: ReadonlyMap<string, Row>): DraftSave {
 
 const nameOf = (i: SaveItem): RowName => ({ id: i.element.id, type: i.type });
 
-/** A row in words: "the pin “Ada”". */
-function called(r: { type: string; name?: string | null }): string {
+/** A row in the words of the screen: "“Ada” on the map", "the region “Reach”", "the new Location “Old mill”". */
+function called(r: { type: string; name?: string | null; shape?: unknown }): string {
   const name = r.name?.trim();
+  const named = name ? ` “${name}”` : '';
   if (r.type === 'map') return 'the map itself';
-  return `${r.type === 'marker' ? 'a point of an outline' : `the ${r.type}`}${name ? ` “${name}”` : ''}`;
+  if (r.type === 'pin') return `${name ? `“${name}”` : 'an element'} on the map`;
+  if (r.type === 'marker') return 'a point of an outline';
+  if (r.type === 'zone') return `the ${r.shape === 'line' ? 'line' : 'region'}${named}`;
+  return `the new ${r.type[0].toUpperCase()}${r.type.slice(1)}${named}`;
 }
 
-/** "The pin “Ada” and 2 more were changed in Sikelia since". Who by is not said: it may have been this person, in another tool. */
+/** "“Ada” on the map and 2 more were changed in Sikelia since". Who by is not said: it may have been this person, in another tool. */
 function wasChanged(names: readonly string[], world: string | null): string {
   const what = several(names);
   return `${what[0].toUpperCase()}${what.slice(1)} ${names.length > 1 ? 'were' : 'was'} changed in ${world ?? 'the world'} since`;
@@ -466,7 +472,7 @@ function several(names: readonly string[]): string {
   return names.length > 1 ? `${names[0]} and ${(names.length - 1).toLocaleString('en-US')} more` : names[0];
 }
 
-const calledItem = (i: SaveItem) => called({ type: i.type, name: String(i.element.name ?? '') });
+const calledItem = (i: SaveItem) => called({ type: i.type, name: String(i.element.name ?? ''), shape: i.element.shape });
 
 /** One row refused for what it says. A link to a row of this map means that row was just taken out: no fault of this one's. */
 function refusal(item: SaveItem | null, error: BatchSlot['error'] | null, d: Draft, own: ReadonlySet<string>): Stop {
@@ -483,8 +489,8 @@ function goneWords(field: string, item: SaveItem, world: string): string | null 
   if (field === 'location') return `The Location this map belongs to is no longer in ${world}. Take it off the map, then press Save.`;
   if (field === 'parent_map') return `The map this one lies in is no longer in ${world}. Take it off this map, then press Save.`;
   if (field !== 'element_id') return null;
-  const pin = calledItem(item);
-  return `${pin[0].toUpperCase()}${pin.slice(1)} stands for an element that is no longer in ${world}. Take the pin off, then press Save.`;
+  const name = String(item.element.name ?? '').trim();
+  return `${name ? `“${name}”` : 'An element on this map'} is no longer in ${world}. Take it off the map, then press Save.`;
 }
 
 function missing(rows: RowName[], what: string, d: Draft): Stop {
@@ -600,7 +606,7 @@ async function toTakeOff(sent: DraftSave['sent'], off: readonly RowName[], held:
     if (!keep.has(z.id) && !points.some((p) => keep.has(p.id)) && !(await strangers(client, z, sent)).length) continue;
     for (const r of [z, ...points]) keep.add(r.id);
   }
-  const named = (r: RowName): Stays => ({ ...r, name: str(held.get(r.id), 'name') ?? '' });
+  const named = (r: RowName): Stays => ({ ...r, name: str(held.get(r.id), 'name') ?? '', ...(r.type === 'zone' ? { shape: held.get(r.id)?.shape } : {}) });
   // A Zone's points are said with it.
   const alone = (r: RowName) => r.type !== 'marker' || !keep.has(String(sent[r.id].body.zone));
   return { out: here.filter((r) => !keep.has(r.id)), stays: here.filter((r) => keep.has(r.id) && alone(r)).map(named) };
@@ -703,11 +709,11 @@ async function takeOut(run: Run, o: SaveOptions, hand: Hand): Promise<void> {
   const others = [...here.values()].filter((r) => !sent[r.id]).map((r) => ({ id: r.id, type: String(r.type) }));
   if (others.length) throw stay(others, 'Something else was put on this map since');
   const theirs = ids.filter((r) => here.has(r.id) && touched(sent[r.id], here.get(r.id)!, hand));
-  if (theirs.length) throw stay(theirs, wasChanged(theirs.map((r) => called({ type: r.type, name: str(here.get(r.id), 'name') })), world));
+  if (theirs.length) throw stay(theirs, wasChanged(theirs.map((r) => called({ type: r.type, name: str(here.get(r.id), 'name'), shape: here.get(r.id)?.shape })), world));
   for (const r of ids) {
     if (!here.has(r.id) || (r.type !== 'map' && r.type !== 'zone')) continue;
     const links = await strangers(client, r, sent);
-    if (links.length) throw stay(links, `Something else in the world now links to ${called({ type: r.type, name: str(here.get(r.id), 'name') })}`);
+    if (links.length) throw stay(links, `Something else in the world now links to ${called({ type: r.type, name: str(here.get(r.id), 'name'), shape: here.get(r.id)?.shape })}`);
   }
 
   const out = outOrder(ids.filter((r) => here.has(r.id)));

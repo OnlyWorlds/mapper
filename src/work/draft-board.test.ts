@@ -240,6 +240,13 @@ describe('its save', () => {
     expect([board.draft.save, board.over, board.takesActs, board.draft.pins.length, keel.rows(W, 'map').length, keel.media.size]).toEqual([null, false, true, 1, 0, 0]);
   });
 
+  it('of a map the computer never took, says nothing of a copy left here', async () => {
+    const { board, client, keel } = await setup({ full: true });
+    expect(await board.save({ client })).toMatchObject({ ok: false, why: 'unkept' });
+    expect(await board.save({ client, unkept: true })).toMatchObject({ ok: true, notKept: null });
+    expect(keel.rows(W, 'map')).toHaveLength(1);
+  });
+
   it('waits for the last act to be written down before it starts', async () => {
     const { board, client } = await setup();
     board.place('', el, 100, 100);

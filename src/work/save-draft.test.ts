@@ -177,7 +177,7 @@ describe('a save cut short and pressed again', () => {
     keel.patchDirect(W, 'pin', a.id, { x: 555 });
     const first = stopped(await saveDraft(movePin(left, b.id, 9, 99), PICTURE, { client, store }));
     expect(first).toMatchObject({ why: 'changed', rows: [{ id: a.id, type: 'pin' }] });
-    expect(first.words).toContain('The pin “Ada” was changed in Sikelia since');
+    expect(first.words).toContain('“Ada” on the map was changed in Sikelia since');
     const r = (await saveDraft(first.draft, PICTURE, { client, store })) as Saved;
     expect(r).toMatchObject({ ok: true, theirs: [{ id: a.id, type: 'pin' }] });
     expect([keel.row(W, 'pin', a.id)!.x, keel.row(W, 'pin', b.id)!.y]).toEqual([555, 99]);

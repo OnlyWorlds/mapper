@@ -404,8 +404,11 @@ export class DraftBoard implements PanelBoard {
     try {
       await this.settled();
       const got = await go();
-      if (!('draft' in got)) this.over = true;
-      else {
+      if (!('draft' in got)) {
+        this.over = true;
+        // Never taken when it was made: there is no copy here that could not be deleted.
+        if (!this.kept) return { ...got, notKept: null };
+      } else {
         // The answer's draft, never the one that was sent: it knows what has reached the world.
         this.#now = withNames(got.draft, this.names);
         this.notKept = got.notKept;

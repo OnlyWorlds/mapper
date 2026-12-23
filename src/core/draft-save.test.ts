@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addPin, addSketch, addZone, newDraft, removeSketch, typeSketches, type Draft } from './draft';
-import { BATCH_BYTES, batchesOf, outOrder, pictureKey, readBatch, readRow, saveCounts, saveItems, saveNeeds, saveWords, sending, sentForm, staysWords, takenOff, touched, written, type SaveItem } from './draft-save';
+import { BATCH_BYTES, batchesOf, outOrder, pictureKey, readBatch, readRow, saveCounts, saveItems, saveNeeds, sending, sentForm, staysWords, takenOff, touched, written, type SaveItem } from './draft-save';
 
 const W = { id: '0195e000-0000-7000-8000-000000000001', name: 'Sikelia', private: false };
 const ADA = { id: '0195e000-0000-7000-8000-000000000003', type: 'character', name: 'Ada' };
@@ -34,12 +34,10 @@ describe('what a save writes', () => {
     expect(saveNeeds({ ...typeSketches(draft(), 'location'), world: null })).toEqual({ world: true, types: 0 });
   });
 
-  it('says it in words, and leaves out what there is none of', () => {
-    expect(saveWords(draft())).toBe('a map, 2 pins, 1 region, 1 road, 1 new element');
-    expect(saveWords(typeSketches(addSketch(draft(), 'Inn', 1, 1).draft, 'location'))).toBe('a map, 3 pins, 1 region, 1 road, 2 new locations');
-    expect(saveWords(newDraft({ name: '', picture: { width: 1, height: 1, type: 'image/webp', bytes: 1 } }))).toBe('a map');
+  it('counts every row it writes, and calls new only what is not in the world yet', () => {
     const d = typeSketches(draft(), 'location');
-    expect(saveWords({ ...d, left: { [d.sketches[0].element]: { world: W.id, type: 'location', body: {} } } })).toBe('a map, 2 pins, 1 region, 1 road');
+    expect(saveCounts(d)).toMatchObject({ pins: 2, regions: 1, roads: 1, made: new Map([['location', 1]]) });
+    expect(saveCounts({ ...d, left: { [d.sketches[0].element]: { world: W.id, type: 'location', body: {} } } }).made.size).toBe(0);
     expect(saveCounts(typeSketches(draft(), 'location')).rows).toBe(saveItems(typeSketches(draft(), 'location'), URL_).length);
   });
 });

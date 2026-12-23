@@ -1137,7 +1137,7 @@ for (const [vp, opts] of [
     const after = await read();
     const counts = await mapper(() => window.__mapper.scene.counts);
     check(`${vp} once the read goes on after the wait, the rows mend: named, none "Not read yet"`, !after.waiting && after.complete && after.rows === during.rows && after.notYet === 0 && after.unseen === 0, JSON.stringify(after));
-    check(`${vp} once the read goes on after the wait, the count line counts everything`, after.counts === `${counts.pins} pins · ${[[counts.regions, 'region'], [counts.zones - counts.regions, 'line']].filter(([n]) => n > 0).map(([n, w]) => `${n} ${w}${n === 1 ? '' : 's'}`).join(' · ')} · ${counts.elements} elements · ${counts.lines} link lines` && counts.zones > 0 && counts.lines > 0, String(after.counts));
+    check(`${vp} once the read goes on after the wait, the count line counts everything`, after.counts === `${counts.placed} elements · ${[[counts.regions, 'region'], [counts.zones - counts.regions, 'line']].filter(([n]) => n > 0).map(([n, w]) => `${n} ${w}${n === 1 ? '' : 's'}`).join(' · ')} · ${counts.lines} link lines` && counts.zones > 0 && counts.lines > 0, String(after.counts));
   });
 
   // A read of the elements held on a 429, Moppetopia's saved layout in 3D, as a stranger meets it:

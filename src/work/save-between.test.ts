@@ -147,7 +147,7 @@ describe('the map is read back whole before it leaves the computer', () => {
     const { keel, save, left } = await half();
     keel.deleteDirect(W, 'character', ADA);
     const r = stopped(await save(left));
-    expect(r).toMatchObject({ why: 'row', row: { type: 'pin', field: 'element_id' }, words: 'The pin “Ada” stands for an element that is no longer in Sikelia. Take the pin off, then press Save.' });
+    expect(r).toMatchObject({ why: 'row', row: { type: 'pin', field: 'element_id' }, words: '“Ada” is no longer in Sikelia. Take it off the map, then press Save.' });
     const d = r.draft.pins.reduce((x, p) => removePin(x, p.id), r.draft);
     expect((await save(d)).ok).toBe(true);
   });
@@ -245,7 +245,7 @@ describe('what somebody else has written', () => {
     const b = await half();
     b.keel.patchDirect(W, 'marker', b.left.markers[1].id, { x: 95 });
     const r = (await b.save(removeZone(b.left, b.left.zones[0].id))) as Saved;
-    expect(r).toMatchObject({ ok: true, words: 'The zone “Reach” was changed in Sikelia since, so it stays on the map.' });
+    expect(r).toMatchObject({ ok: true, words: 'The region “Reach” was changed in Sikelia since, so it stays on the map.' });
     expect([b.keel.rows(W, 'zone').length, b.keel.rows(W, 'marker').length]).toEqual([1, 3]);
   });
 });
@@ -473,7 +473,7 @@ describe('a pin somebody only renamed', () => {
     const b = await half();
     const pin = b.left.pins[0].id;
     b.keel.patchDirect(W, 'pin', pin, change);
-    expect(await b.save(removePin(b.left, pin))).toMatchObject({ ok: true, stays: [{ id: pin, name: 'Ada was murdered here' }], words: 'The pin “Ada was murdered here” was changed in Sikelia since, so it stays on the map.' });
+    expect(await b.save(removePin(b.left, pin))).toMatchObject({ ok: true, stays: [{ id: pin, name: 'Ada was murdered here' }], words: '“Ada was murdered here” on the map was changed in Sikelia since, so it stays on the map.' });
     expect(b.keel.row(W, 'pin', pin)!.name).toBe('Ada was murdered here');
   });
 

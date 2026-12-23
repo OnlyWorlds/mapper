@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { countsLine, nameWords, partialCountsLine } from './words';
 
-const c = { pins: 170, zones: 6, regions: 4, elements: 170, lines: 415, labels: 0 };
+const c = { pins: 171, placed: 170, zones: 6, regions: 4, elements: 176, lines: 415, labels: 0 };
 
 describe('the count line while a Map is read', () => {
   it('says only what is counted whole, and the rest as still being read', () => {
-    expect(partialCountsLine({ ...c, zones: 0, lines: 0 }, { pins: false, zones: false, stopped: false })).toBe('170 pins so far · regions, lines and links still being read');
-    expect(partialCountsLine({ ...c, zones: 0, lines: 0 }, { pins: true, zones: false, stopped: false })).toBe('170 pins · regions, lines and links still being read');
-    expect(partialCountsLine({ ...c, lines: 0 }, { pins: true, zones: true, stopped: false })).toBe('170 pins · 4 regions · 2 lines · 170 elements · links still being read');
+    expect(partialCountsLine({ ...c, zones: 0, lines: 0 }, { pins: false, zones: false, stopped: false })).toBe('170 elements so far · regions, lines and links still being read');
+    expect(partialCountsLine({ ...c, zones: 0, lines: 0 }, { pins: true, zones: false, stopped: false })).toBe('170 elements · regions, lines and links still being read');
+    expect(partialCountsLine({ ...c, lines: 0 }, { pins: true, zones: true, stopped: false })).toBe('170 elements · 4 regions · 2 lines · links still being read');
   });
   it('says not read yet when a failure stopped the read', () => {
-    expect(partialCountsLine({ ...c, zones: 0, lines: 0 }, { pins: true, zones: false, stopped: true })).toBe('170 pins · regions, lines and links not read yet');
+    expect(partialCountsLine({ ...c, zones: 0, lines: 0 }, { pins: true, zones: false, stopped: true })).toBe('170 elements · regions, lines and links not read yet');
   });
   it('counts everything once every read has landed', () => {
-    expect(countsLine(c)).toBe('170 pins · 4 regions · 2 lines · 170 elements · 415 link lines');
-    const of = (zones: number, regions: number) => countsLine({ ...c, zones, regions }).split(' · ').slice(1, -2).join(' · ');
+    expect(countsLine(c)).toBe('170 elements · 4 regions · 2 lines · 415 link lines');
+    const of = (zones: number, regions: number) => countsLine({ ...c, zones, regions }).split(' · ').slice(1, -1).join(' · ');
     expect([of(2, 2), of(2, 1), of(1, 0), of(0, 0)]).toEqual(['2 regions', '1 region · 1 line', '1 line', '0 regions']);
   });
 });
