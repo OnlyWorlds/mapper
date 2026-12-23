@@ -47,7 +47,8 @@ import { dropFrame, refuseDrops } from './ui/drop';
 import { SavePanel } from './ui/save-panel';
 import { newDraft, unnamed, type DraftWorld } from './core/draft';
 import { draftReading, draftSlice, heldUrl } from './core/draft-scene';
-import { barWords, DELETE_COPY, deleteHereAsk, draftLeaveWords, FROM_PICTURE, FROM_PICTURE_HINT, leftAsTheyAre, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_HERE_LINE, ofWorldWords, onItWords, OPEN_AGAIN, OPEN_THERE, SAVE_TO_WORLD, savedInWords, signInToName, SIGN_IN_FOR_LIST } from './core/draft-words';
+import { apart, freed } from './core/draft-free';
+import { barWords, DELETE_COPY, deleteHereAsk, draftLeaveWords, FIRST_PICTURE_LINE, HAS_PICTURE_LINE, reopenAsk, FROM_PICTURE, FROM_PICTURE_HINT, leftAsTheyAre, LOOK_HERE_LINE, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_HERE_LINE, ofWorldWords, onItWords, OPEN_AGAIN, OPEN_THERE, SAVE_TO_WORLD, savedInWords, signInToName, SIGN_IN_FOR_LIST } from './core/draft-words';
 import { summaryOf } from './core/draft';
 import { unsavedDrawingWords } from './core/zone-words';
 import { DraftStore } from './net/drafts';
@@ -120,8 +121,8 @@ interface WorldState {
 }
 
 /** A sign-out drops something: acts waiting for the PIN or to be sent, creates not yet confirmed, or sketches. */
-function dropsSomething(p: { forPin: number; queued: number; unsettled: number; sketches: number; cut?: number; drawing?: OpenDrawing | null }): boolean {
-  return p.forPin > 0 || p.queued > 0 || p.unsettled > 0 || p.sketches > 0 || !!p.cut || !!p.drawing;
+function dropsSomething(p: { forPin: number; queued: number; unsettled: number; sketches: number; cut?: number; saving?: number; drawing?: OpenDrawing | null }): boolean {
+  return !!p.saving || p.forPin > 0 || p.queued > 0 || p.unsettled > 0 || p.sketches > 0 || !!p.cut || !!p.drawing;
 }
 
 const HOME: Address = { world: null, type: null, element: null, map: null, at: null, measure: false };
@@ -203,8 +204,8 @@ export class App {
   /** Stops the watch on the key's end. */
   private expiry: (() => void) | null = null;
   /** What a sign-out would drop, summed over every board of the sign-in (a write in flight finishes on its own). */
-  private signOutDrops(): { inFlight: boolean; forPin: number; queued: number; unsettled: number; sketches: number; cut: number; drawing: OpenDrawing | null } {
-    const sum = { inFlight: false, forPin: 0, queued: 0, unsettled: 0, sketches: 0, cut: 0, drawing: null as OpenDrawing | null };
+  private signOutDrops(): { inFlight: boolean; forPin: number; queued: number; unsettled: number; sketches: number; cut: number; saving: number; drawing: OpenDrawing | null } {
+    const sum = { saving: [...this.runs.values()].filter((r) => r.minted).length, inFlight: false, forPin: 0, queued: 0, unsettled: 0, sketches: 0, cut: 0, drawing: null as OpenDrawing | null };
     for (const b of this.boards) {
       const p = b.pending();
       sum.inFlight ||= p.inFlight;
@@ -247,7 +248,7 @@ export class App {
   /** The last act on a draft just left is written down: what is read from the store after it holds it. */
   private written: Promise<void> = Promise.resolve();
   /** Saves that go on after their page was left, by map: it is opened again only when its save has ended. */
-  private readonly runs = new Map<string, Promise<void>>();
+  private readonly runs = new Map<string, { end: Promise<void>; minted: boolean }>();
   /** Maps saved while this page is open, and their world: an older entry of the history leads there. */
   private readonly savedMaps = new Map<string, string>();
   /** A Stay is moving history back to the entry drawn: its popstate is not a new leaving. */
@@ -363,13 +364,32 @@ export class App {
    */
   private askLeave(signOut = false, mapOnly = false): Promise<boolean> {
     const draft = signOut ? null : this.draftLeave();
-    if (draft) {
-      return this.asking ?? this.leaveDialog(draft, 'Leave', () => {
-        this.draftPage!.left = true;
-        this.draftPage!.board.drawing = null;
-        this.leaveAnswered = true;
-      }).then((leave) => leave && this.askLeave(false, mapOnly));
+    if (draft) return this.asking ?? this.leaveDialog(draft, 'Leave', () => this.letDraftGo()).then((leave) => leave && this.askWorldLeave(false, mapOnly));
+    return this.askWorldLeave(signOut, mapOnly);
+  }
+
+  /** Leaving the open draft was asked and answered. (Its save may have ended meanwhile, and its page with it.) */
+  private letDraftGo(): void {
+    if (this.draftPage) {
+      this.draftPage.left = true;
+      this.draftPage.board.drawing = null;
     }
+    this.leaveAnswered = true;
+  }
+
+  /**
+   * The world held is let go for another while the page stays: only what waits in that world is asked about, and the
+   * page's own guard stands as it did, since nothing was left.
+   */
+  private async worldFree(): Promise<boolean> {
+    if (!this.world?.board?.holdsOnLeave) return true;
+    const was = this.leaveAnswered;
+    const free = await this.askWorldLeave();
+    this.leaveAnswered = was;
+    return free;
+  }
+
+  private askWorldLeave(signOut = false, mapOnly = false): Promise<boolean> {
     const board = this.world?.board;
     // Sign out says what it drops across every board of the sign-in; Leave, what this world's board holds.
     const what = signOut ? this.signOutDrops()
@@ -393,7 +413,9 @@ export class App {
     const p = this.draftPage;
     if (!p || p.left || p.board.over) return null;
     const { board } = p;
-    return draftLeaveWords({ drawing: board.drawing ? unsavedDrawingWords(board.drawing) : null, kept: board.notKept === null, saving: board.running !== null });
+    // Behind another tab with nothing of its own, this tab holds nothing the browser has not.
+    if (board.behind && !board.lost.length && !board.drawing) return null;
+    return draftLeaveWords({ drawing: board.drawing ? unsavedDrawingWords(board.drawing) : null, kept: board.notKept === null, saving: board.running !== null, behind: board.behind && board.lost.length > 0 });
   }
 
   /** The page's own dialog: Stay (focused first), or the press that leaves; `onLeave` lets go of what the words named. */
@@ -450,6 +472,8 @@ export class App {
   private teardown(): void {
     this.leave.abort();
     this.quiet = null;
+    if (this.aside) this.release(this.aside.api);
+    this.aside = null;
     this.leave = new AbortController();
     this.leaveBoard?.();
     this.leaveBoard = null;
@@ -539,6 +563,7 @@ export class App {
     for (const api of this.onToken) api.close();
     this.onToken.clear();
     if (this.world?.reader === 'account') this.world = null;
+    if (this.aside?.reader === 'account') this.aside = null;
     this.expiry?.();
     this.expiry = null;
     this.session = null;
@@ -822,13 +847,15 @@ export class App {
       worldName: (id) => this.accountRow(id)?.name || null,
       saving: (id) => this.runs.has(id),
       written: this.written,
-      ends: this.runs.values(),
+      ends: [...this.runs.values()].map((r) => r.end),
       signal,
     });
-    const home = h('div', { class: 'home column' }, head, said, going, this.howSignIn(), here.el);
+    const home = h('div', { class: 'home column' }, head, said, going, this.howSignIn(), isPhone() ? null : here.el);
     // Signed in it sorts every section under it; signed out, the public worlds alone, and stands on their heading's line.
     if (s) home.append(this.sortBar(), this.mineSection(gen, signal, here.named));
     home.append(this.demoSection(), this.waysSection(error));
+    // On a phone a map from a picture can't be started: that stands after all that can be done there.
+    if (isPhone()) home.append(here.el);
     this.page.append(home);
     this.sortWords();
   }
@@ -1280,7 +1307,7 @@ export class App {
       closePin();
       if (input.value.trim() === key) input.value = '';
       // A key pasted (another, or the same again) releases the world drawn now: anything unconfirmed is asked first.
-      if (!(await this.askLeave())) return say(null);
+      if (onKey ? !(await this.worldFree()) : !(await this.askLeave())) return say(onKey ? 'The key was not used: changes in another world are still waiting there.' : null);
       const want = addressWorld ?? this.writer.current().world;
       if (want && isId(want) && meta.id !== want) {
         if (onKey) return say(`This key opens the world “${meta.name}”, not the one this map belongs to.`);
@@ -1464,6 +1491,7 @@ export class App {
     if (this.session) await this.ensureMine(new AbortController().signal);
     const reader = this.readerFor(id);
     if (this.world?.id === id && this.world.reader === reader) return this.world;
+    if (this.aside?.id === id && this.aside.reader === reader) return this.hold(this.aside);
     if (this.quiet?.id === id && this.quiet.reader === reader) return this.quiet.ws;
     const run = { id, reader, ws: this.readWorld(id, reader, () => undefined) };
     this.quiet = run;
@@ -1475,13 +1503,28 @@ export class App {
         this.release(ws.api);
         throw new ReadFailure('stopped', null, 'the page was left');
       }
-      if (this.world) this.release(this.world.api);
-      this.world = ws;
-      return ws;
+      return this.hold(ws);
     } finally {
       if (this.quiet === run) this.quiet = null;
     }
   }
+  /**
+   * A world read quietly takes the place of the one held, unless something is in hand there (sketch elements, a
+   * change that waits): that one is never let go without its question, and the other is kept beside it for this page.
+   */
+  private hold(ws: WorldState): WorldState {
+    const held = this.world;
+    if (held && held !== ws && held.id !== ws.id && held.board?.holdsOnLeave) {
+      if (this.aside && this.aside !== ws) this.release(this.aside.api);
+      this.aside = ws;
+      return ws;
+    }
+    if (this.aside === ws) this.aside = null;
+    if (held && held !== ws) this.release(held.api);
+    this.world = ws;
+    return ws;
+  }
+  private aside: WorldState | null = null;
   private quiet: { id: string; reader: Reader; ws: Promise<WorldState> } | null = null;
 
   /** One world read as this reader: its head, who reads, and for a writer its board. `say` is told of a wait. Throws the failure. */
@@ -1619,18 +1662,24 @@ export class App {
       else this.go(ws ? { ...HOME, world: ws.id, map: parent } : HOME);
     });
     if (isPhone()) {
-      this.page.append(h('section', { class: 'intro' }, h('p', {}, back), h('h1', {}, NEW_FROM_PICTURE), h('p', { class: 'note made-at-computer' }, MADE_AT_A_COMPUTER)));
+      this.page.append(h('section', { class: 'intro' }, h('p', {}, back), h('h1', {}, NEW_FROM_PICTURE), h('p', { class: 'note made-at-computer' }, LOOK_HERE_LINE)));
       return;
     }
     this.page.className = 'page full';
-    const f = dropFrame((picture, name) => {
+    const f = dropFrame(async (picture, file, more) => {
+      // Told apart from the maps that are here: two of one name are two cards nobody can tell from each other.
+      const here = await this.drafts.list();
+      if (gen !== this.gen) return;
+      const name = apart(file, here.ok ? here.value.map((s) => s.name) : []);
       const draft = newDraft({ name, picture, world: ws ? this.draftWorldOf(ws) : null, location: a.location && isId(a.location) ? a.location : null, parent });
       void this.drafts.create(draft, picture.blob).then((kept) => {
         if (gen !== this.gen) return;
+        // The first map here: the browser is asked to keep it when it runs short of room.
+        if (kept.ok && here.ok && !here.value.length) void navigator.storage?.persist?.().catch(() => false);
         this.writer.become({ ...HOME, draft: draft.id, measure: a.measure });
         this.shown = this.writer.state();
         this.teardown();
-        this.drawDraft(new DraftBoard(draft, picture.blob, this.drafts, kept.ok, kept.ok ? null : kept.words), ws, gen, true);
+        this.drawDraft(new DraftBoard(draft, picture.blob, this.drafts, kept.ok, kept.ok ? null : kept.words), ws, gen, true, more ? FIRST_PICTURE_LINE : null);
       });
     });
     this.leave.signal.addEventListener('abort', () => f.close(), { once: true });
@@ -1644,7 +1693,7 @@ export class App {
     const run = this.runs.get(id);
     if (run) {
       s.line('This map is still being saved. It opens once that has ended.');
-      await run;
+      await run.end;
       if (gen !== this.gen) return;
     }
     const world = this.savedMaps.get(id);
@@ -1656,7 +1705,7 @@ export class App {
     await this.written;
     const got = await this.drafts.read(id);
     if (gen !== this.gen) return;
-    if (!got.ok) return s.fail('Could not read this map from this computer.', () => void this.route());
+    if (!got.ok) return s.fail('Could not read this map in this browser.', () => void this.route());
     if (!got.value) return void (s.line(NOT_HERE_LINE, 'error'), s.box.append(home()));
     const { draft, picture } = got.value;
     if (draft.save?.done) return this.savedCopy(draft, s.box);
@@ -1685,12 +1734,12 @@ export class App {
   }
 
   /** The draft drawn as any map with a picture is, by the same view and the same tools, on a board of its own. */
-  private drawDraft(board: DraftBoard, from: WorldState | null, gen: number, arrives: boolean): void {
+  private drawDraft(board: DraftBoard, from: WorldState | null, gen: number, arrives: boolean, said: string | null = null): void {
     const { signal } = this.leave;
     const { id, width: w, height: hgt } = board.draft;
     let ws = from;
     this.page.className = 'page full';
-    refuseDrops(signal);
+    refuseDrops(signal, () => note(HAS_PICTURE_LINE));
     const reading = draftReading(board.draft);
     const url = heldUrl(id);
     const came = fromAddress(this.writer.state());
@@ -1731,7 +1780,7 @@ export class App {
       leaveFields();
       save.show();
     }, { class: 'save-map' });
-    const again = button(OPEN_AGAIN, () => void this.route(), { class: 'retry open-again' });
+    const again = button(OPEN_AGAIN, () => void this.reopen(), { class: 'retry open-again' });
     const panel = new BoardPanel({
       board,
       mapId: id,
@@ -1770,8 +1819,7 @@ export class App {
         });
       },
       wayIn: async (wid) => {
-        const held = this.world;
-        if (held && held.id !== wid && held.board?.holdsOnLeave && !(await this.askLeave())) throw new Error('Nothing was sent: changes in another world are still waiting there.');
+        if (this.world?.id !== wid && !(await this.worldFree())) throw new Error('Nothing was sent: changes in another world are still waiting there.');
         const at = await this.quietWorld(wid).catch((e) => {
           throw new Error(failureWords(asFailure(e), 'world'));
         });
@@ -1786,7 +1834,9 @@ export class App {
       },
       keyForm: (wid, done) => this.keyForm(wid, done),
       saved: (got) => this.draftSaved(board, got, gen),
-      openAgain: () => void this.route(),
+      openAgain: () => void this.reopen(),
+      worldsTried: () => (this.maker && this.maker.token === this.session?.token ? this.maker.maker.open : []),
+      letGo: () => this.letWorldGo(board, gen),
       show: (row) => {
         if (row.type === 'pin' && board.draft.sketches.some((k) => k.id === row.id)) return mv.selectSketch(row.id);
         const zone = row.type === 'marker' ? board.draft.markers.find((k) => k.id === row.id)?.zone : row.type === 'zone' ? row.id : null;
@@ -1800,16 +1850,25 @@ export class App {
       panel.typingName(true);
       panel.zones.leaveFields();
     };
+    /** One line over the map, until the next act. */
+    let noted: string | null = null;
+    const note = (text: string | null) => {
+      if (text === noted) return;
+      noted = text;
+      mv.setStatus({ progress: null, long: null, wait: null, failure: null, drawing: null, notes: text ? [text] : [], count: null });
+    };
     const cache = new GraphCache();
     let drawn: DraftBoard['draft'] | null = null;
     const draw = () => {
       if (gen !== this.gen) return;
       const d = board.draft;
       document.title = `${d.name} · OnlyWorlds mapper`;
-      const words = barWords(d);
+      const words = barWords(d, board.onlyInTab);
       if (where.textContent !== words) where.textContent = where.title = words;
-      press.disabled = !board.takesActs;
+      // Behind another tab too: its panel says so, and has the press that goes on.
+      press.disabled = board.over || board.running !== null;
       if (d !== drawn) {
+        if (drawn) note(null);
         drawn = d;
         mv.setName(d.name);
         mv.setScene(build({ slice: draftSlice(d, (el) => ws?.store.get(el)), reading, ground: null, rung: 'owner', complete: true, pictureSize: null, versionOf: (el) => ws?.store.version(el) ?? 0, keeper: 'owner' }, cache));
@@ -1827,7 +1886,7 @@ export class App {
       this.written = board.settled();
       // A save under way goes on without its page; the map opens again once it has ended.
       if (board.running) {
-        this.runs.set(id, board.ended().then(() => {
+        this.runs.set(id, { minted: this.world?.board?.client.minted ?? true, end: board.ended().then(() => {
           this.runs.delete(id);
           if (!board.over) return;
           const at = board.draft.world!.id;
@@ -1835,11 +1894,39 @@ export class App {
           // Lists of that world's maps read before it was there are read again.
           this.homeMaps.delete(at);
           if (this.world?.id === at) this.world.done.delete('maps');
-        }));
+        }) });
       }
     };
     draw();
-    if (board.draft.world && !from) void this.learnDraft(board, world, signal).then(() => gen === this.gen && (drawn = null, draw()));
+    note(said);
+    if (board.draft.world && !from) void this.learnDraft(board, world, signal).then(() => gen === this.gen && (drawn = null, draw(), save.refresh()));
+  }
+
+  /** The map read again as the browser has it now: asked first when something made here is not in the other tab. */
+  private async reopen(): Promise<void> {
+    const p = this.draftPage;
+    if (!p) return this.route();
+    const { board, panel } = p;
+    const typed = !!this.map?.typing() || panel.typingName() || panel.zones.typing();
+    const ask = reopenAsk({ drawing: board.drawing ? unsavedDrawingWords(board.drawing) : null, lost: board.lost, typed });
+    if (ask && !(await (this.asking ?? this.leaveDialog(ask, OPEN_AGAIN, () => this.letDraftGo())))) return;
+    return this.route();
+  }
+
+  /** The map let go of its world: the same drawing under ids of its own goes on here, and the tied one is gone from this browser. */
+  private async letWorldGo(board: DraftBoard, gen: number): Promise<void> {
+    await board.settled();
+    if (gen !== this.gen) return;
+    const next = freed(board.draft);
+    const kept = await this.drafts.create(next, board.picture);
+    if (gen !== this.gen) return;
+    // Not kept: the map goes on in this tab, and the browser still has the tied one.
+    if (kept.ok) await this.drafts.delete(board.draft.id);
+    if (gen !== this.gen) return;
+    this.writer.become({ ...HOME, draft: next.id });
+    this.shown = this.writer.state();
+    this.teardown();
+    this.drawDraft(new DraftBoard(next, board.picture, this.drafts, kept.ok, kept.ok ? null : kept.words), null, gen, false);
   }
 
   /** The worlds are asked for with a token of the sign-in: another sign-in has a maker of its own. */
@@ -1913,7 +2000,9 @@ export class App {
     await quiet(async () => {
       for (const [type, ids] of bodiesToRead(ws.store, id)) for (const part of chunks(ids)) ws.store.put(type, await ws.api.byIds(type, part));
     });
-    if (!here()) return;
+    // A question stands open (whether to leave), or Stay is still on its way back: the page turns once that is over.
+    while (here() && (this.asking || this.restoring)) await (this.asking ?? new Promise((r) => setTimeout(r, 20)));
+    if (!here() || this.draftPage?.left) return;
     const said = [got.words, got.notKept, got.theirs.length ? leftAsTheyAre(got.theirs.length, ws.meta.name) : null].filter((x): x is string => !!x);
     const view = this.map!;
     this.leaveBoard?.();
@@ -2379,8 +2468,9 @@ export class App {
         });
       });
       // Two ways to start one: a picture of the person's own, or the plan, which is this form.
-      box.append(isPhone() ? h('p', { class: 'note made-at-computer' }, MADE_AT_A_COMPUTER) : h('p', { class: 'new-map-picture-row' }, button(FROM_PICTURE, () => this.go({ ...HOME, world: ws.id, fresh: 'picture' }), { class: 'new-map-picture' }), ' ', h('span', { class: 'hint' }, FROM_PICTURE_HINT)));
+      if (!isPhone()) box.append(h('p', { class: 'new-map-picture-row' }, button(FROM_PICTURE, () => this.go({ ...HOME, world: ws.id, fresh: 'picture' }), { class: 'new-map-picture' }), ' ', h('span', { class: 'hint' }, FROM_PICTURE_HINT)));
       box.append(form);
+      if (isPhone()) box.append(h('p', { class: 'note made-at-computer' }, MADE_AT_A_COMPUTER));
       if (kept) {
         lockedLost();
         say(MAP_LOST_LINE);

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { addPin, addSketch, addZone, newDraft, setSketchType, summaryOf, type Draft } from './draft';
-import { barWords, changedWords, deleteHereAsk, draftLeaveWords, gaveUpWords, giveUpWords, leftAsTheyAre, nameOfFile, ofWorldWords, onItWords, standsWords, stepWords, willWriteWords } from './draft-words';
+import { STORE_WORDS } from '../net/drafts';
+import * as WORDS from './draft-words';
+import { barWords, changedWords, deleteHereAsk, draftLeaveWords, gaveUpWords, giveUpWords, LAST_CHANGE_LINE, leftAsTheyAre, letGoAsk, mayBeMade, nameOfFile, ofWorldWords, onItWords, reopenAsk, signInToSave, standsWords, stepWords, willWriteWords } from './draft-words';
 
 const world = { id: '0195e000-0000-7000-8000-000000000001', name: 'Sikelia', private: false };
 const ADA = '0195e000-0000-7000-8000-000000000003';
@@ -14,7 +16,7 @@ function full(): Draft {
   return addZone(d, 'line', [[1, 1], [9, 1]]).draft;
 }
 
-describe('the words of a map on this computer', () => {
+describe('the words of a map in this browser', () => {
   it('call a map as its file without the ending, and never by nothing', () => {
     expect(['Isle of Mist.png', 'Isle v2.final.webp', ' coast.JPEG ', 'no ending', '.png', '', 'A. Smith’s map'].map(nameOfFile)).toEqual(['Isle of Mist', 'Isle v2.final', 'coast', 'no ending', 'png', 'New map', 'A. Smith’s map']);
   });
@@ -40,28 +42,65 @@ describe('the words of a map on this computer', () => {
     const d = start();
     const sent = (type: string) => ({ x: { type, body: {} } });
     const save = (s: object, url: string | null = null): Draft => ({ ...d, save: { world: world.id, picture: { sent: true, url }, sent: s as never } });
-    expect(standsWords(d)).toBe('Nothing of this map is in Sikelia yet.');
-    expect(standsWords(save({}))).toMatch(/^Only the picture was sent/);
+    // What the page cannot know it does not deny: a note may be lost where the browser is full.
+    expect(standsWords(d)).toBe('Nothing of this map is known to be in Sikelia.');
+    expect(standsWords(save({}))).toBe('Not saved yet: only the picture is known to have been sent to Sikelia.');
     expect(standsWords(save(sent('zone')))).toMatch(/^Part of this map may be in Sikelia already/);
     const long = { ...save(sent('map')), world: { ...world, name: 'The Long Reach of the Quiet Sea, before the flood' } };
     expect(standsWords(long)).toMatch(/^Part of this map may be in the world already/);
     expect(giveUpWords(long)).toMatch(/its picture out of the world\./);
-    expect([barWords(d), barWords(save(sent('map')))]).toEqual(['Only on this computer', 'Half saved in Sikelia']);
+    expect([barWords(d), barWords(save({})), barWords(save(sent('map')))]).toEqual(['Only in this browser', 'Only in this browser', 'Half saved in Sikelia']);
+    // With no way in, neither press is there to be named.
+    expect(standsWords(save(sent('map')), false)).toBe('Part of this map may be in Sikelia already.');
+  });
+
+  it('say of a map the browser keeps nothing of that it is in this tab, and nowhere that it is kept', () => {
+    const d = start();
+    expect(barWords(d, true)).toBe('Only in this tab');
+    for (const s of [signInToSave(true), giveUpWords(d, true), gaveUpWords(d, null, true), letGoAsk(d, true)]) expect(s).not.toMatch(/this browser|stays in this b/);
+    for (const s of [signInToSave(false), giveUpWords(d), gaveUpWords(d, null), letGoAsk(d)]) expect(s).toMatch(/in this browser/);
+  });
+
+  it('promise nowhere that a map is kept on a computer', () => {
+    const said = [...Object.values(WORDS), ...Object.values(STORE_WORDS)].filter((w): w is string => typeof w === 'string');
+    expect(said.length).toBeGreaterThan(30);
+    expect(said.filter((w) => /this computer/i.test(w))).toEqual([]);
+  });
+
+  it('ask before the map is opened again only when something made here goes, and name it', () => {
+    expect(reopenAsk({ drawing: null, lost: [], typed: false })).toBeNull();
+    expect(reopenAsk({ drawing: null, lost: ['drawing The Fen'], typed: false })).toBe('The other tab does not have what you did here: drawing The Fen. Opening the map again drops it.');
+    expect(reopenAsk({ drawing: 'A.', lost: ['a', 'b', 'c', 'd', 'e'], typed: true })).toBe('A. The other tab does not have what you did here: a, b, c, 2 more and what you were typing. Opening the map again drops it.');
+    expect(reopenAsk({ drawing: null, lost: [], typed: true })).toBe('The other tab does not have what you did here: what you were typing. Opening the map again drops it.');
+  });
+
+  it('say before a world is let go what may stay there, and what the map loses', () => {
+    const d = full();
+    expect(letGoAsk(start())).toBe('Let go of Sikelia? The map stays in this browser, free for another world.');
+    expect(letGoAsk({ ...d, save: { world: world.id, picture: { sent: true, url: null }, sent: {} } })).toBe('Let go of Sikelia? What was sent of this map may still be in Sikelia, and it cannot be taken out from here. The element of that world on it becomes a sketch element. The map stays in this browser, free for another world.');
+    expect(letGoAsk({ ...d, world: { ...world, private: true } })).toMatch(/ on it becomes a sketch element, named by type alone\. /);
+  });
+
+  it('name a new world that may have been made under another name', () => {
+    expect([mayBeMade([]), mayBeMade(['Marshland']), mayBeMade(['A', 'B'])]).toEqual([null, 'A world called Marshland may have been made too.', 'Worlds called A and B may have been made too.']);
   });
 
   it('say what leaving loses, and nothing when it is all kept', () => {
     expect(draftLeaveWords({ drawing: null, kept: true, saving: false })).toBeNull();
-    expect(draftLeaveWords({ drawing: 'A.', kept: false, saving: true })).toBe('A. The map is still being saved. That goes on only while this tab is open. This map is not kept on this computer: it goes when you leave this page.');
+    expect(draftLeaveWords({ drawing: 'A.', kept: false, saving: true })).toBe('A. The map is still being saved. That goes on only while this tab is open. This map is only in this tab: it goes when you leave this page.');
+    // Behind another tab the map itself is kept, as that tab has it: only what was done here goes.
+    expect(draftLeaveWords({ drawing: null, kept: false, saving: false, behind: true })).toBe(LAST_CHANGE_LINE);
   });
 
   it('say when a map was changed, and what a delete here leaves', () => {
     const now = new Date(2026, 11, 23, 20, 0).getTime();
     expect([new Date(2026, 11, 23, 9, 5), new Date(2026, 11, 2, 23, 59), new Date(2025, 0, 1, 0, 0)].map((t) => changedWords(t.getTime(), now))).toEqual(['Changed today at 09:05', 'Changed 2 December at 23:59', 'Changed 1 January 2025 at 00:00']);
     const s = summaryOf(start());
-    expect(deleteHereAsk(s)).toBe('Delete “Coast” from this computer? It is in no world, so it cannot be brought back.');
+    expect(deleteHereAsk(s)).toBe('Delete “Coast” from this browser? It is in no world, so it cannot be brought back.');
     expect(deleteHereAsk({ ...s, halfSaved: true })).toMatch(/What was saved of it in Sikelia stays there/);
     expect(deleteHereAsk({ ...s, saved: true })).toBe('Delete this copy of “Coast”? The map in Sikelia stays.');
     expect([ofWorldWords(s), ofWorldWords({ ...s, world: null }), ofWorldWords({ ...s, world: { ...world, name: null as never, private: true } })]).toEqual(['For Sikelia', null, 'For a world of yours']);
     expect([ofWorldWords({ ...s, saved: true }), ofWorldWords({ ...s, saved: true, world: { ...world, name: null as never, private: true } })]).toEqual(['Saved in Sikelia.', 'Saved in a world of yours.']);
+    expect([ofWorldWords({ ...s, halfSaved: true }), ofWorldWords({ ...s, begun: true })]).toEqual(['Half saved in Sikelia. Open it to finish.', 'Not saved yet.']);
   });
 });

@@ -36,7 +36,7 @@ import type { XY } from '../core/outline';
 import type { Overlay } from '../view/outline-overlay';
 import { MOMENT_MS, stillHollow } from '../core/moment';
 import { MAP_NAME_LABEL, MAP_OF_LOCATION, MADE_AT_A_COMPUTER } from '../core/draft-words';
-import { clampDrop, clampMove, ELEMENTS_TOGGLE, endsSketchHold, namesSketch, offAskWords, SKETCH_NAME_LABEL, SKETCH_ROW_WORDS, NO_UNDO_LINE, STAYS_LINE, TAKE_OFF, TAKE_OFF_YES, TOUCH_GAP_PX, visibleMiddle, type Sketch } from '../core/board';
+import { clampDrop, clampMove, ELEMENTS_TOGGLE, endsSketchHold, namesSketch, offAskWords, SKETCH_NAME_LABEL, SKETCH_ROW_WORDS, NAME_MAX, NO_UNDO_LINE, STAYS_LINE, TAKE_OFF, TAKE_OFF_YES, TOUCH_GAP_PX, visibleMiddle, type Sketch } from '../core/board';
 
 /**
  * A board on this Map (a plan, for a writer): the view's side of it. The writes are the board's
@@ -1095,7 +1095,7 @@ export class MapView implements ModeHost {
     if (!this.board?.makeSketch || !this.camera) return;
     this.closeSketchAsk();
     this.boardActed();
-    const input = h('input', { id: 'sketch-name', type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-label': SKETCH_NAME_LABEL, placeholder: SKETCH_NAME_LABEL });
+    const input = h('input', { id: 'sketch-name', type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-label': SKETCH_NAME_LABEL, placeholder: SKETCH_NAME_LABEL, maxlength: String(NAME_MAX) });
     const box = h('div', { class: 'sketch-ask' }, input);
     const [px, py] = toScreen(this.camera, this.view, x, y);
     box.style.left = `${Math.max(4, Math.min(this.view.w - 220, px + 10))}px`;

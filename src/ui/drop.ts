@@ -15,18 +15,21 @@ export interface DropFrame {
 /** Whether what is dragged over the page, or pasted, holds a file. */
 const hasFile = (t: DataTransfer | null): boolean => !!t && [...t.types].includes('Files');
 
-/** A file let fall on a page that takes none: the browser would open it in the page's place. */
-export function refuseDrops(signal: AbortSignal): void {
+/** A file let fall on a page that takes none: the browser would open it in the page's place. `onDrop`: it was let fall. */
+export function refuseDrops(signal: AbortSignal, onDrop: () => void): void {
   for (const type of ['dragover', 'drop'] as const) {
     window.addEventListener(type, (e) => {
       if (!hasFile(e.dataTransfer)) return;
       e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+      // (Refused by its cursor, it would never be told of: the page answers it in words.)
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      if (type === 'drop') onDrop();
     }, { signal });
   }
 }
 
-export function dropFrame(onReady: (picture: ReadyPicture, name: string) => void, ready: (file: Blob) => Promise<ReadyPicture> = readyPicture): DropFrame {
+/** `more`: there were other pictures beside it, which are not used. */
+export function dropFrame(onReady: (picture: ReadyPicture, name: string, more: boolean) => void, ready: (file: Blob) => Promise<ReadyPicture> = readyPicture): DropFrame {
   const input = h('input', { type: 'file', class: 'drop-file', accept: 'image/png,image/jpeg,image/webp,image/avif', tabindex: '-1', 'aria-hidden': 'true' });
   const why = h('span', { class: 'drop-why', role: 'alert' });
   const words = h('span', { class: 'drop-words' });
@@ -46,7 +49,7 @@ export function dropFrame(onReady: (picture: ReadyPicture, name: string) => void
     frame.classList.remove('working');
     frame.removeAttribute('aria-busy');
   };
-  const take = async (file: File | null | undefined) => {
+  const take = async (file: File | null | undefined, more = false) => {
     const mine = ++turn;
     if (!file) return say(NO_FILE_LINE);
     why.textContent = '';
@@ -56,7 +59,7 @@ export function dropFrame(onReady: (picture: ReadyPicture, name: string) => void
     frame.setAttribute('aria-busy', 'true');
     try {
       const picture = await ready(file);
-      if (mine === turn && !signal.aborted) onReady(picture, nameOfFile(file.name));
+      if (mine === turn && !signal.aborted) onReady(picture, nameOfFile(file.name), more);
     } catch (e) {
       if (mine !== turn || signal.aborted) return;
       if (!(e instanceof PictureRefused)) console.error(e);
@@ -89,7 +92,7 @@ export function dropFrame(onReady: (picture: ReadyPicture, name: string) => void
     light(0);
     if (!hasFile(e.dataTransfer)) return;
     e.preventDefault();
-    void take(e.dataTransfer?.files[0]);
+    void take(e.dataTransfer?.files[0], (e.dataTransfer?.files.length ?? 0) > 1);
   }, { signal });
   window.addEventListener('paste', (e) => {
     // Text pasted is nobody's picture, and nothing here takes text.

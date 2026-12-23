@@ -18,10 +18,11 @@ import { applied, difference, isEmpty } from '../core/outline-diff';
 import { whole } from '../core/rows';
 import type { Row } from '../core/types';
 import { NO_ZONE_NAME, zoneUndoWords, type ZoneWhat } from '../core/zone-words';
-import type { DraftStore } from '../net/drafts';
+import { LAST_CHANGE_LINE } from '../core/draft-words';
+import { STORE_WORDS, type DraftStore } from '../net/drafts';
 import type { OpenDrawing } from './board';
 import type { PanelBoard, ZoneSide } from './panel-board';
-import { giveUpSave, saveDraft, type GaveUp, type Saved, type SaveOptions, type Stopped } from './save-draft';
+import { giveUpSave, saveDraft, SAVED_ELSEWHERE_LINE, type GaveUp, type Saved, type SaveOptions, type Stopped } from './save-draft';
 
 /** An act on the undo or the redo list: the draft on its other side, and what the press says. */
 interface Turn {
@@ -50,6 +51,8 @@ export class DraftBoard implements PanelBoard {
   private readonly listeners = new Set<() => void>();
   /** Names of placed elements read here and never kept (a private world's). */
   private names = new Map<string, string>();
+  /** What was done here and is not written down yet, in words, the oldest first. */
+  private unwritten: string[] = [];
   private writes: Promise<void> = Promise.resolve();
   private waiting = 0;
   readonly zones: ZoneSide;
@@ -103,13 +106,23 @@ export class DraftBoard implements PanelBoard {
   }
 
   get status(): string | null {
-    return this.notKept;
+    return this.behind && this.lost.length ? `${this.notKept} ${LAST_CHANGE_LINE}` : this.notKept;
+  }
+  /** Behind another tab: what was done here that it does not have. Empty while this tab can still write. */
+  get lost(): readonly string[] {
+    return this.behind ? this.unwritten : [];
+  }
+  /** The browser does not have the map as it stands: it is in this tab alone. */
+  get onlyInTab(): boolean {
+    return this.notKept !== null && !this.behind;
   }
   get statusRetry(): boolean {
     return !!this.notKept && !this.behind;
   }
   /** Try again: the map as it is now is offered to the computer once more. */
   retry(): void {
+    // While a save runs the note it keeps is the runner's: nothing here writes over it.
+    if (!this.takesActs) return;
     this.keep();
     this.changed();
   }
@@ -121,6 +134,7 @@ export class DraftBoard implements PanelBoard {
     this.past.push({ draft: this.#now, said });
     if (this.past.length > UNDO_MAX) this.past.shift();
     this.future = [];
+    this.unwritten.push(said('Redo').replace(/^Redo /, ''));
     this.set(next);
     return true;
   }
@@ -136,9 +150,13 @@ export class DraftBoard implements PanelBoard {
     this.waiting++;
     this.writes = this.writes.then(async () => {
       if (this.waiting > 1) return void this.waiting--;
+      const n = this.unwritten.length;
       const got = this.kept ? await this.store.put(this.#now) : await this.store.create(this.#now, this.picture);
       this.waiting--;
-      if (got.ok) this.kept = true;
+      if (got.ok) {
+        this.kept = true;
+        this.unwritten.splice(0, n);
+      }
       else if (got.why === 'elsewhere') this.behind = true;
       const words = got.ok ? null : got.words;
       if (words === this.notKept && !this.behind) return;
@@ -175,6 +193,7 @@ export class DraftBoard implements PanelBoard {
     const next = undoTo(this.#now, t.draft);
     if (next !== this.#now) {
       to.push({ draft: this.#now, said: t.said });
+      this.unwritten.push(from === this.past ? `taking back ${t.said('Redo').replace(/^Redo /, '')}` : t.said('Redo').replace(/^Redo /, ''));
       this.set(next);
       return true;
     }
@@ -412,6 +431,11 @@ export class DraftBoard implements PanelBoard {
         // The answer's draft, never the one that was sent: it knows what has reached the world.
         this.#now = withNames(got.draft, this.names);
         this.notKept = got.notKept;
+        // Stopped on another tab's mark: this one is behind it from here on.
+        if (!got.ok && got.why === 'elsewhere' && (got.words === STORE_WORDS.elsewhere || got.words === SAVED_ELSEWHERE_LINE)) {
+          this.behind = true;
+          this.notKept = got.words;
+        }
       }
       return got;
     } finally {

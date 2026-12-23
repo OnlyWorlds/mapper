@@ -39,7 +39,9 @@
 //     `?world=` by its owner or a member;
 //   - POST /account/worlds makes a world the account owns, `{name, pin?, key_name?}`: 201 with its row and its one write
 //     key, shown once; an account with no PIN must send one of 4 digits, which becomes its PIN (left out: 422
-//     naming `pin`); with one, a PIN sent is checked first (wrong: 401 naming `pin`, nothing made). Sent twice, it makes two;
+//     naming `pin`); with one, a PIN sent is checked first (wrong: 401 naming `pin`, nothing made). Sent twice it makes two,
+//     but under one Idempotency-Key one: the second answer is the same world without its key, and other bytes
+//     are 409 `idempotency_error`;
 //   - POST /account/worlds/{id}/keys mints a world key (owner: the owner's key; member: a person's key
 //     at their role), never replayed: a second mint under the same Idempotency-Key makes a second key;
 //     a member's write key while their account has no PIN is 409 `pin_required`; `keep` and `bound`
@@ -375,17 +377,26 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       const body = JSON.parse(req.body ?? '{}');
       const name = typeof body.name === 'string' ? body.name.trim() : '';
       if (!name || name.length > 255) return json(422, envelope('invalid_request', 'name must be 1 to 255 characters.', { param: 'name' }));
+      const ikey = req.headers['idempotency-key'];
+      const slot = ikey ? `${t.account}|worlds|${ikey}` : null;
       const a = accOf(t.account);
       const pin = body.pin === undefined || body.pin === null ? null : String(body.pin);
       if (!a.pin && (!pin || !/^[1-9]\d{3}$/.test(pin))) return json(422, envelope('invalid_request', 'This account has no PIN yet: send one, 1000 to 9999.', { param: 'pin' }));
       if (a.pin && pin && pin !== a.pin) return json(401, envelope('invalid_credentials', 'Incorrect PIN.', { param: 'pin' }));
+      if (slot && idem.has(slot)) {
+        const had = idem.get(slot);
+        if (had.bytes !== req.body) return json(409, envelope('idempotency_error', 'This Idempotency-Key was used with another body.'));
+        return json(201, had.row, { 'idempotent-replay': 'true' });
+      }
       if (!a.pin) a.pin = pin;
       const id = crypto.randomUUID();
       const rows = new Map(TYPES.map((ty) => [ty, new Map()]));
       W.set(id, { id, name, pin: a.pin, proposals: false, public: false, owner: t.account, members: {}, rows, tomb: new Map(), tombBy: new Map(), seq: 100, linkBar: 5000, ticketsPerDay: 200, imageRoom: 1024 ** 3 });
       const key = `ow_w_made${id.replaceAll('-', '')}`;
       keys[key] = { world: id, scope: 'write', kind: 'owner', role: 'owner', account: t.account, membership: null };
-      return json(201, { id, name, role: 'owner', public_read: false, keys: [{ name: body.key_name ?? '', last4: key.slice(-4), scope: 'WRITE', revoked: false, ended: false }], key });
+      const row = { id, name, role: 'owner', public_read: false, keys: [{ name: body.key_name ?? '', last4: key.slice(-4), scope: 'WRITE', revoked: false, ended: false }] };
+      if (slot) idem.set(slot, { bytes: req.body, row });
+      return json(201, { ...row, key });
     }
     if (parts[0] === 'account' && parts[1] === 'worlds' && !parts[2]) {
       const rows = [];

@@ -379,10 +379,11 @@ export function droppedWords(n: number, why: 'signed-out' | 'ended'): string {
 }
 
 /** What leaving would do, as the board stands: one sentence per kind of change still unconfirmed. */
-export function leaveWords(p: { inFlight: boolean; forPin: number; queued: number; unsettled: number; sketches?: number; cut?: number; drawing?: { shape: Shape; what: 'drawing' | 'outline' } | null }, act: 'leave' | 'sign out' = 'leave'): string {
+export function leaveWords(p: { inFlight: boolean; forPin: number; queued: number; unsettled: number; sketches?: number; cut?: number; saving?: number; drawing?: { shape: Shape; what: 'drawing' | 'outline' } | null }, act: 'leave' | 'sign out' = 'leave'): string {
   const some = (n: number) => (n === 1 ? 'A change' : `${n} changes`);
   const out: string[] = [];
   if (p.drawing) out.push(unsavedDrawingWords(p.drawing, act));
+  if (p.saving && act === 'sign out') out.push('A map is still being saved: only part of it is saved if you sign out now.');
   if (p.sketches) out.push(sketchesLeaveWords(p.sketches, act));
   // Sign out says only what it drops: a write in flight finishes on its own and is not its to say.
   if (p.inFlight && act === 'leave') out.push('A change is still saving: it finishes on its own.');
@@ -527,6 +528,8 @@ export interface Sketch {
   y: number;
 }
 
+/** The longest name an element takes on the server. */
+export const NAME_MAX = 255;
 export const NEW_SKETCH = 'New sketch element';
 export const DELETE_SKETCH = 'Delete sketch element';
 export const MAKE_ELEMENT = 'Make it an element';

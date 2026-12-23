@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { playedIdb } from '../../walk/idb.mjs';
 import { keelFetch, playedKeel } from '../../walk/keel.mjs';
-import { newDraft, type Draft } from '../core/draft';
+import { addSketch, newDraft, summaryOf, type Draft } from '../core/draft';
+import { LAST_CHANGE_LINE } from '../core/draft-words';
 import { readOutline } from '../core/outline';
 import { movePoint, removePoint } from '../core/outline';
 import { ReadQueue } from '../net/api';
-import { DraftStore } from '../net/drafts';
+import { DraftStore, STORE_WORDS } from '../net/drafts';
 import { WriteClient } from '../net/write';
 import { DraftBoard } from './draft-board';
 import type { Stopped } from './save-draft';
@@ -15,6 +16,12 @@ const ADA = '0195e000-0000-7000-8000-000000000003';
 const KEY = 'ow_w_owner000000000000000000000000';
 const PICTURE = new Blob([new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 1, 2, 3])], { type: 'image/webp' });
 const el = { id: ADA, type: 'character', name: 'Ada' };
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const until = async (is: () => boolean) => {
+  for (let i = 0; i < 200 && !is(); i++) await sleep(5);
+  expect(is()).toBe(true);
+};
 
 async function setup({ world = { id: W, name: 'Sikelia', private: false } as { id: string; name: string; private: boolean } | null, full = false } = {}) {
   const idb = playedIdb();
@@ -31,6 +38,12 @@ async function setup({ world = { id: W, name: 'Sikelia', private: false } as { i
     return a.ok ? a.value?.draft ?? null : null;
   };
   return { idb, store, board, keel, client, kept };
+}
+/** Another tab opens the map and changes it. */
+async function theirs(idb: ReturnType<typeof playedIdb>, id: string, change: (d: Draft) => Draft = (d) => ({ ...d, name: 'Theirs' })) {
+  const other = new DraftStore(() => idb);
+  const got = await other.read(id);
+  expect((await other.put(change((got as { value: { draft: Draft } }).value.draft))).ok).toBe(true);
 }
 const drawing = (d: Draft) => JSON.stringify([d.name, d.pins, d.sketches, d.zones, d.markers, d.location, d.parent]);
 const points = (pts: [number, number][], zone: string, map: string) => ({ zone, map, shape: 'polygon' as const, word: 'polygon', points: pts.map(([x, y], i) => ({ id: `new-${i}`, x, y, order: null, row: null })) });
@@ -130,16 +143,62 @@ describe('a draft’s board', () => {
     expect(board.status).toMatch(/another tab/);
   });
 
+  it('behind another tab, says that what was done here is not kept, and what it was', async () => {
+    const { board, idb } = await setup();
+    board.addSketch('', 'Inn', 1, 1);
+    await board.settled();
+    await theirs(idb, board.draft.id);
+    board.addSketch('', 'Mill', 9, 9);
+    board.undoLast();
+    await board.settled();
+    expect(board.behind).toBe(true);
+    // Not what was written down before the other tab's change.
+    expect(board.lost).toEqual(['placing Mill', 'taking back placing Mill']);
+    expect(board.status).toBe(`${STORE_WORDS.elsewhere} ${LAST_CHANGE_LINE}`);
+  });
+
+  it('behind another tab with nothing done here, says nothing of a change', async () => {
+    const { board, idb } = await setup({ world: null });
+    await theirs(idb, board.draft.id);
+    board.chooseWorld({ id: W, name: 'Sikelia', private: false });
+    await board.settled();
+    expect([board.behind, board.lost, board.status, board.onlyInTab]).toEqual([true, [], STORE_WORDS.elsewhere, false]);
+  });
+
+  it('knows whether the map is in this tab alone', async () => {
+    const { board, idb } = await setup();
+    expect(board.onlyInTab).toBe(false);
+    idb.full = true;
+    board.rename('Shore');
+    await board.settled();
+    expect(board.onlyInTab).toBe(true);
+    idb.full = false;
+    board.retry();
+    await board.settled();
+    expect(board.onlyInTab).toBe(false);
+    expect((await setup({ full: true })).board.onlyInTab).toBe(true);
+  });
+
+  it('writes several acts in a row once, as the last left the map', async () => {
+    const { store, board, kept } = await setup();
+    let puts = 0;
+    const put = store.put.bind(store);
+    store.put = (d) => (puts++, put(d));
+    for (const n of ['a', 'b', 'c', 'd']) board.rename(n);
+    await board.settled();
+    expect([puts, (await kept())?.name]).toEqual([1, 'd']);
+  });
+
   it('keeps no name of a private world, and takes one read again without calling the map changed', async () => {
     const { board, kept } = await setup({ world: { id: W, name: 'Sikelia', private: true } });
     board.place('', el, 1, 1);
     await board.settled();
-    const again = (await kept())!;
+    const again = { ...(await kept())!, changed: 5 };
     expect(JSON.stringify(again)).not.toMatch(/Ada|Sikelia/);
     const b = new DraftBoard(again, PICTURE, new DraftStore(() => playedIdb()), true);
     b.named(new Map([[ADA, 'Ada']]));
     b.learnWorld({ id: W, name: 'Sikelia', private: true });
-    expect([b.draft.pins[0].element.name, b.draft.world?.name, b.draft.changed, b.undoSaid]).toEqual(['Ada', 'Sikelia', again.changed, null]);
+    expect([b.draft.pins[0].element.name, b.draft.world?.name, b.draft.changed, b.undoSaid]).toEqual(['Ada', 'Sikelia', 5, null]);
   });
 });
 
@@ -248,10 +307,136 @@ describe('its save', () => {
   });
 
   it('waits for the last act to be written down before it starts', async () => {
-    const { board, client } = await setup();
+    const { board, client, store, keel } = await setup();
+    let go!: () => void;
+    const held = new Promise<void>((r) => (go = r));
+    const put = store.put.bind(store);
+    const wrote: boolean[] = [];
+    store.put = async (d) => {
+      wrote.push(d.save !== null);
+      if (wrote.length === 1) await held;
+      return put(d);
+    };
     board.place('', el, 100, 100);
     expect(board.writing).toBe(true);
-    expect((await board.save({ client }))?.ok).toBe(true);
+    const run = board.save({ client });
+    await sleep(30);
+    // The act's own write is still on its way: none of the save's own, and nothing sent.
+    expect([wrote, keel.log.length]).toEqual([[false], 0]);
+    go();
+    expect((await run)?.ok).toBe(true);
     expect(board.writing).toBe(false);
+  });
+
+  it('stopped where the computer keeps nothing, says so from there on', async () => {
+    const { board, client, keel, idb } = await setup();
+    idb.full = true;
+    keel.fault({ on: (r) => r.m === 'POST' && r.path === '/bulk/', then: 'lose' });
+    expect(await board.save({ client, unkept: true })).toMatchObject({ ok: false, why: 'lost' });
+    expect([board.status, board.onlyInTab]).toEqual([STORE_WORDS.full, true]);
+  });
+
+  it('its note on the computer is its own: nothing writes over it while it runs', async () => {
+    const { board, client, kept, store } = await setup({ world: { id: W, name: 'Sikelia', private: false } });
+    board.addSketch('', 'Mill', 9, 9);
+    board.typeRest('location');
+    await board.settled();
+    const notes: unknown[] = [];
+    const up = client.upload.bind(client);
+    client.upload = async (...a: Parameters<typeof up>) => {
+      const was = board.draft;
+      let puts = 0;
+      const put = store.put;
+      store.put = (d) => (puts++, put.call(store, d));
+      board.learnWorld({ id: W, name: 'Renamed', private: false });
+      board.retry();
+      await board.settled();
+      store.put = put;
+      notes.push(puts, board.draft === was, (await kept())?.save?.picture.sent);
+      return up(...a);
+    };
+    expect((await board.save({ client }))?.ok).toBe(true);
+    expect(notes).toEqual([0, true, true]);
+  });
+
+  it('nor while it is given up, a kind offered for the rest included', async () => {
+    const { board, client, keel } = await setup();
+    keel.fault({ on: (r) => r.m === 'GET' && r.path === '/pin/', then: 'drop' });
+    await board.save({ client });
+    board.addSketch('', 'Mill', 9, 9);
+    const was = board.draft;
+    const seen: boolean[] = [];
+    const got = await board.giveUp({ client, onStep: () => (board.typeRest('location'), seen.push(board.draft === was)) });
+    expect([got?.ok, seen.length > 0, seen.every(Boolean), board.draft.sketches[0].type]).toEqual([true, true, true, null]);
+  });
+
+  /** A save whose picture is held up, as when its page was left; what another tab adds meanwhile; then the rest of it. */
+  async function meanwhile(look: (s: DraftStore, id: string) => Promise<unknown>) {
+    const { idb, store, board, keel, client, kept } = await setup();
+    let go!: () => void;
+    const held = new Promise<void>((r) => (go = r));
+    const up = client.upload.bind(client);
+    client.upload = async (...a: Parameters<typeof up>) => (await held, up(...a));
+    const run = board.save({ client });
+    await until(() => keel.log.some((r) => r.path === '/media/ticket'));
+    await sleep(20);
+    await theirs(idb, board.draft.id, (d) => addSketch(d, 'Two', 9, 9).draft);
+    await look(store, board.draft.id);
+    go();
+    return { end: await run, board, kept: await kept() };
+  }
+
+  it('never writes over what another tab added meanwhile, though the home has shown the map since', async () => {
+    const { end, board, kept } = await meanwhile(async (s, id) => (await s.list(), await s.read(id, true)));
+    expect(end).toMatchObject({ ok: false, why: 'elsewhere' });
+    expect(kept?.sketches.map((s) => s.name)).toEqual(['Two']);
+    // And its tab is behind from there on: no press after it is silent.
+    expect([board.behind, board.takesActs, board.status]).toEqual([true, false, STORE_WORDS.elsewhere]);
+  });
+
+  it('a map only looked at can be deleted from the list, and not written over', async () => {
+    const { idb, board } = await setup();
+    const home = new DraftStore(() => idb);
+    const got = await home.read(board.draft.id, true);
+    const d = (got as { value: { draft: Draft } }).value.draft;
+    expect(await home.put(d)).toMatchObject({ ok: false, why: 'elsewhere' });
+    expect(await home.delete(d.id, true)).toMatchObject({ ok: false, why: 'elsewhere' });
+    expect((await home.delete(d.id)).ok).toBe(true);
+  });
+
+  it('is told as half there only when a row of the map may be in the world', async () => {
+    const said = async (fault: Record<string, unknown>, change: (d: Draft) => Draft = (d) => d) => {
+      const s = await setup();
+      const b = new DraftBoard(change(s.board.draft), PICTURE, s.store, true);
+      if (fault.on) s.keel.fault(fault as never);
+      const r = await b.save({ client: s.client });
+      const { halfSaved, begun } = summaryOf(b.draft);
+      const here = summaryOf((await s.kept())!);
+      expect([here.halfSaved, here.begun]).toEqual([halfSaved, begun]);
+      return [(r as Stopped).why, halfSaved, begun, s.keel.rows(W, 'map').length];
+    };
+    const on = (path: string) => (r: { m: string; path: string }) => r.m === 'POST' && r.path === path;
+    expect(await said({ on: on('/v1/upload'), then: 'drop' })).toEqual([expect.any(String), false, true, 0]);
+    // A batch refused whole wrote nothing.
+    expect(await said({}, (d) => ({ ...d, location: '0195e000-0000-7000-8000-0000000000aa' }))).toEqual(['row', false, true, 0]);
+    expect(await said({ on: on('/bulk/'), then: { status: 403, headers: {}, body: '{"error":{"type":"x","code":"storage_full","message":"Full."}}' } })).toEqual([expect.any(String), false, true, 0]);
+    // One with no answer may have.
+    expect(await said({ on: on('/bulk/'), then: 'drop' })).toEqual(['lost', true, false, 0]);
+    expect(await said({ on: on('/bulk/'), then: 'lose' })).toEqual(['lost', true, false, 1]);
+  });
+
+  it('a batch refused after one that had no answer still counts as perhaps there', async () => {
+    const { board, client, keel } = await setup();
+    const bulk = (r: { m: string; path: string }) => r.m === 'POST' && r.path === '/bulk/';
+    keel.fault({ on: bulk, then: 'late' });
+    await board.save({ client });
+    const sent = Object.keys(board.draft.save!.sent);
+    keel.fault({ on: bulk, then: { status: 403, headers: {}, body: '{"error":{"type":"x","code":"storage_full","message":"Full."}}' } as never });
+    await board.save({ client });
+    expect(Object.keys(board.draft.save!.sent)).toEqual(sent);
+    expect(summaryOf(board.draft).halfSaved).toBe(true);
+    keel.land();
+    expect((await board.save({ client }))?.ok).toBe(true);
+    expect(keel.rows(W, 'map')).toHaveLength(1);
   });
 });

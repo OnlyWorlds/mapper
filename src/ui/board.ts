@@ -6,7 +6,7 @@
 // page's queue; an element already on this map says "On this map" and its press selects its Pin.
 import { ELEMENT_TYPES } from '@onlyworlds/sdk';
 import {
-  clampDrop, swapWords, DELETE_SKETCH, EMPTY_BOARD_LINE, EMPTY_BOARD_TOUCH_LINE, LINK_TO, MAKE_ELEMENT, MAKE_RELATION, NEW_SKETCH, NO_NAME, ON_THIS_MAP, PINS_WAIT_LINE, PLACE_IT, placeSpot, placeWords, SAVED_WORD, SAVES_LINE, SKETCH_NOTE, SWAP, type Sketch,
+  clampDrop, swapWords, DELETE_SKETCH, EMPTY_BOARD_LINE, EMPTY_BOARD_TOUCH_LINE, LINK_TO, MAKE_ELEMENT, MAKE_RELATION, NAME_MAX, NEW_SKETCH, NO_NAME, ON_THIS_MAP, PINS_WAIT_LINE, PLACE_IT, placeSpot, placeWords, SAVED_WORD, SAVES_LINE, SKETCH_NOTE, SWAP, type Sketch,
 } from '../core/board';
 import { linkTargets, offerSheet, PROPOSED_WORDS, relationName, type End, type Offer } from '../core/link';
 import { str } from '../core/rows';
@@ -369,7 +369,7 @@ export class BoardPanel implements BoardHooks {
   private draftCard: { id: string; el: HTMLElement; name: HTMLInputElement; was: string } | null = null;
   private draftSketchCard(k: Sketch): HTMLElement {
     if (this.draftCard?.id !== k.id) {
-      const name = h('input', { type: 'text', id: 'sketch-rename', class: 'sketch-rename', autocomplete: 'off', spellcheck: 'false', 'data-keep': 'sketch-rename' });
+      const name = h('input', { type: 'text', id: 'sketch-rename', class: 'sketch-rename', maxlength: String(NAME_MAX), autocomplete: 'off', spellcheck: 'false', 'data-keep': 'sketch-rename' });
       const card = { id: k.id, name, was: k.name, el: h('div', { class: 'block sketch-card' }) };
       const leave = () => {
         const n = name.value.trim();

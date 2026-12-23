@@ -1,7 +1,9 @@
 // A new world for a map, made on the sign-in's account: once, however often Save is pressed. A create
-// whose answer was lost may have made it, so before another is sent the account's list is read again, and a
-// world of that name that was not there before the first try is the one. The answer's own write key is let
-// go unread: the map is saved on a key bound to the sign-in, as in every other world (work/mint.ts).
+// whose answer was lost may have made it, and may still be on its way. So the account's list is read again,
+// and a world of that name that was not there before the first try is the one; and when there is none yet, the
+// very same create is sent once more, under the key of the first: the server makes one world of the two. The
+// answer's own write key is let go unread: the map is saved on a key bound to the sign-in, as in every other
+// world (work/mint.ts).
 import { OwApiError, OwV2Client, type OwAccountWorld } from '@onlyworlds/sdk';
 import { FIRST_PIN_LINE, WORLD_LOST_LINE } from '../core/draft-words';
 import { BASE_URL } from '../net/api';
@@ -17,44 +19,67 @@ export interface NewWorldOptions {
 }
 
 export type NewWorld =
-  | { world: OwAccountWorld }
+  /** `pin`: the one an account's first world was made with, which is the account's from then on. */
+  | { world: OwAccountWorld; pin: string | null }
   /** The account has no PIN and its first world needs one, or the one sent was refused. */
   | { pin: string | null }
   | { words: string };
 
+/** One create, and what was there before it: sent again it is the same one. In this page's memory only. */
+interface Try {
+  key: string;
+  pin: string | null;
+  before: ReadonlySet<string>;
+}
+
 export class WorldMaker {
-  /** The worlds there were before the first try of each name whose answer was lost. */
-  private readonly tried = new Map<string, Set<string>>();
+  /** The creates whose answer was lost, by the world's name. */
+  private readonly tried = new Map<string, Try>();
 
   constructor(private readonly o: NewWorldOptions) {}
 
+  /** Names of worlds that may have been made: their create went out, and no answer came. */
+  get open(): string[] {
+    return [...this.tried.keys()];
+  }
+
   async make(name: string, pin: string | null): Promise<NewWorld> {
-    if (pin !== null && !/^[1-9]\d{3}$/.test(pin)) return { pin: FIRST_PIN_LINE };
-    let before: Set<string>;
+    const was = this.tried.get(name);
+    let now: OwAccountWorld[];
     try {
-      const now = await this.o.list();
-      const known = this.tried.get(name);
-      const made = known && now.find((w) => w.role === 'owner' && w.name === name && !known.has(w.id));
-      if (made) return this.done(name, made);
-      before = known ?? new Set(now.map((w) => w.id));
+      now = await this.o.list();
     } catch {
       return { words: 'Could not read your worlds, so no world was made. Check your connection and try again.' };
     }
-    const client = new OwV2Client({ apiKey: this.o.token, baseUrl: this.o.baseUrl ?? BASE_URL, fetch: writeFetch({ timeoutMs: this.o.timeoutMs, fetch: this.o.fetch }), client: 'mapper' });
+    const made = was && now.find((w) => w.role === 'owner' && w.name === name && !was.before.has(w.id));
+    if (made) return this.done(name, made, was.pin);
+    if (!was && pin !== null && !/^[1-9]\d{3}$/.test(pin)) return { pin: FIRST_PIN_LINE };
+    const t: Try = was ?? { key: crypto.randomUUID(), pin, before: new Set(now.map((w) => w.id)) };
+    const send = writeFetch({ timeoutMs: this.o.timeoutMs, fetch: this.o.fetch });
+    const keyed: typeof fetch = (input, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set('Idempotency-Key', t.key);
+      return send(input, { ...init, headers });
+    };
+    const client = new OwV2Client({ apiKey: this.o.token, baseUrl: this.o.baseUrl ?? BASE_URL, fetch: keyed, client: 'mapper' });
     try {
-      const { id, name: n, role, public_read } = await client.createAccountWorld({ name, ...(pin === null ? {} : { pin }) });
-      return this.done(name, { id, name: n, role, public_read });
+      const { id, name: n, role, public_read } = await client.createAccountWorld({ name, ...(t.pin === null ? {} : { pin: t.pin }) });
+      return this.done(name, { id, name: n, role, public_read }, t.pin);
     } catch (e) {
-      if (e instanceof OwApiError && e.param === 'pin') return { pin: e.status === 422 && pin === null ? null : 'OnlyWorlds did not take that PIN. Type it again.' };
-      if (e instanceof OwApiError && e.status === 401) return { words: 'Your sign-in ended. Sign in again, then press Save.' };
-      if (e instanceof OwApiError && e.status < 500) return { words: `OnlyWorlds did not make the world: ${e.message}` };
-      this.tried.set(name, before);
+      // Refused, so nothing was made; but for the one that says the first is still being carried out.
+      if (e instanceof OwApiError && e.status < 500 && e.code !== 'idempotency_in_flight') {
+        this.tried.delete(name);
+        if (e.param === 'pin') return { pin: e.status === 422 && t.pin === null ? null : 'OnlyWorlds did not take that PIN. Type it again.' };
+        if (e.status === 401) return { words: 'Your sign-in ended. Sign in again, then press Save.' };
+        return { words: `OnlyWorlds did not make the world: ${e.message}` };
+      }
+      this.tried.set(name, t);
       return { words: WORLD_LOST_LINE };
     }
   }
 
-  private done(name: string, world: OwAccountWorld): NewWorld {
+  private done(name: string, world: OwAccountWorld, pin: string | null): NewWorld {
     this.tried.delete(name);
-    return { world };
+    return { world, pin };
   }
 }

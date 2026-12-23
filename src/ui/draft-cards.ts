@@ -2,7 +2,7 @@
 // a small copy of its picture, its name, when it was last changed, its world; Open, and Delete after one
 // question. Read from the browser's store alone: no request is made for it.
 import type { DraftSummary } from '../core/draft';
-import { changedWords, DELETE_COPY, DELETE_HERE, deleteHereAsk, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_LISTED_LINE, ofWorldWords, ON_THIS_COMPUTER, OPEN_THERE } from '../core/draft-words';
+import { changedWords, DELETE_COPY, DELETE_HERE, deleteHereAsk, LOOK_HERE_LINE, NEW_FROM_PICTURE, NOT_LISTED_LINE, ofWorldWords, IN_THIS_BROWSER, OPEN_THERE } from '../core/draft-words';
 import { DRAFT_DB, type DraftStore } from '../net/drafts';
 import { button, clear, h, isPhone } from './dom';
 import { initial } from './home';
@@ -64,10 +64,11 @@ export function draftCards(o: DraftCardsOptions): DraftCards {
   const said = h('p', { class: 'draft-said', role: 'status', hidden: true });
   const grid = h('ul', { class: 'wgrid draft-grid', 'aria-labelledby': 'drafts-h' });
   const start = isPhone()
-    ? h('p', { class: 'note made-at-computer' }, MADE_AT_A_COMPUTER)
+    ? h('p', { class: 'note made-at-computer' }, LOOK_HERE_LINE)
     : h('p', { class: 'draft-start' }, button(NEW_FROM_PICTURE, o.start, { class: 'new-from-picture' }));
-  const head = h('h2', { id: 'drafts-h', hidden: true }, ON_THIS_COMPUTER);
-  const el = h('section', { class: 'home-section drafts', 'aria-label': ON_THIS_COMPUTER }, start, head, said, grid);
+  const head = h('h2', { id: 'drafts-h', hidden: true }, IN_THIS_BROWSER);
+  // On a phone nothing starts here: its line comes last, after the maps there are.
+  const el = h('section', { class: 'home-section drafts', 'aria-label': IN_THIS_BROWSER }, ...(isPhone() ? [head, said, grid, start] : [start, head, said, grid]));
   const say = (text: string | null) => {
     said.textContent = text ?? '';
     said.hidden = !text;
@@ -124,7 +125,7 @@ export function draftCards(o: DraftCardsOptions): DraftCards {
       const box = grid.querySelector<HTMLElement>(`[data-draft="${CSS.escape(s.id)}"] .wc-cover`);
       if (!box) continue;
       try {
-        const got = await o.store.read(s.id);
+        const got = await o.store.read(s.id, true);
         // Another tab changed it since the list was read: the list is read again before anything is pressed on it.
         if (got.ok && (got.value?.draft.changed ?? null) !== s.changed) return void fill();
         // A list read again meanwhile has boxes of its own.
