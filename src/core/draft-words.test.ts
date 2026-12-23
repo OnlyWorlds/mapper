@@ -37,6 +37,9 @@ describe('the words of a map on this computer', () => {
     expect(standsWords(d)).toBe('Nothing of this map is in Sikelia yet.');
     expect(standsWords(save({}))).toMatch(/^Only the picture was sent/);
     expect(standsWords(save(sent('zone')))).toMatch(/^Part of this map may be in Sikelia already/);
+    const long = { ...save(sent('map')), world: { ...world, name: 'The Long Reach of the Quiet Sea, before the flood' } };
+    expect(standsWords(long)).toMatch(/^Part of this map may be in the world already/);
+    expect(giveUpWords(long)).toMatch(/its picture out of the world\./);
     expect([barWords(d), barWords(save(sent('map')))]).toEqual(['Only on this computer', 'Half saved in Sikelia']);
   });
 

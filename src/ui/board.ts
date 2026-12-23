@@ -172,7 +172,7 @@ export class BoardPanel implements BoardHooks {
     this.redoBtn = button('Redo', () => this.redo(), { class: 'quiet redo' });
     this.savedEl = h('span', { class: 'saved', role: 'status' });
     this.savesSeen = o.board.saves;
-    const state = o.draft?.state ?? h('span', { class: 'saves-line' }, o.savedIn !== undefined ? h('span', { class: 'saved-in', title: savedInWords(o.savedIn) }, savedInWords(o.savedIn)) : null, o.savedIn !== undefined ? '. ' : null, SAVES_LINE);
+    const state = o.draft?.state ?? h('span', { class: 'saves-line' }, o.savedIn !== undefined ? h('span', { class: 'saved-in', title: savedInWords(o.savedIn) }, savedInWords(o.savedIn)) : null, o.savedIn !== undefined ? ' · ' : null, SAVES_LINE);
     this.savesLine = h('p', { class: 'saves' }, state, ' ', this.savedEl, ' ', this.undoBtn, ' ', this.redoBtn);
     this.quiet = h('div', { class: 'board-bar' }, this.savesLine);
     this.emptyLine = h('p', { class: 'board-empty note' }, EMPTY_BOARD_LINE);

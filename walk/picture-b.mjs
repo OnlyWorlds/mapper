@@ -1097,6 +1097,33 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     check('saved by the other tab: said, with Open it again alone, and no word of what is in the world', /another tab/.test((await text(page, '.save-line')) ?? '') && (await acts(page)).join() === 'Open it again,Close' && !(await shown(page, '.save-stands')) && w.keel.rows(SIK, 'map').length === 2, [await text(page, '.save-dialog'), await acts(page)]);
     await other.close();
 
+    // A world still being read for a map that was left: the page that is there by then keeps its own.
+    w.keel = makeKeel();
+    await page.goto(`${PROD}/`);
+    await signIn(page, '.signin');
+    await page.click(`.world-card[data-world="${SIK}"] a`);
+    await page.click('.new-map-open');
+    await next(page, '.new-map-picture');
+    await page.waitForSelector('.drop-frame');
+    await file(page, 'drop', PNG, 'Slow.png');
+    await drawn(page);
+    const slow = (await draft(page)).id;
+    await page.goto(`${PROD}/`);
+    await signIn(page, '.signin');
+    const reads = (k) => calls(w.keel).filter((e) => e.path === '/world/' && e.q.includes(k)).length;
+    const had = reads(LONG);
+    w.keel.fault({ on: (e) => e.path === '/world/' && e.q.includes(SIK), then: 'slow', delayMs: 1500 });
+    await page.click(`[data-draft="${slow}"] .draft-open`);
+    await drawn(page);
+    await page.click('.back');
+    await page.click(`.world-card[data-world="${LONG}"] a`);
+    await page.waitForSelector('.new-map-open', { timeout: 15_000 });
+    await sleep(1800);
+    await page.click('.new-map-open');
+    await next(page, '.new-map-picture');
+    await page.waitForSelector('.drop-frame');
+    check('a world read for a map that was left does not take the place of the one open now', reads(LONG) === had + 1 && w.errors.length === 0, [reads(LONG) - had, w.errors]);
+
     // The sign-in ends under an open map: the map stays, and Save asks for a way in again.
     await newFromHome(w, 'Ends.png');
     await sketch(page, 'One', 300, 300);
@@ -1247,6 +1274,13 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     await panelRests(page);
     await sleep(300);
     await shot(page, 'desk-1689-save-stopped');
+    await page.click('.save-cancel');
+    const bar = await page.evaluate(() => {
+      const [t, s] = ['.top', '.save-map'].map((q) => document.querySelector(q).getBoundingClientRect());
+      return s.width > 80 && s.right <= t.right && s.bottom <= t.bottom;
+    });
+    check('in the bar a long name gives way to Save, never Save to it', bar && /^Half saved in The Long Reach/.test((await text(page, '.draft-where')) ?? ''));
+    await openPanel(page);
     await next(page, '.save-go');
     await inWorld(page);
     await sleep(500);

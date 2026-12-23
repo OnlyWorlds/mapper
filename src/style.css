@@ -610,7 +610,7 @@ a.back-to { color: var(--text); text-decoration: none; }
 .map-name-edit { grid-area: 1 / 1; width: 100%; min-width: 4rem; min-height: 1.9rem; margin: 0; padding: 0.05rem 0.35rem; border: 1px solid transparent; border-radius: 6px; background: none; font-weight: inherit; text-overflow: ellipsis; }
 @media (hover: hover) { .map-name-edit:hover { border-color: var(--border); } }
 .map-name-edit:focus { border-color: var(--muted); background: var(--surface); }
-.draft-where { color: var(--muted); }
+.draft-where { display: inline-block; max-width: 18rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; color: var(--muted); }
 .quiet-row .save-map { flex: none; margin: 0.1rem 0.35rem; min-height: 1.8rem; padding: 0.05rem 0.7rem; background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
 .quiet-row .save-map:disabled { opacity: 0.6; cursor: default; }
 @media (hover: hover) { .quiet-row .save-map:hover { border-color: var(--text); } }
@@ -631,6 +631,7 @@ a.back-to { color: var(--text); text-decoration: none; }
 .save-field { margin: 0.45rem 0; }
 .save-field label, .save-pin label { display: block; margin-bottom: 0.15rem; font-size: 0.9rem; }
 .save-dialog select, .save-field input, .save-pin input { font: inherit; color: inherit; width: 100%; min-width: 0; min-height: 2.25rem; padding: 0.3rem 0.5rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.save-dialog select { padding-right: 1.8rem; text-overflow: ellipsis; }
 .save-pin input { max-width: 14rem; }
 .save-types h3 { margin-top: 0; }
 .save-type-rows { list-style: none; margin: 0; padding: 0; max-height: 30vh; overflow: auto; }

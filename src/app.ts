@@ -449,6 +449,7 @@ export class App {
 
   private teardown(): void {
     this.leave.abort();
+    this.quiet = null;
     this.leave = new AbortController();
     this.leaveBoard?.();
     this.leaveBoard = null;
@@ -698,6 +699,9 @@ export class App {
       said.textContent = 'Going to OnlyWorlds…';
       beginSignIn(resume()).catch((err: unknown) => {
         said.textContent = err instanceof Error ? err.message : 'Signing in did not start. Try again.';
+        // The page was not left after all: leaving it is asked about again.
+        this.leaveAnswered = false;
+        if (this.draftPage) this.draftPage.left = false;
       });
     }, { class: 'signin' });
   }
@@ -1460,10 +1464,14 @@ export class App {
     this.quiet = run;
     try {
       const ws = await run.ws;
-      if (this.quiet === run && this.world !== ws) {
-        if (this.world) this.release(this.world.api);
-        this.world = ws;
+      if (this.world === ws) return ws;
+      // Its page was left meanwhile: the world of the page that is there now stays.
+      if (this.quiet !== run) {
+        this.release(ws.api);
+        throw new ReadFailure('stopped', null, 'the page was left');
       }
+      if (this.world) this.release(this.world.api);
+      this.world = ws;
       return ws;
     } finally {
       if (this.quiet === run) this.quiet = null;
@@ -1792,7 +1800,7 @@ export class App {
       const d = board.draft;
       document.title = `${d.name} · OnlyWorlds mapper`;
       const words = barWords(d);
-      if (where.textContent !== words) where.textContent = words;
+      if (where.textContent !== words) where.textContent = where.title = words;
       press.disabled = !board.takesActs;
       if (d !== drawn) {
         drawn = d;
@@ -1814,7 +1822,12 @@ export class App {
       if (board.running) {
         this.runs.set(id, board.ended().then(() => {
           this.runs.delete(id);
-          if (board.over) this.savedMaps.set(id, board.draft.world!.id);
+          if (!board.over) return;
+          const at = board.draft.world!.id;
+          this.savedMaps.set(id, at);
+          // Lists of that world's maps read before it was there are read again.
+          this.homeMaps.delete(at);
+          if (this.world?.id === at) this.world.done.delete('maps');
         }));
       }
     };
@@ -1862,7 +1875,16 @@ export class App {
     const { id, name, world, pins, sketches } = board.draft;
     this.savedMaps.set(id, world!.id);
     const here = () => gen === this.gen && this.draftPage?.board === board;
-    const ws = await this.quietWorld(world!.id);
+    if (!here()) return;
+    let ws: WorldState;
+    try {
+      ws = await this.quietWorld(world!.id);
+    } catch {
+      // It is saved, and its world cannot be read now: its own page says why.
+      if (!here()) return;
+      this.writer.become({ ...HOME, world: world!.id, map: id });
+      return this.route();
+    }
     for (const [type, rows] of got.rows) {
       ws.store.put(type, rows);
       const list = ws.lists.get(type);
@@ -1872,7 +1894,7 @@ export class App {
       ws.done.add(`pins@${id}`);
       ws.done.add(`markers@${id}`);
     }
-    ws.pinCounts?.set(id, pins.length + sketches.length);
+    ws.pinCounts?.set(id, got.rows.get('pin')?.filter((p) => p.map === id).length ?? pins.length + sketches.length);
     ws.elements.clear();
     const row = got.rows.get('map')?.find((m) => m.id === id);
     const held = this.homeMaps.get(ws.id);

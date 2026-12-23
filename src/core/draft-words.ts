@@ -75,9 +75,12 @@ export function willWriteWords(d: Draft): string {
   return `Save writes this into ${nameOr(d.world?.name)}: ${parts.join(', ')}.`;
 }
 
+/** A long name is said once, in the sentence above these; here it is "the world". */
+const shortly = (d: Draft): string => ((d.world?.name ?? '').length > 32 ? 'the world' : nameOr(d.world?.name));
+
 /** Whether anything of the map can be in its world, and said so: after a stop nobody has to guess. */
 export function standsWords(d: Draft): string {
-  const world = nameOr(d.world?.name);
+  const world = shortly(d);
   if (d.save?.done) return `The map is saved in ${world}.`;
   if (rowsSent(d)) return `Part of this map may be in ${world} already. Save finishes it; Give up takes it out.`;
   if (d.save?.picture.sent) return `Only the picture was sent. Nothing of the map is in ${world} yet.`;
@@ -99,12 +102,12 @@ export const TYPES_HEAD = 'What the new elements are';
 export const GIVE_UP = 'Give up';
 /** Beside Give up, before it is pressed. */
 export function giveUpWords(d: Draft): string {
-  const world = nameOr(d.world?.name);
+  const world = shortly(d);
   return `Give up takes the map, its regions and lines and its picture out of ${world}. New elements that were made stay there. The map stays on this computer.`;
 }
 /** Once it is given up; `stays`: the core's own words for what is still there. */
 export function gaveUpWords(d: Draft, stays: string | null): string {
-  return [`Nothing of this map is in ${nameOr(d.world?.name)} now. It is still on this computer.`, stays].filter(Boolean).join(' ');
+  return [`Nothing of this map is in ${shortly(d)} now. It is still on this computer.`, stays].filter(Boolean).join(' ');
 }
 
 /** The step a save is at, and how far. `at` is the runner's (work/save-draft.ts). */

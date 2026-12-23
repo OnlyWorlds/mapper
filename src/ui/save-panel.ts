@@ -240,7 +240,7 @@ export class SavePanel {
     const kinds = new Set(rows.map((r) => r.p.value));
     all.value = kinds.size === 1 ? [...kinds][0] : '';
     this.typesBox.append(h('h3', {}, TYPES_HEAD));
-    if (rows.length > 1) this.typesBox.append(h('p', { class: 'save-type-row' }, h('span', {}, 'All of them'), all));
+    if (rows.filter((r) => !r.p.disabled).length > 1) this.typesBox.append(h('p', { class: 'save-type-row' }, h('span', {}, 'All of them'), all));
     this.typesBox.append(h('ul', { class: 'save-type-rows' }, ...rows.map((r) => h('li', { class: 'save-type-row' }, h('span', { class: 'row-name' }, r.s.name), r.p))));
   }
 
