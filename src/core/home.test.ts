@@ -157,7 +157,7 @@ describe('the demo worlds built into the page', () => {
       expect(Number.isInteger(d.maps) && Number.isInteger(d.layouts) && d.maps + d.layouts > 0).toBe(true);
       expect(smallPicture(d.cover), d.name).not.toBeNull();
     }
-    expect([DEMOS[1].maps, DEMOS[1].layouts]).toEqual([214, 1]);
+    expect([DEMOS[1].maps, DEMOS[1].layouts]).toEqual([215, 1]);
     // The words after a name are the tool's own text: a curly apostrophe, as the page's other words.
     for (const d of DEMOS) expect(d.words).not.toMatch(/'/);
   });

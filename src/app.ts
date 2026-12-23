@@ -1591,7 +1591,7 @@ export class App {
     // Each part's own line (`partLine`): what its rows are; when it names their one kind, the rows drop it.
     const mapsWords = h('p', { class: 'hint part-words' }, partLine('maps', []).line);
     const layoutsWords = h('p', { class: 'hint part-words' }, partLine('layouts', []).line);
-    // A long part folds after its first rows (Sikelia: 214 maps), so the page stays short; its "All N"
+    // A long part folds after its first rows (Sikelia: 215 maps), so the page stays short; its "All N"
     // press opens the rest in place and stays open through the redraws that follow.
     const open = new Set<HTMLElement>();
     // Back from a map pressed here: the parts open as they were, the pressed row where it stood. The

@@ -1410,7 +1410,7 @@ for (const [vp, opts] of [
     await complete();
     await page.waitForFunction(() => !document.querySelector('.status')?.textContent.includes('is being'), null, { timeout: 60_000 });
     const sl = await mapper(() => window.__mapper.scene);
-    check(`${vp} Sikelia's layout`, sl.counts.pins === 349 && sl.counts.lines === 1050 && sl.counts.zones === 344, JSON.stringify(sl.counts));
+    check(`${vp} Sikelia's layout`, sl.counts.pins === 349 && sl.counts.lines === 1051 && sl.counts.zones === 344, JSON.stringify(sl.counts));
     await page.waitForTimeout(500);
     await snap('sikelia-layout');
     await page.goto(`${site.url}/?world=${S}&type=location&element=${S_ELEMENT}`);

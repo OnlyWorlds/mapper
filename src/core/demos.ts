@@ -1,4 +1,4 @@
-// Written by walk/demos.mjs from keyless reads of OnlyWorlds on 2026-12-11: the public demo worlds
+// Written by walk/demos.mjs from keyless reads of OnlyWorlds on 2026-12-23: the public demo worlds
 // the home shows a stranger, each with what its card says (its maps and its layouts, counted the
 // home's way, and the picture it leads with: src/core/home.ts). A stranger's home reads nothing; a
 // press on a card reads the world live. Run it again when a demo world's maps change.
@@ -29,7 +29,7 @@ export const DEMOS: readonly DemoWorld[] = [
     id: "49501a68-179b-4a3c-8eaf-7f46f73d5fd2",
     name: "Sikelia",
     words: "a large one, an island of city plans",
-    maps: 214,
+    maps: 215,
     layouts: 1,
     cover: "https://media.onlyworlds.com/worlds/sikelia/maps/sikelia-world-f9bd4f3e-ext500.webp"
   }
