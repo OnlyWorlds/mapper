@@ -62,7 +62,7 @@ export interface MapTool extends PointerTool {
   leaveCard(): void;
   askDelete(id: string): Promise<void>;
   /** Its state, for a walk to read. */
-  readonly walk: { k: string; shape: string; points: [number, number][]; chosen: number | null; light: [number, number] | null } | null;
+  readonly walk: { k: string; shape: string; points: [number, number][]; chosen: number | null; light: [number, number] | null; centre: [number, number] | null } | null;
 }
 
 export interface BoardHooks {
@@ -748,7 +748,8 @@ export class MapView implements ModeHost {
     this.root.classList.add('board');
     this.boardBtn = button(ELEMENTS_TOGGLE, () => this.toggleBoardList(), { class: 'toggle board-toggle', 'aria-pressed': 'false', 'aria-controls': 'board-list' });
     this.els.tools.prepend(this.boardBtn);
-    if (hooks.zones) {
+    // Regions are drawn at a computer: a phone's bar has no such press.
+    if (hooks.zones && !isPhone()) {
       this.boardBtn.before(hooks.zones.press);
       this.root.append(hooks.zones.menu);
     }
@@ -2401,7 +2402,7 @@ export class MapView implements ModeHost {
     const name = h('h2', { class: 'el-name' }, this.called(info));
     const block = h('div', { class: 'block' });
     if (!bare) {
-      block.append(name, h('p', { class: 'type' }, zones.length ? shapeName(zones[0].shape) : typeName(type)));
+      block.append(name, h('p', { class: 'type' }, zones.length ? `${shapeName(zones[0].shape)} · ${plural(zones[0].points.length, 'point')}` : typeName(type)));
       // What a Zone is, by its supertype and subtype (or its Markers'), when it says: "River" (a shape word as the supertype is left out).
       for (const said of new Set(zones.map((z) => z.said).filter((x): x is string => !!x))) block.append(h('p', { class: 'kind-said' }, said));
       if (info.name && type) this.mountMark(name, el, type, info.name);
@@ -2426,7 +2427,7 @@ export class MapView implements ModeHost {
       const link = first ? board.linkCard?.(first.pin, el) : null;
       if (link) block.append(link);
     }
-    if (!bare) for (const z of zones) block.append(h('p', { class: 'pos' }, z.shape === 'line' ? `A line of ${plural(z.points.length, 'point')}` : `A region of ${plural(z.points.length, 'point')}`, z.source !== this.reading.id ? " on the ground's map" : ''));
+    if (!bare && zones.length && zones.every((z) => z.source !== this.reading.id)) block.append(h('p', { class: 'pos' }, 'On the ground’s map.'));
     const note = !bare && zones.some((z) => z.source === this.reading.id) ? board?.zones?.cardNote() : null;
     if (note) block.append(h('p', { class: 'note' }, note));
     if (info.hidden) block.append(h('p', { class: 'note' }, 'Marked hidden: its pin is drawn, its links are not.'));

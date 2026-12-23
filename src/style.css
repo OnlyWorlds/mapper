@@ -329,6 +329,11 @@ button.signin { background: var(--accent); color: var(--on-accent); border-color
      picture of the world and no map to work on, whose lines are read whole. */
   .top, .mapview.panel-open .top { right: 6px; max-height: calc(30% - 12px); }
   .top:has(.pin-ask:not([hidden])), .top:has(.status .wait), .top:has(.path.opened), .mapview.unsaved .top, .mapview.panel-open .top:has(.pin-ask:not([hidden])) { max-height: calc(45% - 14px); }
+  /* What a save that failed says is read whole, on a short phone too: the first-time line gives way to it,
+     and the block may take the few lines it needs past its share. */
+  .top:has(.board-status:not([hidden])) .go-in-note { display: none; }
+  .top:has(.board-status:not([hidden])), .mapview.panel-open .top:has(.board-status:not([hidden])) { max-height: max(calc(30% - 12px), 11.5rem); }
+  .extra:has(.board-status:not([hidden])) { flex-shrink: 0; }
   .extra, .status { min-height: 1.9rem; max-height: 22vh; font-size: 0.8rem; }
   .extra, .status { padding: 0.15rem 0.55rem; }
   /* A step is a finger's 44 px tall. */

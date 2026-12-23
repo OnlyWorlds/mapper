@@ -56,6 +56,9 @@ export function unsavedDrawingWords(d: { shape: Shape; what: 'drawing' | 'outlin
 
 // ---- deleting
 
+/** The read the question rests on did not come. */
+export const NOT_COUNTED_LINE = 'Could not count its points, so nothing was deleted. Check your connection and try again.';
+
 /** The question before a delete: how many points go, and where the region stays. */
 export function deleteAsk(name: string, shape: Shape, points: number, otherMaps: number): string {
   const p = plural(points, 'point');

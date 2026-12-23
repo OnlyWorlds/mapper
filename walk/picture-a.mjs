@@ -389,7 +389,8 @@ export async function pictureWalk({ browser, which, check: count, base, only = n
     const coast = await at(page, 1080, 560);
     await page.mouse.move(coast.x, coast.y);
     await sleep(120);
-    const tip = await text(page, '.tip');
+    // The name on the map says it, in its own place; no tip lies over it.
+    const tip = (await page.locator('.tip').isHidden()) ? await page.evaluate(() => window.__mapper.labels.find((l) => l.text.startsWith('East Coast'))?.text ?? null) : await text(page, '.tip');
     if (shots) await page.screenshot({ path: `${shots}/${which}-desk-1689-pointer-over-place.png` });
     const windy = await at(page, 620, 420);
     await page.mouse.move(windy.x, windy.y);

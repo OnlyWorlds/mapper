@@ -110,7 +110,6 @@ export class BoardPanel implements BoardHooks {
       zonesRead: o.zonesRead,
       worldZones: async () => o.held.get('zone') ?? o.read('zone'),
       readZone: o.readZone,
-      failed: (e) => `Its points could not be counted, so nothing was deleted. ${o.failed(e, 'zone')}`,
     });
     const counted = (t: string) => {
       const n = o.counts?.[t];

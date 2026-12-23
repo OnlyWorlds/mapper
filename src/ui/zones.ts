@@ -15,7 +15,7 @@ import { toneOf } from '../core/tones';
 import type { Row, ZoneItem } from '../core/types';
 import { FILL_AS_USUAL, kindOf, kindsOffered, SWATCHES, zoneColour, zoneInk, zoneOpacity } from '../core/zone-look';
 import {
-  AT_A_COMPUTER, deleteAsk, discardAsk, DRAW, DRAW_ROWS, drawingLine, namingLine, nounOf, NO_ZONE_NAME, shapeName, SHAPING_LINE, snapLine, type ZoneWhat,
+  AT_A_COMPUTER, deleteAsk, discardAsk, DRAW, DRAW_ROWS, drawingLine, namingLine, NOT_COUNTED_LINE, nounOf, NO_ZONE_NAME, shapeName, SHAPING_LINE, snapLine, type ZoneWhat,
 } from '../core/zone-words';
 import { plural } from '../core/words';
 import type { WorldStore } from '../core/store';
@@ -43,8 +43,6 @@ export interface ZoneToolsOptions {
   worldZones: () => Promise<Row[]>;
   /** A Zone and its Markers on every map, as the world has them now, for the question before a delete. */
   readZone: (id: string) => Promise<{ zone: Row; markers: Row[] }>;
-  /** Words for a read that failed. */
-  failed: (err: unknown) => string;
 }
 
 interface Look {
@@ -81,7 +79,7 @@ export class ZoneTools implements MapTool {
   private others: [number, number][] = [];
   private othersOf: unknown = null;
   private card: { id: string; el: HTMLElement; head: HTMLElement; type: HTMLElement; said: HTMLElement; fields: Fields; acts: HTMLElement; shown: string } | null = null;
-  private asking: { id: string; is: 'counting' } | { id: string; is: 'asked'; d: Difference; points: number; maps: number } | { id: string; is: 'failed'; words: string } | null = null;
+  private asking: { id: string; is: 'counting' } | { id: string; is: 'asked'; d: Difference; points: number; maps: number } | { id: string; is: 'failed' } | null = null;
   private kinds: string[] = kindsOffered([]);
   private kindsRead = false;
 
@@ -169,12 +167,19 @@ export class ZoneTools implements MapTool {
   }
 
   /** The state for a walk to read: what is under way, and its points. */
-  get walk(): { k: string; shape: string; points: [number, number][]; chosen: number | null; light: [number, number] | null } | null {
+  get walk(): MapTool['walk'] {
     const s = this.state;
     if (!s) return null;
     const pts = s.k === 'drawing' ? s.d.points : s.k === 'naming' ? s.o.points : s.now.points;
     const o = this.overlay();
-    return { k: s.k, shape: s.k === 'drawing' ? s.d.shape : s.k === 'naming' ? s.o.shape : s.now.shape, points: pts.map((p) => [p.x, p.y]), chosen: o?.chosen ?? null, light: o?.light ? [o.light[0], o.light[1]] : null };
+    return { k: s.k, shape: s.k === 'drawing' ? s.d.shape : s.k === 'naming' ? s.o.shape : s.now.shape, points: pts.map((p) => [p.x, p.y]), chosen: o?.chosen ?? null, light: o?.light ? [o.light[0], o.light[1]] : null, centre: this.centreNow(o) };
+  }
+
+  /** Where the handle of the whole stands on the canvas. */
+  private centreNow(o: Overlay | null): [number, number] | null {
+    if (!o?.centre) return null;
+    const [x, y] = this.view!.screenAt(o.centre.at[0], o.centre.at[1]);
+    return [x + o.centre.dx, y + o.centre.dy];
   }
 
   private begin(shape: Shape): void {
@@ -301,7 +306,8 @@ export class ZoneTools implements MapTool {
     if (s.k === 'naming') return false;
     const on = this.handleAt(e, isTouch(e));
     if (!on) return false;
-    const grip = on.k === 'point' ? this.pointOf(s.now, on.id) : on.k === 'mid' ? on.at : at;
+    // What is added to the pointer's place: a point keeps its distance from it, the whole goes by how far it went.
+    const grip = on.k === 'point' ? this.pointOf(s.now, on.id) : on.k === 'mid' ? on.at : { x: 0, y: 0 };
     this.hold = { on, from: s.now, start: { x: e.clientX, y: e.clientY }, grip: { x: grip.x - at.x, y: grip.y - at.y }, moving: false, id: on.k === 'point' ? on.id : null };
     return true;
   }
@@ -343,6 +349,7 @@ export class ZoneTools implements MapTool {
       if (at) raw.push(at);
       // The map may have been left under a held button: what was traced still counts.
       const aim = this.aim(e.altKey);
+      this.saySnap(null);
       return this.drawTo(stroke(s.d, raw, aim));
     }
     const hold = this.hold;
@@ -794,7 +801,7 @@ export class ZoneTools implements MapTool {
     del.disabled = rest || a?.is === 'counting';
     c.acts.append(h('p', { class: 'zone-acts' }, shapeIt, ' ', del));
     if (a?.is === 'counting') c.acts.append(h('p', { class: 'note', role: 'status' }, 'Counting its points.'));
-    if (a?.is === 'failed') c.acts.append(h('p', { class: 'failure', role: 'alert' }, a.words));
+    if (a?.is === 'failed') c.acts.append(h('p', { class: 'failure', role: 'alert' }, NOT_COUNTED_LINE));
     if (kept) del.focus({ preventScroll: true });
   }
 
@@ -817,8 +824,8 @@ export class ZoneTools implements MapTool {
       const { difference: d } = zoneRemoved(zone, own, this.o.mapId);
       const maps = new Set(own.filter((m) => m.zone === id && m.map && m.map !== this.o.mapId).map((m) => m.map));
       this.ask(id, { id, is: 'asked', d, points: d.remove.filter((r) => r.type === 'marker').length, maps: maps.size });
-    } catch (e) {
-      if (this.asking?.id === id) this.ask(id, { id, is: 'failed', words: this.o.failed(e) });
+    } catch {
+      if (this.asking?.id === id) this.ask(id, { id, is: 'failed' });
     }
   }
 
