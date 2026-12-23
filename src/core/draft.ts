@@ -1,7 +1,8 @@
 // A map made on this computer and not yet in a world: its picture's size, its Pins, sketches, Zones
 // and Markers, and the world it was started in, if any. Every function here is pure: it answers a new
 // draft, or the very draft it was handed when the act is not possible (so `after === before` says
-// "nothing happened", and an earlier draft held is an undo). Every id is made here, at the moment the
+// "nothing happened"). An undo is `undoTo(now, earlier)`, never the earlier draft itself: what a save has
+// sent since is no act, and is not undone. Every id is made here, at the moment the
 // thing is made, and is the id its row has in the world later: a save sent twice names the same rows.
 // Points are whole numbers counted from the picture's bottom left, kept inside its frame.
 import { ELEMENT_TYPES } from '@onlyworlds/sdk';
@@ -71,8 +72,31 @@ export interface DraftSave {
   world: string;
   /** Whether the picture was ever sent, and its address once it is known. */
   picture: { sent: boolean; url: string | null };
-  /** Each row ever sent, by id: its type, and its body as it was first sent. */
-  sent: Record<string, { type: string; body: Record<string, unknown> }>;
+  /** Each row ever sent, by id. */
+  sent: Record<string, SentRow>;
+  /** Batches sent whose answer never came, and which may still be written: when each went, and its first row. */
+  lost?: LostBatch[];
+  /** The map is saved whole, and this copy could not be taken off the computer: nothing more is done with it. */
+  done?: boolean;
+}
+
+export interface SentRow {
+  type: string;
+  /** What the world was last known to have of ours: as first sent, or as a later write was answered. */
+  body: Record<string, unknown>;
+  /** Values sent since, by field, whose answer is not known: the world may have any of them. */
+  also?: Record<string, unknown[]>;
+  /** The person was told that the world has this row otherwise: at which `change_seq`, and what the draft said then. */
+  told?: { seq: number; ours: Record<string, unknown> };
+  /** The row was in the world already when this record was made: what was first sent is not known. */
+  unknown?: boolean;
+}
+
+export interface LostBatch {
+  at: number;
+  row: string;
+  /** A later batch was answered since, so its rows being there says nothing of this one. */
+  passed?: boolean;
 }
 
 export interface Draft {
@@ -96,6 +120,8 @@ export interface Draft {
   made: number;
   changed: number;
   save: DraftSave | null;
+  /** New elements a save given up has left in a world, by id: they are that world's now. */
+  left?: Record<string, SentRow & { world: string }>;
 }
 
 export interface Made {
@@ -149,7 +175,14 @@ export function newDraft(s: DraftStart, at = Date.now()): Draft {
 const frameOf = (d: Draft) => ({ w: d.width, h: d.height });
 
 function change(d: Draft, part: Partial<Draft>, at: number): Draft {
-  return { ...d, ...part, changed: at };
+  // A map saved whole is changed in its world, not here: an act on this copy would be seen by nobody.
+  return d.save?.done ? d : { ...d, ...part, changed: at };
+}
+
+/** An act that makes something: its id, or null when the draft took no act. */
+function making(d: Draft, part: Partial<Draft>, id: string, at: number): Made {
+  const draft = change(d, part, at);
+  return { draft, id: draft === d ? null : id };
 }
 
 /** One row of a list changed by id; the same draft when there is none, or nothing in it differs. */
@@ -174,12 +207,49 @@ export function renameMap(d: Draft, name: string, at = Date.now()): Draft {
 /**
  * The world this map belongs to: chosen at the save for a map started in none, or learned again (its
  * name, whether it is private). Never another world once it places a world's elements, names a place or
- * a parent in it, or has begun to be saved there.
+ * a parent in it, or has begun to be saved there. A sketch whose element was left in the world before is
+ * a new element in this one, with an id of its own.
  */
 export function setWorld(d: Draft, world: DraftWorld, at = Date.now()): Draft {
   const held = d.save?.world ?? (d.pins.length || d.location || d.parent ? d.world?.id : null) ?? null;
   if (held && held !== world.id) return d;
-  return change(d, { world: { ...world } }, at);
+  return change(d, { world: { ...world }, sketches: sketchesIn(d.sketches, world.id, d.left) }, at);
+}
+
+function sketchesIn(sketches: DraftSketch[], world: string | undefined, left: Draft['left']): DraftSketch[] {
+  const away = (s: DraftSketch) => !!left?.[s.element] && left[s.element].world !== world;
+  return sketches.some(away) ? sketches.map((s) => (away(s) ? { ...s, element: newId() } : s)) : sketches;
+}
+
+/** The Location this is a map of, or none: an element of the draft's own world. */
+export function setLocation(d: Draft, location: string | null, at = Date.now()): Draft {
+  if (location === d.location || (location !== null && (!d.world || !isId(location)))) return d;
+  return change(d, { location }, at);
+}
+
+/** The Map this one lies in, or none: a Map of the draft's own world, never itself. */
+export function setParent(d: Draft, parent: string | null, at = Date.now()): Draft {
+  if (parent === d.parent || (parent !== null && (!d.world || !isId(parent) || parent === d.id))) return d;
+  return change(d, { parent }, at);
+}
+
+/**
+ * The drawing as it was in an earlier draft of the same map, with everything that is no act carried over:
+ * what a save has sent, what one given up has left in a world, the world chosen. The same draft when the
+ * earlier one cannot be gone back to: it places elements of another world than the one it is saved in.
+ */
+export function undoTo(now: Draft, earlier: Draft, at = Date.now()): Draft {
+  if (earlier.id !== now.id) return now;
+  const bound = earlier.pins.length > 0 || !!earlier.location || !!earlier.parent;
+  const world = bound && earlier.world?.id !== now.world?.id ? earlier.world : now.world;
+  if (now.save && world?.id !== now.save.world) return now;
+  const { name, location, parent, pins, zones, markers } = earlier;
+  // An element sent as a type keeps it.
+  const sketches = sketchesIn(earlier.sketches, world?.id, now.left).map((s) => {
+    const type = heldType(now, s);
+    return type && type !== s.type ? { ...s, type } : s;
+  });
+  return change(now, { name, location, parent, pins, sketches, zones, markers, world }, at);
 }
 
 // ---- Pins: the world's own elements, so only in a map started in a world
@@ -188,7 +258,7 @@ export function addPin(d: Draft, element: PlacedElement, x: number, y: number, a
   if (!d.world || !TYPES.has(element.type) || !isId(element.id)) return { draft: d, id: null };
   const [px, py] = clampDrop(x, y, frameOf(d));
   const pin: DraftPin = { id: newId(), element: { id: element.id, type: element.type, name: element.name }, x: px, y: py };
-  return { draft: change(d, { pins: [...d.pins, pin] }, at), id: pin.id };
+  return making(d, { pins: [...d.pins, pin] }, pin.id, at);
 }
 
 export function movePin(d: Draft, id: string, x: number, y: number, at = Date.now()): Draft {
@@ -226,7 +296,7 @@ export function addSketch(d: Draft, name: string, x: number, y: number, at = Dat
   if (!n) return { draft: d, id: null };
   const [sx, sy] = clampDrop(x, y, frameOf(d));
   const s: DraftSketch = { id: newId(), element: newId(), name: n, type: null, x: sx, y: sy };
-  return { draft: change(d, { sketches: [...d.sketches, s] }, at), id: s.id };
+  return making(d, { sketches: [...d.sketches, s] }, s.id, at);
 }
 
 export function moveSketch(d: Draft, id: string, x: number, y: number, at = Date.now()): Draft {
@@ -239,14 +309,14 @@ export function renameSketch(d: Draft, id: string, name: string, at = Date.now()
   return n ? edit(d, 'sketches', id, { name: n }, at) : d;
 }
 
-/** Whether a sketch's element has been sent as a type already: that type then stays (an element has one for good). */
-function typeHeld(d: Draft, s: DraftSketch): boolean {
-  return !!d.save?.sent[s.element];
+/** The type a sketch's element has been sent as already, if any: it then stays (an element has one for good). */
+function heldType(d: Draft, s: DraftSketch): string | null {
+  return (d.save?.sent[s.element] ?? d.left?.[s.element])?.type ?? null;
 }
 
 export function setSketchType(d: Draft, id: string, type: string, at = Date.now()): Draft {
   const s = d.sketches.find((k) => k.id === id);
-  return s && canBecome(type) && !typeHeld(d, s) ? edit(d, 'sketches', id, { type }, at) : d;
+  return s && canBecome(type) && !heldType(d, s) ? edit(d, 'sketches', id, { type }, at) : d;
 }
 
 /** Every sketch with no type yet takes this one, at once. */
@@ -274,7 +344,7 @@ export function addZone(d: Draft, shape: 'polygon' | 'line', points: readonly (r
     const [mx, my] = clampDrop(x, y, frameOf(d));
     return { id: newId(), zone: zone.id, x: mx, y: my, order: i * ORDER_STEP };
   });
-  return { draft: change(d, { zones: [...d.zones, zone], markers: [...d.markers, ...markers] }, at), id: zone.id };
+  return making(d, { zones: [...d.zones, zone], markers: [...d.markers, ...markers] }, zone.id, at);
 }
 
 export function changeZone(d: Draft, id: string, look: Partial<Omit<DraftZone, 'id' | 'shape'>>, at = Date.now()): Draft {
@@ -332,10 +402,10 @@ export function keptForm(d: Draft): Draft {
   const all = d.save?.sent ?? {};
   const sent: DraftSave['sent'] = {};
   for (const [id, s] of Object.entries(all)) {
-    const body = { ...s.body };
+    const row = keptRow(s);
     // The Pin of an element already in the world repeats that element's name; a sketch's Pin, one typed here.
-    if (s.type === 'pin' && !(String(body.element_id) in all)) delete body.name;
-    sent[id] = { type: s.type, body };
+    if (s.type === 'pin' && !(String(row.body.element_id) in all)) for (const o of [row.body, row.also, row.told?.ours]) delete o?.name;
+    sent[id] = row;
   }
   return {
     v: 1,
@@ -353,7 +423,27 @@ export function keptForm(d: Draft): Draft {
     markers: d.markers.map((k) => ({ id: k.id, zone: k.zone, x: k.x, y: k.y, order: k.order })),
     made: d.made,
     changed: d.changed,
-    save: d.save ? { world: d.save.world, picture: { sent: d.save.picture.sent, url: d.save.picture.url }, sent } : null,
+    save: d.save
+      ? {
+          world: d.save.world,
+          picture: { sent: d.save.picture.sent, url: d.save.picture.url },
+          sent,
+          ...(d.save.lost?.length ? { lost: d.save.lost.map((l) => ({ at: l.at, row: l.row, ...(l.passed ? { passed: true } : {}) })) } : {}),
+          ...(d.save.done ? { done: true } : {}),
+        }
+      : null,
+    ...(d.left && Object.keys(d.left).length ? { left: Object.fromEntries(Object.entries(d.left).map(([id, s]) => [id, { ...keptRow(s), world: s.world }])) } : {}),
+  };
+}
+
+/** What was sent of a row: only values of the draft's own, never one read from the world. */
+function keptRow(s: SentRow): SentRow {
+  return {
+    type: s.type,
+    body: { ...s.body },
+    ...(s.also ? { also: { ...s.also } } : {}),
+    ...(s.told ? { told: { seq: s.told.seq, ours: { ...s.told.ours } } } : {}),
+    ...(s.unknown ? { unknown: true } : {}),
   };
 }
 
@@ -369,8 +459,10 @@ export interface DraftSummary {
   changed: number;
   /** A save was begun and has not finished. */
   halfSaved: boolean;
+  /** The map is in its world, whole, and only this copy of it is left to delete. */
+  saved: boolean;
 }
 
 export function summaryOf(d: Draft): DraftSummary {
-  return { id: d.id, name: d.name, world: d.world, width: d.width, height: d.height, pins: d.pins.length + d.sketches.length, zones: d.zones.length, changed: d.changed, halfSaved: d.save !== null };
+  return { id: d.id, name: d.name, world: d.world, width: d.width, height: d.height, pins: d.pins.length + d.sketches.length, zones: d.zones.length, changed: d.changed, halfSaved: d.save !== null && !d.save.done, saved: !!d.save?.done };
 }

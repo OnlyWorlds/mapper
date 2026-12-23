@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addPin, addSketch, addZone, changeZone, keptForm, moveMarker, movePin, moveSketch, newDraft, ORDER_STEP, outlineOf, removeMarker, removePin, removeSketch, removeZone, renameMap,
-  renameSketch, setOutline, setSketchType, setWorld, summaryOf, typeSketches, unnamed, withNames, type Draft, type DraftWorld,
+  renameSketch, setLocation, setOutline, setParent, setSketchType, setWorld, summaryOf, undoTo, typeSketches, unnamed, withNames, type Draft, type DraftWorld,
 } from './draft';
 import { isId } from './rows';
 
@@ -106,6 +106,57 @@ describe('a draft map', () => {
     expect(setSketchType(sent, s.id, 'object')).toBe(sent);
     expect(setSketchType(a, s.id, 'object').sketches[0].type).toBe('object');
   });
+
+  it('its Location and its parent can be taken off, or set to others of its world', () => {
+    const d = newDraft({ name: 'x', picture: PIC, world: OPEN, location: ADA.id, parent: ADA.id });
+    const off = setParent(setLocation(d, null), null);
+    expect([off.location, off.parent]).toEqual([null, null]);
+    expect(setLocation(off, ADA.id).location).toBe(ADA.id);
+    expect(setLocation(start(null), ADA.id).location).toBeNull();
+    expect(setParent(off, off.id)).toBe(off);
+    const elsewhere = { id: '0195e000-0000-7000-8000-0000000000ff', name: 'Other', private: false };
+    expect(setWorld(d, elsewhere)).toBe(d);
+    expect(setWorld(off, elsewhere).world).toEqual(elsewhere);
+  });
+
+  const save = (sent = {}) => ({ world: OPEN.id, picture: { sent: true, url: null }, sent });
+  it('an undo goes back to what was drawn, and keeps what a save has sent', () => {
+    const one = addSketch(start(), 'Mill', 1, 1).draft;
+    const two = addPin(typeSketches(one, 'location'), ADA, 5, 5).draft;
+    const half: Draft = { ...two, save: save({ [two.sketches[0].element]: { type: 'location', body: {} } }) };
+    const back = undoTo(half, one, 9000);
+    expect([back.pins, back.save, back.changed]).toEqual([[], half.save, 9000]);
+    // Its element is in the world as a location: that stays.
+    expect(back.sketches[0].type).toBe('location');
+    expect(undoTo(half, start())).toBe(half);
+  });
+
+  it('an undo never takes another world’s elements into the one it is saved in, and keeps a world chosen since', () => {
+    const elsewhere = { id: '0195e000-0000-7000-8000-0000000000ff', name: 'Other', private: false };
+    const placed = addPin(start(), ADA, 1, 1).draft;
+    const moved = setWorld(removePin(placed, placed.pins[0].id), elsewhere);
+    expect(undoTo(moved, placed).world).toEqual(OPEN);
+    const half: Draft = { ...moved, save: { ...save(), world: elsewhere.id } };
+    expect(undoTo(half, placed)).toBe(half);
+    const none = start(null);
+    expect(undoTo(setWorld(renameMap(none, 'North'), OPEN), none)).toMatchObject({ name: 'Coast', world: OPEN });
+  });
+
+  it('a sketch whose element was left in a world is that element there, of its type, and a new one elsewhere', () => {
+    const a = typeSketches(addSketch(start(), 'Mill', 1, 1).draft, 'location');
+    const el = a.sketches[0].element;
+    const d: Draft = { ...a, left: { [el]: { world: OPEN.id, type: 'location', body: {} } } };
+    expect(setSketchType(d, a.sketches[0].id, 'object')).toBe(d);
+    expect(setWorld(d, SHUT).sketches[0].element).toBe(el);
+    expect(setWorld(d, { id: '0195e000-0000-7000-8000-0000000000ff', name: 'Other', private: false }).sketches[0].element).not.toBe(el);
+  });
+
+  it('a map saved whole takes no act: it is changed in its world', () => {
+    const d: Draft = { ...addPin(start(), ADA, 1, 1).draft, save: { ...save(), done: true } };
+    expect([renameMap(d, 'x'), movePin(d, d.pins[0].id, 9, 9), undoTo(d, start())].every((x) => x === d)).toBe(true);
+    expect([addPin(d, ADA, 2, 2).id, addSketch(d, 'x', 2, 2).id, addZone(d, 'polygon', SQUARE).id]).toEqual([null, null, null]);
+    expect(summaryOf(d)).toMatchObject({ halfSaved: false, saved: true });
+  });
 });
 
 describe('what is kept on the computer', () => {
@@ -136,6 +187,21 @@ describe('what is kept on the computer', () => {
     expect(k.world).toEqual({ id: OPEN.id, name: null, private: true });
     // What was typed on this map stays.
     expect([k.name, k.sketches[0].name, k.zones[0].name, k.save!.sent[k.sketches[0].id].body.name]).toEqual(['Coast', 'Old mill', 'Reach', 'Old mill']);
+  });
+
+  it('nor what a later send and a telling added of them, and all the record is kept', () => {
+    const d = full(SHUT);
+    const pin = d.pins[0].id;
+    const more: Draft = {
+      ...d,
+      save: { ...d.save, lost: [{ at: 5, row: pin }], sent: { ...d.save.sent, [pin]: { ...d.save.sent[pin], also: { x: [7], name: [ADA.name] }, told: { seq: 3, ours: { x: 7, name: ADA.name } }, unknown: true } } },
+      left: { q: { world: OPEN.id, type: 'location', body: { name: 'Inn' } } },
+    };
+    const k = keptForm(more);
+    expect(JSON.stringify(k)).not.toMatch(/Ada/);
+    expect(k.save!.sent[pin]).toMatchObject({ also: { x: [7] }, told: { seq: 3, ours: { x: 7 } }, unknown: true });
+    expect([k.save!.lost, k.left]).toEqual([more.save!.lost, more.left]);
+    expect(keptForm(k)).toEqual(k);
   });
 
   it('a public world’s are', () => {

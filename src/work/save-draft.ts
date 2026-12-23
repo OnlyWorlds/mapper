@@ -1,24 +1,32 @@
 // A draft map saved to its world, and a half-done save given up. `saveDraft` is one road, pressed as often
-// as it takes: first the picture (a ticket, then the upload under the Map's own id), then the rows in
-// atomic batches that never write over anything (core/draft-save.ts), then the map's rows read again, since
-// a batch's answer carries no `change_seq` and the board edits only a row that has one.
+// as it takes: whose key it is, then the picture (a ticket, then the upload under the Map's own id), then
+// the rows in atomic batches that never write over anything (core/draft-save.ts), then every row read back
+// and held against what was drawn. Only when nothing is missing and nothing differs does the draft leave
+// the computer.
 //
 // What makes a second press safe is never a guess at what the first one did:
 //   - every id was made with the thing, so both presses name the same rows and the same picture;
 //   - a picture already up answers 409 `exists` with its address, and that address is taken;
 //   - a batch already in answers `id_conflict` for its rows; those are read by id, the ones this world
 //     holds are saved, and only the rest is sent again, as a batch without them;
-//   - before anything is sent, the draft on the computer says so (`save`), each row as it was first sent.
-//     A row changed on the draft since is patched, one taken off it since is deleted, both on the seq just
-//     read; a row left alone is never touched, whoever changed it meanwhile.
+//   - before anything is sent, the draft on the computer says so (`save`), each value of each row. In the
+//     world a value this draft sent is its own: where the draft has changed since, it is patched, on the seq
+//     just read. A link a delete has emptied is set again. Any other value is somebody else's: it stays, and
+//     where it is not what was drawn the save stops and says so, once; pressed again, it is left as it is.
+//   - both roads write the draft to the computer before their first call, so a tab that is behind another is
+//     stopped with the world untouched.
+//
+// Nothing somebody else has written is ever removed, and a new element stays in the world once it is there:
+// giving up takes out the Map and the Pins, points and Zones this draft put on it, or, when anybody has
+// touched any of them, nothing at all.
 //
 // While a save runs the draft is the runner's: the page takes no act on it, and goes on from the draft in
-// the result. The client is the one for the draft's world.
+// the result.
 import { OwApiError } from '@onlyworlds/sdk';
 import { pinWallWords } from '../core/board';
-import type { Draft, DraftSave } from '../core/draft';
-import { batchesOf, changedSince, outOrder, pictureKey, readBatch, saveItems, saveNeeds, sentForm, takenOff, type SaveItem } from '../core/draft-save';
-import { httpsUrl, linkId, str } from '../core/rows';
+import type { Draft, DraftSave, LostBatch, SentRow } from '../core/draft';
+import { batchesOf, isMapRow, outOrder, pictureKey, readBatch, readRow, saveItems, saveNeeds, sending, sentForm, staysWords, takenOff, touched, written, type BatchSlot, type SaveItem } from '../core/draft-save';
+import { httpsUrl, str } from '../core/rows';
 import { seqOf } from '../core/store';
 import type { Row } from '../core/types';
 import type { DraftStore } from '../net/drafts';
@@ -26,7 +34,7 @@ import { KeyEnded, LostAnswer, MintFailed, type WriteClient } from '../net/write
 import { isGateway } from './board';
 
 export interface SaveStep {
-  at: 'picture' | 'rows' | 'reading' | 'taking out';
+  at: 'picture' | 'rows' | 'reading' | 'putting right' | 'taking out';
   done: number;
   of: number;
 }
@@ -35,6 +43,8 @@ export interface SaveOptions {
   client: WriteClient;
   store: Pick<DraftStore, 'put' | 'delete'>;
   onStep?: (s: SaveStep) => void;
+  /** The person was told that this computer keeps no note of the save (`unkept`), and goes on. */
+  unkept?: boolean;
   /** The most rows a batch takes (the server's cap when not said). */
   batchRows?: number;
   /** How a short wait is slept (the server asks for 2 s between an upload and its removal). */
@@ -42,51 +52,91 @@ export interface SaveOptions {
 }
 
 /**
- * Why a save stopped:
+ * Why a save, or a give up, stopped:
  *   - `needs`: a world, or a type for a sketch, is still to be chosen;
+ *   - `unkept`: this computer cannot keep a note of what is sent. Ask, then call again with `unkept: true`;
  *   - `pin`: the world asks for a PIN (`wrong`: the one held was refused). Set it on the client, press again;
- *   - `key`: no key to write on, or it may not write here;
+ *   - `key`: no key to write on, one for another world, or it may not write here;
  *   - `lost`: no answer came. What was sent may have landed: press again;
- *   - `wait`: the server asks to wait (a day's pictures, too many wrong PINs, a removal just asked for);
+ *   - `wait`: the server asks to wait (a day's pictures, too many wrong PINs, a removal just asked for), or
+ *     a batch with no answer may still be written;
  *   - `room`: the account has no room for the picture;
- *   - `row`: one row was refused for what it says (`row` names it): change it, then press again;
- *   - `elsewhere`: the draft was changed in another tab, or another world or another person holds part of it;
+ *   - `row`: one row was refused for what it says (`row` names it, and the field): change it, then press again;
+ *   - `missing`: rows once sent are not in the world (`rows`): press again to put them back;
+ *   - `changed`: somebody has these rows otherwise than drawn (`rows`): press again to leave them so, or
+ *     change them on the draft first;
+ *   - `elsewhere`: the draft was changed in another tab, another world holds part of it, or (giving up)
+ *     somebody else has touched the map: `rows` names what;
+ *   - `done`: the map is saved already;
  *   - `refused`: anything else the server would not take.
  */
-export type StopWhy = 'needs' | 'pin' | 'key' | 'lost' | 'wait' | 'room' | 'row' | 'elsewhere' | 'refused';
+export type StopWhy = 'needs' | 'unkept' | 'pin' | 'key' | 'lost' | 'wait' | 'room' | 'row' | 'missing' | 'changed' | 'elsewhere' | 'done' | 'refused';
 
-export interface Stopped {
+export interface RowName {
+  id: string;
+  type: string;
+}
+
+interface StopMore {
+  wrong?: boolean;
+  /** `field`: the one refused, where the server names it (a Map's `location` or `parent_map`: see setLocation, setParent). */
+  row?: RowName & { field?: string };
+  rows?: RowName[];
+  error?: unknown;
+}
+
+export interface Stopped extends StopMore {
   ok: false;
   /** The draft as it stands now: the page goes on from this one. */
   draft: Draft;
   why: StopWhy;
   words: string;
-  wrong?: boolean;
-  row?: { id: string; type: string };
-  error?: unknown;
   /** The computer did not keep the draft as it stands, said in words. */
   notKept: string | null;
+}
+
+/** A row that stays in the world though the draft lets it go. */
+export interface Stays extends RowName {
+  name: string;
 }
 
 export interface Saved {
   ok: true;
   /** The Map's id: a map in a world like any other from here on. */
   map: string;
-  /** The map's rows as the world holds them now, by type, each with its `change_seq`. */
+  /** The map's rows as the world holds them now, by type, each with its `change_seq`. Empty when it was saved before. */
   rows: Map<string, Row[]>;
-  /** The draft could not be taken off the computer, said in words (saving it again changes nothing). */
+  /** Rows left as somebody else has them in the world. */
+  theirs: RowName[];
+  /** Rows taken off the draft after they were sent, and still in the world: a new element, or a row somebody has touched. */
+  stays: Stays[];
+  /** To be said beside "saved": what stays. Null: nothing. */
+  words: string | null;
+  /** The draft could not be taken off the computer, said in words. */
   notKept: string | null;
 }
 
+export type GaveUp = { ok: true; draft: Draft; stays: Stays[]; words: string | null; notKept: string | null } | Stopped;
+
 export const LOST_SAVE_LINE = 'The save was cut off before OnlyWorlds answered. Press Save again: nothing is saved twice.';
 export const LOST_GIVE_UP_LINE = 'OnlyWorlds did not answer. Press it again to finish taking out what was saved.';
+export const UNREAD_LINE = 'The answer that came was not from OnlyWorlds. If this network asks you to sign in, do that first, then press again.';
+export const UNKEPT_LINE = 'This computer cannot keep a note of what is sent to your world. Go on anyway, and leave this page open until it is finished?';
+export const OTHER_WORLD_LINE = 'This key is for another world. Nothing was changed. Use the key of the world this map belongs to.';
+export const SAVED_KEPT_LINE = 'The map is saved. Its copy on this computer could not be deleted: delete it from your list.';
+export const SAVED_ELSEWHERE_LINE = 'The map is saved as it was here, and it was changed in another tab meanwhile. Open it again and press Save there for the rest.';
+
+/** How long a batch with no answer may still be written: the server can hold one for minutes behind another write. */
+export const LANDS_WITHIN_MS = 10 * 60_000;
+/** How often the map is read and put right in one press before the save stops. */
+const TURNS = 4;
 
 /** Thrown inside a run, to stop it with its words. */
 class Stop extends Error {
   constructor(
     readonly why: StopWhy,
     readonly words: string,
-    readonly more: { wrong?: boolean; row?: { id: string; type: string }; error?: unknown } = {},
+    readonly more: StopMore = {},
   ) {
     super(words);
   }
@@ -99,6 +149,7 @@ function stopOf(e: unknown, client: WriteClient, lost: string): Stop {
   if (e instanceof Stop) return e;
   const error = e;
   if (e instanceof LostAnswer || isGateway(e)) return new Stop('lost', lost, { error });
+  if (e instanceof SyntaxError) return new Stop('lost', UNREAD_LINE, { error });
   if (e instanceof KeyEnded) return new Stop('key', 'Your sign-in ended. Sign in again, then press Save.', { error });
   if (e instanceof MintFailed) {
     if (e.why === 'pin-required') return new Stop('key', 'Set a PIN on your OnlyWorlds account to save maps in worlds you help build, then sign in again.', { error });
@@ -117,6 +168,7 @@ function stopOf(e: unknown, client: WriteClient, lost: string): Stop {
       client.keyRefused();
       return new Stop('key', client.minted ? 'OnlyWorlds no longer takes the key made for this world. Press Save again to make a new one.' : 'OnlyWorlds did not accept this key.', { error });
     }
+    if (e.code === 'not_author') return new Stop('key', 'Part of this map was put there by another member, and only they or the world’s builders may change it. Sign in as before, then press again.', { error });
     if (e.status === 403) return new Stop('key', 'You may not save in this world.', { error });
     if (e.status === 429) return new Stop('wait', 'OnlyWorlds asks to wait a minute. Then press Save again.', { error });
     if (e.status >= 500) return new Stop('lost', lost, { error });
@@ -126,49 +178,95 @@ function stopOf(e: unknown, client: WriteClient, lost: string): Stop {
   return new Stop('refused', 'Something went wrong on this page, and the save stopped. Press Save again.', { error });
 }
 
-/** The run's own hold on the draft: each change of its save is written down before the call it is about. */
+/** The run's own hold on the draft: what is about to be sent is written down before it goes. */
 class Run {
   notKept: string | null = null;
+  /** Something learned since the last write to the computer. */
+  private unsaid = false;
   constructor(
     public draft: Draft,
-    private readonly store: SaveOptions['store'],
+    private readonly o: SaveOptions,
   ) {}
 
   get save(): DraftSave {
-    return this.draft.save!;
+    return this.draft.save ?? { world: this.draft.world!.id, picture: { sent: false, url: null }, sent: {} };
   }
 
-  async keep(save: DraftSave | null): Promise<void> {
+  /** What an answer said, kept with the next write. */
+  note(save: DraftSave): void {
     this.draft = { ...this.draft, save };
-    const k = await this.store.put(this.draft);
-    if (k.ok) this.notKept = null;
-    else if (k.why === 'elsewhere') throw new Stop('elsewhere', k.words);
-    // Full or refused: the map is still held here, and saving it is the way out. Said in the result.
-    else this.notKept = k.words;
+    this.unsaid = true;
+  }
+
+  /** Written down before a call: without it the call is not made, unless the person said to go on. */
+  async keep(save: DraftSave | null = this.draft.save): Promise<void> {
+    await this.put({ ...this.draft, save });
+    if (this.notKept && !this.o.unkept) throw new Stop('unkept', UNKEPT_LINE);
+  }
+
+  /** Written down when all is done: nothing hangs on it any more. */
+  async put(draft: Draft): Promise<void> {
+    this.draft = draft;
+    const k = await this.o.store.put(draft);
+    if (!k.ok && k.why === 'elsewhere') throw new Stop('elsewhere', k.words);
+    this.notKept = k.ok ? null : k.words;
+    this.unsaid = false;
+  }
+
+  /** The run stops: what was learned is written down if it can be. */
+  async stopped(e: unknown, lost: string): Promise<Stopped> {
+    let s = stopOf(e, this.o.client, lost);
+    if (this.unsaid) await this.put(this.draft).catch((x) => (s = stopOf(x, this.o.client, lost)));
+    return { ok: false, draft: this.draft, why: s.why, words: s.words, ...s.more, notKept: this.notKept };
+  }
+
+  sentRow(id: string, row: SentRow): void {
+    this.note({ ...this.save, sent: { ...this.save.sent, [id]: row } });
   }
 }
 
-export async function saveDraft(draft: Draft, picture: Blob, o: SaveOptions): Promise<Saved | Stopped> {
-  const run = new Run(draft, o.store);
-  try {
-    const needs = saveNeeds(draft);
-    if (needs.world) throw new Stop('needs', 'Choose a world to save this map in.');
-    if (needs.types) throw new Stop('needs', 'Choose what each new element is, then press Save.');
-    if (draft.save && draft.save.world !== draft.world!.id) throw new Stop('elsewhere', 'Part of this map is saved in another world already. Save it there, or take it out of there first.');
-    if (!draft.save) await run.keep({ world: draft.world!.id, picture: { sent: false, url: null }, sent: {} });
+/** The key is for this world: asked at the start of every press, before anything is sent. */
+async function inWorld(client: WriteClient, world: string): Promise<void> {
+  const id = (await client.me())?.world?.id;
+  if (typeof id !== 'string') throw new SyntaxError('the answer names no world');
+  if (id !== world) throw new Stop('key', OTHER_WORLD_LINE);
+}
 
-    const url = run.save.picture.url ?? (await sendPicture(run, picture, o));
-    const items = saveItems(await named(run.draft, o.client), url);
-    await sendRows(run, items, o);
-    o.onStep?.({ at: 'reading', done: 0, of: 1 });
-    const rows = await settle(run, items, o.client);
-    o.onStep?.({ at: 'reading', done: 1, of: 1 });
-    const gone = await o.store.delete(draft.id);
-    return { ok: true, map: draft.id, rows, notKept: gone.ok ? null : gone.words };
+export async function saveDraft(draft: Draft, picture: Blob, o: SaveOptions): Promise<Saved | Stopped> {
+  const run = new Run(draft, o);
+  try {
+    let end: Pick<Saved, 'rows' | 'theirs' | 'stays'> = { rows: new Map(), theirs: [], stays: [] };
+    if (!draft.save?.done) {
+      const needs = saveNeeds(draft);
+      if (needs.world) throw new Stop('needs', 'Choose a world to save this map in.');
+      if (needs.types) throw new Stop('needs', 'Choose what each new element is, then press Save.');
+      const world = draft.world!.id;
+      if (draft.save && draft.save.world !== world) throw new Stop('elsewhere', 'Part of this map is saved in another world already. Save it there, or take it out of there first.');
+      await run.keep();
+      await inWorld(o.client, world);
+
+      const url = run.save.picture.url ?? (await sendPicture(run, picture, o));
+      const items = saveItems(await named(run.draft, o.client), url);
+      await sendRows(run, items, o);
+      end = await settle(run, items, o);
+    }
+    const gone = await o.store.delete(draft.id, true);
+    if (!gone.ok && gone.why === 'elsewhere') throw new Stop('elsewhere', SAVED_ELSEWHERE_LINE);
+    // Still here: marked as done, so that no later press touches a map that is the world's now.
+    if (!gone.ok) await run.put({ ...run.draft, save: { ...run.save, done: true } });
+    const world = run.draft.world?.name ?? null;
+    return { ok: true, map: draft.id, ...end, words: keptWords(end.stays, world), notKept: gone.ok ? null : SAVED_KEPT_LINE };
   } catch (e) {
-    const s = stopOf(e, o.client, LOST_SAVE_LINE);
-    return { ok: false, draft: run.draft, why: s.why, words: s.words, ...s.more, notKept: run.notKept };
+    return run.stopped(e, LOST_SAVE_LINE);
   }
+}
+
+/** What stays though it was taken off: new elements by name, then the rows of the map somebody has touched. */
+function keptWords(stays: readonly Stays[], world: string | null): string | null {
+  const elements = staysWords(stays.filter((s) => !isMapRow(s.type)).map((s) => s.name), world);
+  const onMap = stays.filter((s) => isMapRow(s.type));
+  const rest = onMap.length ? `Somebody has changed ${several(onMap.map(called))} since, so it stays on the map.` : null;
+  return [elements, rest].filter(Boolean).join(' ') || null;
 }
 
 /** The picture up on the media host, once: its address. */
@@ -180,8 +278,7 @@ async function sendPicture(run: Run, picture: Blob, o: SaveOptions): Promise<str
     throw new Stop('refused', 'The picture could not be read on this computer. Nothing was sent.', { error });
   });
   const ticket = await o.client.ticket();
-  // The ticket names the key's own world: a key for another one stops here, before anything is written.
-  if (ticket.prefix !== `u/${world}/`) throw new Stop('refused', 'This key is for another world. Nothing was saved.');
+  if (ticket.prefix !== `u/${world}/`) throw new Stop('key', OTHER_WORLD_LINE);
   const key = pictureKey(world, run.draft.id, picture.type);
   if (!run.save.picture.sent) await run.keep({ ...run.save, picture: { sent: true, url: null } });
   let url: string | null;
@@ -212,19 +309,43 @@ async function named(d: Draft, client: WriteClient): Promise<Draft> {
 }
 
 async function sendRows(run: Run, items: readonly SaveItem[], o: SaveOptions): Promise<void> {
+  const own = new Set(items.map((i) => i.element.id));
   let done = 0;
   o.onStep?.({ at: 'rows', done, of: items.length });
   for (const batch of batchesOf(items, o.batchRows)) {
     let left = batch;
     // Each turn either ends the batch, stops the save, or leaves fewer rows: it cannot go round for ever.
     while (left.length) {
-      const fresh = left.filter((i) => !run.save.sent[i.element.id]);
-      if (fresh.length) await run.keep({ ...run.save, sent: { ...run.save.sent, ...Object.fromEntries(fresh.map((i) => [i.element.id, sentForm(i, run.draft)])) } });
-      const got = readBatch(left, await o.client.createAll(left));
-      if (got.is === 'written') break;
-      if (got.is === 'refused') throw refusal(got.item, got.error?.message, run.draft);
-      const here = await present(o.client, got.held.map((i) => ({ id: i.element.id, type: i.type })));
+      const before = run.save.sent;
+      const sent = { ...before };
+      for (const i of left) sent[i.element.id] = sending(i, run.draft, before[i.element.id] ?? leftBefore(run.draft, i));
+      // Written with no Map there: a batch that holds the Map itself, or nothing that lies on one.
+      const alone = left.some((i) => i.type === 'map') || !left.some((i) => i.type === 'pin' || i.type === 'marker');
+      const mine: LostBatch = { at: Date.now(), row: left[0].element.id };
+      await run.keep({ ...run.save, sent, ...(alone ? { lost: [...(run.save.lost ?? []), mine] } : {}) });
+      const answered = (rest: (l: LostBatch) => LostBatch = (l) => l) => run.note({ ...run.save, lost: run.save.lost?.filter((l) => l !== mine).map(rest) });
+      const got = readBatch(
+        left,
+        await o.client.createAll(left).catch((e) => {
+          // Refused, or never sent: nothing of it is on its way.
+          if ((e instanceof OwApiError && e.status < 500) || e instanceof KeyEnded || e instanceof MintFailed) answered();
+          throw e;
+        }),
+      );
+      if (got.is === 'unread') throw new SyntaxError('the answer is no batch’s');
+      if (got.is === 'written') {
+        answered((l) => ({ ...l, passed: true }));
+        run.note({ ...run.save, sent: { ...run.save.sent, ...Object.fromEntries(left.map((i) => [i.element.id, sentForm(i, run.draft)])) } });
+        break;
+      }
+      answered();
+      if (got.is === 'refused') throw refusal(got.item, got.error, run.draft, own);
+      const here = await present(o.client, got.held.map(nameOf));
       if (got.held.some((i) => !here.has(i.element.id))) throw new Stop('elsewhere', 'Part of this map is held in another world already, so it cannot be saved in this one.');
+      const now = landed(run.save, here);
+      // In the world, and no record of when it was sent: what was drawn then is not known.
+      const unknown = got.held.filter((i) => !before[i.element.id] && !leftBefore(run.draft, i)).map((i) => [i.element.id, { ...now.sent[i.element.id], unknown: true }]);
+      run.note({ ...now, sent: { ...now.sent, ...Object.fromEntries(unknown) } });
       left = left.filter((i) => !here.has(i.element.id));
     }
     done += batch.length;
@@ -232,60 +353,163 @@ async function sendRows(run: Run, items: readonly SaveItem[], o: SaveOptions): P
   }
 }
 
-function refusal(item: SaveItem | null, message: string | undefined, d: Draft): Stop {
+/** What an earlier save, given up, sent of an element it left in this world. */
+function leftBefore(d: Draft, i: SaveItem): SentRow | undefined {
+  const l = d.left?.[i.element.id];
+  return l && l.world === d.world?.id ? { type: l.type, body: l.body, ...(l.also ? { also: l.also } : {}) } : undefined;
+}
+
+/** A batch with no answer whose rows are there has been written, and is on its way no more. With two of them out, which one it was is not known. */
+function landed(save: DraftSave, here: ReadonlyMap<string, Row>): DraftSave {
+  const l = save.lost;
+  return l?.length === 1 && !l[0].passed && here.has(l[0].row) ? { ...save, lost: [] } : save;
+}
+
+const nameOf = (i: SaveItem): RowName => ({ id: i.element.id, type: i.type });
+
+/** A row in words: "the pin “Ada”". */
+function called(r: { type: string; name?: string | null }): string {
+  const name = r.name?.trim();
+  if (r.type === 'map') return 'the map itself';
+  return `${r.type === 'marker' ? 'a point of an outline' : `the ${r.type}`}${name ? ` “${name}”` : ''}`;
+}
+
+function several(names: readonly string[]): string {
+  return names.length > 1 ? `${names[0]} and ${(names.length - 1).toLocaleString('en-US')} more` : names[0];
+}
+
+const calledItem = (i: SaveItem) => called({ type: i.type, name: String(i.element.name ?? '') });
+
+/** One row refused for what it says. A link to a row of this map means that row was just taken out: no fault of this one's. */
+function refusal(item: SaveItem | null, error: BatchSlot['error'] | null, d: Draft, own: ReadonlySet<string>): Stop {
   if (!item) return new Stop('refused', 'OnlyWorlds did not take the map, and did not say why. Nothing of this step was saved.');
-  const name = String(item.element.name ?? '').trim();
-  const what = item.element.id === d.id ? 'the map itself' : `${item.type === 'marker' ? 'a point of an outline' : `the ${item.type}`}${name ? ` “${name}”` : ''}`;
-  return new Stop('row', `OnlyWorlds did not take ${what}: ${message ?? 'no reason given'}`, { row: { id: item.element.id, type: item.type } });
+  const field = error?.param ?? undefined;
+  const target = field ? item.element[field] : null;
+  if (error?.code === 'invalid_link' && typeof target === 'string' && own.has(target)) return missing([{ id: target, type: field === 'map' ? 'map' : field === 'zone' ? 'zone' : String(item.element.element_type) }], field === 'map' ? 'the map itself' : 'part of the map', d);
+  return new Stop('row', `OnlyWorlds did not take ${calledItem(item)}: ${error?.message ?? 'no reason given'}`, { row: { ...nameOf(item), ...(field ? { field } : {}) } });
+}
+
+function missing(rows: RowName[], what: string, d: Draft): Stop {
+  return new Stop('missing', `Some of this map was taken out of ${d.world?.name ?? 'the world'} since: ${what}. Press Save again to put it back.`, { rows });
 }
 
 /** Which of these rows the world holds, each as it is now. */
-async function present(client: WriteClient, rows: readonly { id: string; type: string }[]): Promise<Map<string, Row>> {
+async function present(client: WriteClient, rows: readonly RowName[]): Promise<Map<string, Row>> {
   const byType = new Map<string, string[]>();
   for (const r of rows) byType.set(r.type, [...(byType.get(r.type) ?? []), r.id]);
   const out = new Map<string, Row>();
-  for (const [type, ids] of byType) for (const r of await client.byIds(type, ids)) out.set(r.id, r);
+  for (const [type, ids] of byType) for (const r of await client.byIds(type, ids)) out.set(r.id, { ...r, type });
   return out;
 }
 
-/** The map read again, and what the draft changed since a row was first sent put right on the seq just read. */
-async function settle(run: Run, items: readonly SaveItem[], client: WriteClient): Promise<Map<string, Row[]>> {
-  const { id } = run.draft;
-  const { sent } = run.save;
-  const off = takenOff(sent, items);
-  const all = [...items.map((i) => ({ id: i.element.id, type: i.type })), ...off];
-  const held = await present(client, all.filter((r) => r.type !== 'pin' && r.type !== 'marker'));
-  if (!held.has(id)) throw new Stop('elsewhere', 'The map was saved, and someone took it out of the world since. Press Save to put it back.');
-  for (const type of ['pin', 'marker']) for (const r of await client.list(type, { map: id })) held.set(r.id, { ...r, type });
-
-  for (const i of items) {
-    const row = held.get(i.element.id);
-    const was = sent[i.element.id];
-    const seq = seqOf(row);
-    if (!row || !was || seq === null) continue;
-    const patch = changedSince(was.body, i.element, row);
-    if (!Object.keys(patch).length) continue;
-    const next = await theirs(client.patch(i.type, row.id, patch, seq));
-    if (next) held.set(row.id, next);
-  }
-  for (const r of off) {
-    const seq = seqOf(held.get(r.id));
-    if (seq === null) continue;
-    await theirs(client.delete(r.type, r.id, seq));
-    held.delete(r.id);
-  }
-
-  const type = new Map(all.map((r) => [r.id, r.type]));
-  const rows = new Map<string, Row[]>();
-  for (const r of held.values()) {
-    const t = type.get(r.id) ?? str(r, 'type') ?? '';
-    rows.set(t, [...(rows.get(t) ?? []), r]);
-  }
-  return rows;
+/** Every Pin and Marker on the map, whoever's, and these rows wherever they are. With no Map there, only the rows. */
+async function readMap(client: WriteClient, map: string, rows: readonly RowName[]): Promise<Map<string, Row>> {
+  const lies = (r: RowName) => r.type === 'pin' || r.type === 'marker';
+  const held = await present(client, rows.filter((r) => !lies(r)));
+  if (held.has(map)) for (const type of ['pin', 'marker']) for (const r of await client.list(type, { map })) held.set(r.id, { ...r, type });
+  // A row of ours that lies on no map: its Map was deleted, and its link with it.
+  for (const [id, r] of await present(client, rows.filter((r) => lies(r) && !held.has(r.id)))) held.set(id, r);
+  return held;
 }
 
-/** A write on a seq just read, met by someone else's in the moment between: theirs stays. */
-async function theirs<T>(p: Promise<T>): Promise<T | null> {
+/**
+ * The map read back, put right where this draft's own later changes or a delete's emptied links ask for it,
+ * and read again, until a reading finds nothing to do: then every row is there and lies as drawn, or the
+ * save stops and says which does not.
+ */
+async function settle(run: Run, items: readonly SaveItem[], o: SaveOptions): Promise<Pick<Saved, 'rows' | 'theirs' | 'stays'>> {
+  const { client } = o;
+  const { id } = run.draft;
+  const own = new Set(items.map((i) => i.element.id));
+  const taken = new Set<string>();
+  for (let turn = 0; ; turn++) {
+    o.onStep?.({ at: 'reading', done: 0, of: 1 });
+    const off = takenOff(run.save.sent, items).filter((r) => !taken.has(r.id));
+    const held = await readMap(client, id, [...items.map(nameOf), ...off]);
+    const gone = items.filter((i) => !held.has(i.element.id));
+    if (gone.length) throw missing(gone.map(nameOf), several(gone.map(calledItem)), run.draft);
+
+    const theirs: RowName[] = [];
+    const changed: { item: SaveItem; fields: string[]; seq: number }[] = [];
+    const patches: { item: SaveItem; patch: Record<string, unknown>; seq: number }[] = [];
+    for (const item of items) {
+      const row = held.get(item.element.id)!;
+      const seq = seqOf(row);
+      if (seq === null) throw new Stop('refused', 'OnlyWorlds did not say how this map stands now. Press Save again.');
+      const r = readRow(run.save.sent[row.id], item.element, row);
+      if (Object.keys(r.patch).length) patches.push({ item, patch: r.patch, seq });
+      if (r.changed.length) changed.push({ item, fields: r.changed, seq });
+      if (r.theirs.length) theirs.push(nameOf(item));
+    }
+    const { out, stays } = await toTakeOff(run.save.sent, off, held, client);
+
+    if (!patches.length && !out.length) {
+      if (changed.length) {
+        const sent = { ...run.save.sent };
+        for (const c of changed) sent[c.item.element.id] = { ...sent[c.item.element.id], told: { seq: c.seq, ours: { ...sent[c.item.element.id].told?.ours, ...Object.fromEntries(c.fields.map((k) => [k, c.item.element[k] ?? null])) } } };
+        run.note({ ...run.save, sent });
+        throw new Stop('changed', `Somebody has changed ${several(changed.map((c) => calledItem(c.item)))} in ${run.draft.world?.name ?? 'the world'} since, so the map there is not as you drew it. Press Save again to leave that as it is, or change it here first.`, { rows: changed.map((c) => nameOf(c.item)) });
+      }
+      o.onStep?.({ at: 'reading', done: 1, of: 1 });
+      const type = new Map([...items.map(nameOf), ...off].map((r) => [r.id, r.type]));
+      const rows = new Map<string, Row[]>();
+      for (const r of held.values()) {
+        const t = type.get(r.id) ?? str(r, 'type') ?? '';
+        rows.set(t, [...(rows.get(t) ?? []), r]);
+      }
+      return { rows, theirs, stays };
+    }
+    if (turn >= TURNS) throw new Stop('changed', 'This map keeps changing in the world. Press Save again in a moment.');
+
+    // Every value about to be written is in the record first, so that a cut leaves no doubt whose it is.
+    if (patches.length) await run.keep({ ...run.save, sent: { ...run.save.sent, ...Object.fromEntries(patches.map(({ item }) => [item.element.id, sending(item, run.draft, run.save.sent[item.element.id])])) } });
+    const of = patches.length + out.length;
+    let done = 0;
+    for (const { item, patch, seq } of patches) {
+      o.onStep?.({ at: 'putting right', done: done++, of });
+      const next = await theirsFirst(client.patch(item.type, item.element.id, patch, seq)).catch((e) => {
+        if (isApi(e, 400) || isApi(e, 422)) throw refusal(item, { code: e.code ?? undefined, message: e.message, param: e.param }, run.draft, own);
+        throw e;
+      });
+      if (next) run.sentRow(item.element.id, written(run.save.sent[item.element.id], patch, seqOf(next)));
+    }
+    for (const r of out) {
+      o.onStep?.({ at: 'putting right', done: done++, of });
+      // Met by somebody's write: the next reading says what is theirs.
+      if ((await theirsFirst(client.delete(r.type, r.id, seqOf(held.get(r.id))!).then(() => true))) === null) break;
+      taken.add(r.id);
+    }
+  }
+}
+
+/** Rows sent and since taken off the draft: which go, and which stay (a new element, or one somebody has touched). */
+async function toTakeOff(sent: DraftSave['sent'], off: readonly RowName[], held: ReadonlyMap<string, Row>, client: WriteClient): Promise<{ out: RowName[]; stays: Stays[] }> {
+  const here = off.filter((r) => held.has(r.id));
+  const keep = new Set(here.filter((r) => !isMapRow(r.type) || seqOf(held.get(r.id)) === null || touched(sent[r.id], held.get(r.id)!)).map((r) => r.id));
+  // A Zone and its points go together, or stay together.
+  for (const z of here.filter((r) => r.type === 'zone')) {
+    const points = here.filter((r) => r.type === 'marker' && sent[r.id].body.zone === z.id);
+    if (!keep.has(z.id) && !points.some((p) => keep.has(p.id)) && !(await strangers(client, z, sent)).length) continue;
+    for (const r of [z, ...points]) keep.add(r.id);
+  }
+  const named = (r: RowName): Stays => ({ ...r, name: str(held.get(r.id), 'name') ?? '' });
+  // A Zone's points are said with it.
+  const alone = (r: RowName) => r.type !== 'marker' || !keep.has(String(sent[r.id].body.zone));
+  return { out: here.filter((r) => !keep.has(r.id)), stays: here.filter((r) => keep.has(r.id) && alone(r)).map(named) };
+}
+
+/** What links to a row of the map and is no part of the map this draft drew: an element it made is the world's by now. */
+async function strangers(client: WriteClient, r: RowName, sent: DraftSave['sent'], source?: string): Promise<RowName[]> {
+  try {
+    return (await client.backlinks(r.type, r.id, source)).filter((b) => !sent[b.id] || !isMapRow(sent[b.id].type)).map((b) => ({ id: b.id, type: b.type }));
+  } catch (e) {
+    if (isApi(e, 404) || isApi(e, 410)) return [];
+    throw e;
+  }
+}
+
+/** A write on a seq just read, met by someone else's in the moment between: theirs stays, and this answers null. */
+async function theirsFirst<T>(p: Promise<T>): Promise<T | null> {
   try {
     return await p;
   } catch (e) {
@@ -294,44 +518,93 @@ async function theirs<T>(p: Promise<T>): Promise<T | null> {
   }
 }
 
-export type GaveUp = { ok: true; draft: Draft; notKept: string | null } | Stopped;
-
 /**
- * A save given up for good: every row it put in the world is taken out (only rows this save sent, the
- * Map last), then the picture. The draft stays on the computer, as one never saved. Cut short, it is pressed
- * again and goes on. Refused when someone has since put something of theirs on the map.
+ * A save given up for good: the Pins, points and Zones it put on the map are taken out, then the Map, then
+ * the picture. The elements it made stay in the world, and the words name them. When anybody else has changed
+ * any of those rows, put something of theirs on the map, or linked to it, nothing is taken out. The draft
+ * stays on the computer, as one never saved. Cut short, it is pressed again and goes on.
  */
 export async function giveUpSave(draft: Draft, o: SaveOptions): Promise<GaveUp> {
-  const run = new Run(draft, o.store);
+  const run = new Run(draft, o);
   const { client } = o;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   try {
-    if (!draft.save) return { ok: true, draft, notKept: null };
-    const { sent, world } = draft.save;
-    const ids = Object.entries(sent).map(([id, s]) => ({ id, type: s.type }));
-    if (ids.length) {
-      for (const type of ['pin', 'marker']) {
-        const others = (await client.list(type, { map: draft.id })).filter((r) => !sent[r.id] && linkId(r.map) === draft.id);
-        if (others.length) throw new Stop('elsewhere', 'Someone has added to this map in the world, so it stays there. Save the rest of it, or take it out in the world.');
+    if (!draft.save) return { ok: true, draft, stays: [], words: null, notKept: null };
+    if (draft.save.done) throw new Stop('done', 'This map is saved. To take it out, delete it in its world.');
+    const { world } = draft.save;
+    await run.keep();
+    await inWorld(client, world);
+    for (let turn = 0; ; turn++) {
+      await takeOut(run, o);
+      if (run.save.picture.sent) {
+        // From here on the picture may be gone: a save pressed now sends it again.
+        if (run.save.picture.url) await run.keep({ ...run.save, picture: { sent: true, url: null } });
+        await removePicture(client, pictureKey(world, draft.id, draft.picture.type), sleep);
+        run.note({ ...run.save, picture: { sent: false, url: null } });
       }
-      const here = await present(client, ids);
-      const out = outOrder(ids.filter((r) => here.has(r.id)));
-      let done = 0;
-      for (const r of out) {
-        o.onStep?.({ at: 'taking out', done: done++, of: out.length });
-        const seq = seqOf(here.get(r.id));
-        if (seq === null) throw new Stop('refused', 'OnlyWorlds did not say how this map stands now. Press it again.');
-        await client.delete(r.type, r.id, seq).catch((e) => {
-          throw isApi(e, 412) ? new Stop('elsewhere', 'Someone changed this map in the world just now. Press it again to take it out.', { error: e }) : e;
-        });
-      }
+      const { lost, sent } = run.save;
+      if (!lost?.length) break;
+      // A batch with no answer: it may have been written while the rest was taken out, or may be yet.
+      const late = await present(client, mapRows(sent));
+      if (late.size && turn < TURNS) continue;
+      const waits = Math.max(...lost.map((l) => l.at)) + LANDS_WITHIN_MS - Date.now();
+      if (late.size || waits > 0) throw new Stop('wait', `What had reached the world is taken out. The last part sent was never answered, and may still arrive: press it again in ${minutes(waits)} to finish.`);
+      break;
     }
-    if (draft.save.picture.sent) await removePicture(client, pictureKey(world, draft.id, draft.picture.type), sleep);
-    await run.keep(null);
-    return { ok: true, draft: run.draft, notKept: run.notKept };
+
+    const { sent } = run.save;
+    const here = await present(client, Object.entries(sent).filter(([, s]) => !isMapRow(s.type)).map(([id, s]) => ({ id, type: s.type })));
+    const stays = [...here.values()].map((r) => ({ id: r.id, type: sent[r.id].type, name: str(r, 'name') ?? '' }));
+    const left = { ...draft.left, ...Object.fromEntries(stays.map((s) => [s.id, { ...sent[s.id], world }])) };
+    await run.put({ ...run.draft, save: null, ...(Object.keys(left).length ? { left } : {}) });
+    return { ok: true, draft: run.draft, stays, words: staysWords(stays.map((s) => s.name), draft.world?.name ?? null), notKept: run.notKept };
   } catch (e) {
-    const s = stopOf(e, client, LOST_GIVE_UP_LINE);
-    return { ok: false, draft: run.draft, why: s.why, words: s.words, ...s.more, notKept: run.notKept };
+    return run.stopped(e, LOST_GIVE_UP_LINE);
+  }
+}
+
+const minutes = (ms: number) => {
+  const n = Math.max(1, Math.ceil(ms / 60_000));
+  return n === 1 ? 'a minute' : `${n} minutes`;
+};
+
+const mapRows = (sent: DraftSave['sent']): RowName[] => Object.entries(sent).filter(([, s]) => isMapRow(s.type)).map(([id, s]) => ({ id, type: s.type }));
+
+/** The Map and what this draft put on it, out of the world: all of it, or, when somebody else has a hand in it, none. */
+async function takeOut(run: Run, o: SaveOptions): Promise<void> {
+  const { client } = o;
+  const { sent } = run.save;
+  const map = { id: run.draft.id, type: 'map' };
+  const ids = mapRows(sent);
+  if (!ids.length) return;
+  const here = await readMap(client, map.id, ids);
+  const now = landed(run.save, here);
+  if (now !== run.save) await run.keep(now);
+
+  const world = run.draft.world?.name ?? 'the world';
+  const stay = (rows: RowName[], what: string) => new Stop('elsewhere', `${what}, so nothing was taken out: the map stays in ${world}. You can still save the rest of it, or delete it there yourself.`, { rows });
+  const others = [...here.values()].filter((r) => !sent[r.id]).map((r) => ({ id: r.id, type: String(r.type) }));
+  if (others.length) throw stay(others, 'Somebody has put something of theirs on this map');
+  const theirs = ids.filter((r) => here.has(r.id) && touched(sent[r.id], here.get(r.id)!));
+  if (theirs.length) throw stay(theirs, `Somebody has changed ${several(theirs.map((r) => called({ type: r.type, name: str(here.get(r.id), 'name') })))} since`);
+  for (const r of ids) {
+    if (!here.has(r.id) || (r.type !== 'map' && r.type !== 'zone')) continue;
+    const links = await strangers(client, r, sent);
+    if (links.length) throw stay(links, `Something else in the world now links to ${called({ type: r.type, name: str(here.get(r.id), 'name') })}`);
+  }
+
+  const out = outOrder(ids.filter((r) => here.has(r.id)));
+  let done = 0;
+  for (const r of out) {
+    o.onStep?.({ at: 'taking out', done: done++, of: out.length });
+    const seq = seqOf(here.get(r.id));
+    if (seq === null) throw new Stop('refused', 'OnlyWorlds did not say how this map stands now. Press it again.');
+    // Asked once more at the last moment: taking out the rest may have been long.
+    const late = r.type === 'map' ? await strangers(client, r, sent) : [];
+    if (late.length) throw new Stop('elsewhere', `Somebody has just put something of theirs on this map, so the map stays in ${world}. Press Save to put your part of it back.`, { rows: late });
+    await client.delete(r.type, r.id, seq).catch((e) => {
+      throw isApi(e, 412) ? new Stop('elsewhere', 'Somebody changed this map in the world just now. Press it again.', { rows: [r], error: e }) : e;
+    });
   }
 }
 

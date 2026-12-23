@@ -9,8 +9,12 @@
 // by row: 409 `id_conflict` for a row whose id is held, and 201 for one that WOULD have been made, though
 // nothing was. So a batch with any refusal wrote nothing, a held row of ours is a row already saved once a
 // read finds it in this world, and what is left is sent again as a batch of its own (`readBatch`).
-import { ELEMENT_LABELS } from '@onlyworlds/sdk';
-import type { Draft, DraftSave } from './draft';
+//
+// Whose a value in the world is, is read from the record of what was sent (`SentRow`): one this draft sent
+// at some time is its own and may be written over; any other is somebody else's and is never touched
+// (`readRow`, `touched`).
+import { ELEMENT_LABELS, FIELD_SCHEMA } from '@onlyworlds/sdk';
+import type { Draft, DraftSave, SentRow } from './draft';
 import type { Row } from './types';
 import { plural } from './words';
 
@@ -71,13 +75,20 @@ export interface BatchSlot {
   error?: { code?: string; message?: string; param?: string | null };
 }
 
+/** The rows a map is made of. Any other row a save makes is an element of the world, and stays in it. */
+export function isMapRow(type: string): boolean {
+  return type === 'map' || type === 'zone' || type === 'pin' || type === 'marker';
+}
+
 export type BatchReading =
   /** Every row was written. */
   | { is: 'written' }
   /** Nothing was written: these rows' ids are held already. Read them, and send the rest again. */
   | { is: 'held'; held: SaveItem[] }
   /** Nothing was written: this row was refused for what it says. */
-  | { is: 'refused'; item: SaveItem | null; error: BatchSlot['error'] | null };
+  | { is: 'refused'; item: SaveItem | null; error: BatchSlot['error'] | null }
+  /** No answer of the server's: what became of the batch is not known. */
+  | { is: 'unread' };
 
 /**
  * A batch's answer. A refusal that is not a held id comes first: the batch can never land as it stands. Of
@@ -85,6 +96,7 @@ export type BatchReading =
  * those come after it).
  */
 export function readBatch(items: readonly SaveItem[], answer: { errors: boolean; items: readonly BatchSlot[] }): BatchReading {
+  if (typeof answer?.errors !== 'boolean' || !Array.isArray(answer.items) || answer.items.length !== items.length) return { is: 'unread' };
   if (!answer.errors) return { is: 'written' };
   const held: SaveItem[] = [];
   for (let i = 0; i < items.length; i++) {
@@ -99,25 +111,93 @@ export function readBatch(items: readonly SaveItem[], answer: { errors: boolean;
 // ---- a save pressed again after the draft was changed
 
 /** A row as its first send is remembered: the Pin of an element already in the world without its name. */
-export function sentForm(it: SaveItem, d: Pick<Draft, 'sketches'>): DraftSave['sent'][string] {
+export function sentForm(it: SaveItem, d: Pick<Draft, 'sketches'>): SentRow {
   const body: Record<string, unknown> = { ...it.element };
   if (it.type === 'pin' && !d.sketches.some((s) => s.id === it.element.id)) delete body.name;
   return { type: it.type, body };
 }
 
+/** The fields that say where a row lies: its links, its place, and the Map's picture and size. */
+const PLACE = new Set(['map', 'zone', 'element_type', 'element_id', 'location', 'parent_map', 'x', 'y', 'order', 'image_url', 'width', 'height']);
+const LINKS = new Set(['map', 'zone', 'element_type', 'element_id', 'location', 'parent_map']);
+
+/** A value as it is compared: a field unset, empty or not there is null. */
+function plain(v: unknown): unknown {
+  return v === undefined || v === '' || (Array.isArray(v) && !v.length) ? null : v;
+}
+
+/** The world's value is one this draft sent. */
+function isOurs(was: SentRow, k: string, v: unknown): boolean {
+  return plain(was.body[k]) === v || !!was.also?.[k]?.some((o) => plain(o) === v);
+}
+
+/** The record of a row about to be sent, or written over: what it was, and beside it each value that goes now. */
+export function sending(it: SaveItem, d: Pick<Draft, 'sketches'>, was?: SentRow): SentRow {
+  const form = sentForm(it, d);
+  if (!was) return form;
+  const also: Record<string, unknown[]> = { ...was.also };
+  for (const k of new Set([...Object.keys(was.body), ...Object.keys(form.body)])) {
+    const v = plain(form.body[k]);
+    if (!isOurs(was, k, v)) also[k] = [...(also[k] ?? []), v];
+  }
+  return Object.keys(also).length ? { ...was, also } : was;
+}
+
+/** The record after a write of these fields was answered. The row's own new seq moves what was told with it. */
+export function written(was: SentRow, patch: Record<string, unknown>, seq: number | null): SentRow {
+  const also = Object.fromEntries(Object.entries(was.also ?? {}).filter(([k]) => !(k in patch)));
+  const { also: _, ...rest } = was;
+  return { ...rest, body: { ...was.body, ...patch }, ...(Object.keys(also).length ? { also } : {}), ...(was.told && seq !== null ? { told: { ...was.told, seq } } : {}) };
+}
+
+export interface RowReading {
+  /** What to write: the draft's own later change, or a link a delete has emptied. */
+  patch: Record<string, unknown>;
+  /** Fields the world has otherwise than drawn, by no write of this draft's: to be told. */
+  changed: string[];
+  /** Fields somebody else has changed that are left as they are: told before, or no part of what was drawn. */
+  theirs: string[];
+}
+
 /**
- * What the person changed on a row since it was first sent, where the world's row does not have it yet:
- * the fields to patch. Nothing for a row left as it was, so a change someone else made to it stays.
+ * A row of the draft held against the world's. A name, a kind or a colour somebody else changed is theirs
+ * and no more is said, unless the person changed that same field too.
  */
-export function changedSince(sent: Record<string, unknown>, now: Record<string, unknown>, row: Row): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const k of new Set([...Object.keys(sent), ...Object.keys(now)])) {
-    if (k === 'id' || (k === 'name' && !('name' in sent))) continue;
-    const was = sent[k] ?? null;
-    const is = now[k] ?? null;
-    if (was !== is && (row[k] ?? null) !== is) out[k] = is;
+export function readRow(was: SentRow, now: Record<string, unknown>, row: Row): RowReading {
+  const out: RowReading = { patch: {}, changed: [], theirs: [] };
+  for (const k of new Set([...Object.keys(was.body), ...Object.keys(was.also ?? {}), ...Object.keys(now)])) {
+    if (k === 'id' || (k === 'name' && !('name' in was.body))) continue;
+    const is = plain(now[k]);
+    const v = plain(row[k]);
+    if (v === is) continue;
+    const told = !!was.told && was.told.seq === row.change_seq && k in was.told.ours;
+    if ((v === null && LINKS.has(k)) || isOurs(was, k, v) || (was.unknown && PLACE.has(k))) out.patch[k] = is;
+    // The person knows of it: left as it was drawn, theirs stays; changed here since, the person's goes in.
+    else if (told && plain(was.told!.ours[k]) === is) out.theirs.push(k);
+    else if (told) out.patch[k] = is;
+    else if (PLACE.has(k) || was.unknown || is !== plain(was.body[k])) out.changed.push(k);
+    else out.theirs.push(k);
   }
   return out;
+}
+
+/** Keys of a served row that are the server's own, not a tool's. */
+const SERVED = /^x_(served|review)_/;
+
+/**
+ * Whether anyone but this draft has written on a row since: a value it never sent, or a field filled that
+ * it left empty. A link emptied is a delete's doing, and nobody's writing. A placed element's Pin whose name
+ * was changed is not seen: that name is not remembered.
+ */
+export function touched(was: SentRow, row: Row): boolean {
+  const own = Object.keys(row).filter((k) => /^(x|atlas|shadow)_/.test(k) && !SERVED.test(k));
+  for (const k of new Set([...Object.keys(FIELD_SCHEMA[was.type as keyof typeof FIELD_SCHEMA] ?? {}), ...own, ...Object.keys(was.body)])) {
+    if (k === 'id' || (k === 'name' && !('name' in was.body))) continue;
+    const v = plain(row[k]);
+    if (v === null && (LINKS.has(k) || plain(was.body[k]) === null)) continue;
+    if (!isOurs(was, k, v)) return true;
+  }
+  return false;
 }
 
 /** The order rows are taken out in: nothing goes before what links to it. */
@@ -157,14 +237,25 @@ export interface SaveCounts {
 
 export function saveCounts(d: Draft): SaveCounts {
   const made = new Map<string, number>();
-  for (const s of d.sketches) made.set(s.type ?? '', (made.get(s.type ?? '') ?? 0) + 1);
+  // One an earlier save left in this world is placed there, not made.
+  const fresh = d.sketches.filter((s) => !d.left?.[s.element] || d.left[s.element].world !== d.world?.id);
+  for (const s of fresh) made.set(s.type ?? '', (made.get(s.type ?? '') ?? 0) + 1);
   return {
     pins: d.pins.length + d.sketches.length,
     regions: d.zones.filter((z) => z.shape === 'polygon').length,
     roads: d.zones.filter((z) => z.shape === 'line').length,
     made,
-    rows: 1 + d.zones.length + d.pins.length + 2 * d.sketches.length + d.markers.length,
+    rows: 1 + d.zones.length + d.pins.length + d.sketches.length + fresh.length + d.markers.length,
   };
+}
+
+/** The words for new elements that stay in a world when the map, or their sketch, goes. Null: there are none. */
+export function staysWords(names: readonly string[], world: string | null): string | null {
+  if (!names.length) return null;
+  const said = names.slice(0, 3).map((n) => (n ? `“${n}”` : 'an element with no name'));
+  const more = names.length - said.length;
+  const list = more ? `${said.join(', ')} and ${more.toLocaleString('en-US')} more` : said.length > 1 ? `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}` : said[0];
+  return `${list[0].toUpperCase()}${list.slice(1)} ${names.length === 1 ? 'stays' : 'stay'} in ${world ?? 'the world'}.`;
 }
 
 /** What a save will write, said before it: "a map, 12 pins, 3 regions, 2 roads". What there is none of is left out. */

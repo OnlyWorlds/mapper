@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addPin, addSketch, addZone, newDraft, removeSketch, typeSketches, type Draft } from './draft';
-import { BATCH_BYTES, batchesOf, changedSince, outOrder, pictureKey, readBatch, saveCounts, saveItems, saveNeeds, saveWords, sentForm, takenOff, type SaveItem } from './draft-save';
+import { BATCH_BYTES, batchesOf, outOrder, pictureKey, readBatch, readRow, saveCounts, saveItems, saveNeeds, saveWords, sending, sentForm, staysWords, takenOff, touched, written, type SaveItem } from './draft-save';
 
 const W = { id: '0195e000-0000-7000-8000-000000000001', name: 'Sikelia', private: false };
 const ADA = { id: '0195e000-0000-7000-8000-000000000003', type: 'character', name: 'Ada' };
@@ -38,6 +38,8 @@ describe('what a save writes', () => {
     expect(saveWords(draft())).toBe('a map, 2 pins, 1 region, 1 road, 1 new element');
     expect(saveWords(typeSketches(addSketch(draft(), 'Inn', 1, 1).draft, 'location'))).toBe('a map, 3 pins, 1 region, 1 road, 2 new locations');
     expect(saveWords(newDraft({ name: '', picture: { width: 1, height: 1, type: 'image/webp', bytes: 1 } }))).toBe('a map');
+    const d = typeSketches(draft(), 'location');
+    expect(saveWords({ ...d, left: { [d.sketches[0].element]: { world: W.id, type: 'location', body: {} } } })).toBe('a map, 2 pins, 1 region, 1 road');
     expect(saveCounts(typeSketches(draft(), 'location')).rows).toBe(saveItems(typeSketches(draft(), 'location'), URL_).length);
   });
 });
@@ -73,26 +75,61 @@ describe('a batch’s answer', () => {
   it('another 409 is no held row', () => {
     expect(readBatch(items, { errors: true, items: [{ status: 409, error: { code: 'other' } }, ok, ok] }).is).toBe('refused');
   });
+  it('an answer that is not the server’s is no save: no flag, no slots, or too few of them', () => {
+    for (const a of [{}, null, { errors: false }, { errors: false, items: [ok] }] as never[]) expect(readBatch(items, a)).toEqual({ is: 'unread' });
+  });
   it('errors with none named is a refusal, never a save', () => {
     expect(readBatch(items, { errors: true, items: [ok, ok, ok] })).toEqual({ is: 'refused', item: null, error: null });
   });
 });
 
 describe('a save pressed again', () => {
-  it('patches only what the person changed since, and only where the world does not have it yet', () => {
-    const sent = { id: 'a', x: 1, y: 2, atlas_color: '#111111' };
-    const row = (o: object) => ({ id: 'a', x: 1, y: 2, atlas_color: '#111111', change_seq: 9, ...o });
-    expect(changedSince(sent, { id: 'a', x: 5, y: 2 }, row({}))).toEqual({ x: 5, atlas_color: null });
-    expect(changedSince(sent, { ...sent, x: 5 }, row({ x: 5 }))).toEqual({});
-    // Moved in the world by someone else, untouched here: theirs stays.
-    expect(changedSince(sent, sent, row({ x: 77 }))).toEqual({});
+  const body = { id: 'a', name: 'Reach', map: 'm', x: 1, y: 2, atlas_color: '#111111' };
+  const sent = { type: 'pin', body };
+  const row = (o: object = {}) => ({ ...body, change_seq: 9, ...o });
+  it('patches what the person changed since, only where the world does not have it yet', () => {
+    expect(readRow(sent, { ...body, x: 5, atlas_color: undefined }, row())).toEqual({ patch: { x: 5, atlas_color: null }, changed: [], theirs: [] });
+    expect(readRow(sent, { ...body, x: 5 }, row({ x: 5 }))).toEqual({ patch: {}, changed: [], theirs: [] });
+  });
+  it('a place or a link somebody else changed is told, a name or a colour is theirs, and neither is patched', () => {
+    expect(readRow(sent, body, row({ x: 77, map: 'n', atlas_color: '#222222', description: 'three pages' }))).toEqual({ patch: {}, changed: ['map', 'x'], theirs: ['atlas_color'] });
+    // Changed on both sides: theirs is not written over, and the person hears of it.
+    expect(readRow(sent, { ...body, x: 5, name: 'New' }, row({ x: 77, name: 'Their' }))).toEqual({ patch: {}, changed: ['name', 'x'], theirs: [] });
+  });
+  it('told once at a seq, it is left so; changed on the draft since, that goes in; changed in the world since, it is told anew', () => {
+    const told = { ...sent, told: { seq: 9, ours: { x: 1 } } };
+    expect(readRow(told, body, row({ x: 77 })).theirs).toEqual(['x']);
+    expect(readRow(told, body, row({ x: 78, change_seq: 10 })).changed).toEqual(['x']);
+    expect(readRow(told, { ...body, x: 4 }, row({ x: 77 })).patch).toEqual({ x: 4 });
+  });
+  it('a link a delete has emptied is set again', () => {
+    expect(readRow(sent, body, row({ map: null })).patch).toEqual({ map: 'm' });
+  });
+  it('a value sent since is the draft’s own, whether its answer came or not', () => {
+    const it2 = (x: number) => ({ type: 'pin', element: { ...body, x } });
+    const d = { sketches: [{ id: 'a' }] } as never;
+    const moved = sending(it2(300), d, sent);
+    expect(moved.also).toEqual({ x: [300] });
+    expect(readRow(moved, body, row({ x: 300 })).patch).toEqual({ x: 1 });
+    expect(readRow(moved, { ...body, x: 300 }, row({ x: 555 }))).toEqual({ patch: {}, changed: ['x'], theirs: [] });
+    expect(written(moved, { x: 300 }, 12)).toEqual({ type: 'pin', body: { ...body, x: 300 } });
+  });
+  it('with no record of the first send, the drawing decides where a row lies, and a name is asked', () => {
+    expect(readRow({ ...sent, unknown: true }, body, row({ x: 77, name: 'Their' }))).toEqual({ patch: { x: 1 }, changed: ['name'], theirs: [] });
+  });
+  it('a row is touched by a value never sent or a field filled, not by what the server adds or a delete empties', () => {
+    expect(touched(sent, row({ map: null, created_by: 'u', updated_at: 'now', z: null, description: '', x_served_trimmed: ['a'] }))).toBe(false);
+    for (const o of [{ x: 3 }, { description: 'pages' }, { atlas_label: 'big' }, { x_note: 1 }, { name: 'Other' }]) expect(touched(sent, row(o)), JSON.stringify(o)).toBe(true);
+  });
+  it('what stays is named: one, two, or three and the rest', () => {
+    expect([[], ['Old mill'], ['A', 'B'], ['A', 'B', 'C', 'D', 'E']].map((n) => staysWords(n, 'Sikelia'))).toEqual([null, '“Old mill” stays in Sikelia.', '“A” and “B” stay in Sikelia.', '“A”, “B”, “C” and 2 more stay in Sikelia.']);
   });
   it('a placed element’s name is not remembered for its Pin, nor patched; a sketch’s is', () => {
     const d = typeSketches(draft(), 'location');
     const [placed, sketched] = saveItems(d, URL_).filter((i) => i.type === 'pin');
     expect(sentForm(placed, d).body).not.toHaveProperty('name');
     expect(sentForm(sketched, d).body.name).toBe('Old mill');
-    expect(changedSince(sentForm(placed, d).body, placed.element, { id: placed.element.id, name: 'Ada, renamed' })).not.toHaveProperty('name');
+    expect(readRow(sentForm(placed, d), placed.element, { ...placed.element, name: 'Ada, renamed' })).toEqual({ patch: {}, changed: [], theirs: [] });
   });
   it('rows taken off the draft since are deleted, nothing before what links to it', () => {
     const d = typeSketches(draft(), 'location');
