@@ -1012,6 +1012,13 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     const ten = (await tool(page)).points[2];
     const step = one[0] - was[0];
     check('by keyboard: the arrows move the chosen point, Shift ten times as far, and the map stays', step > 0 && one[1] - was[1] === step && ten[0] - one[0] === 10 * step && (await cam()).cx === c1.cx, JSON.stringify([was, one, ten]));
+    // The same with the focus on one of the line's presses.
+    await page.focus('.tool-done');
+    await page.keyboard.press('ArrowLeft');
+    const there = (await tool(page)).points[2];
+    await page.keyboard.press('ArrowRight');
+    await page.focus('canvas.surface-flat');
+    check('by keyboard: the arrows move it from the tool’s presses too', ten[0] - there[0] === step && (await tool(page)).points[2].join() === ten.join(), JSON.stringify([ten, there]));
     await page.keyboard.press('Delete');
     const three = (await tool(page)).points.length;
     await page.keyboard.press('Control+z');

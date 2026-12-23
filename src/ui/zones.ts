@@ -541,7 +541,7 @@ export class ZoneTools implements MapTool {
     else if (redo) this.step(1);
     else if (e.key === ']') this.choose(1);
     else if (e.key === '[') this.choose(-1);
-    else if (e.key.startsWith('Arrow') && s.chosen !== null && !onButton) this.nudge(e.key, e.shiftKey);
+    else if (e.key.startsWith('Arrow') && s.chosen !== null) this.nudge(e.key, e.shiftKey);
     else if (e.key === 'Escape') {
       if (this.hold?.moving) this.cancel();
       else this.stop(s.zone);
