@@ -855,9 +855,9 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       check('Escape and Cancel ask before changes to an outline are dropped, and only then', wrong.length === 0, wrong.join(' | '));
       await ctx.close();
     }
-    const slowNo = (keel) => keel.fault({ on: (r) => r.path === '/bulk/', then: { ...NO(400, 'validation_error'), delayMs: 5200 } });
-    const closed = async (page, keel, name) => {
-      slowNo(keel);
+    const slowNo = (keel, delayMs) => keel.fault({ on: (r) => r.path === '/bulk/', then: { ...NO(400, 'validation_error'), delayMs } });
+    const closed = async (page, keel, name, delayMs = 5200) => {
+      slowNo(keel, delayMs);
       await begin(page);
       for (const q of QUAD) await click(page, ...q);
       await page.keyboard.press('Enter');
@@ -893,7 +893,8 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       // Somebody typing on a card, or drawing the next one, is not interrupted.
       const { keel, ctx, page } = await session(OWNER, LAPTOP);
       await openMap(page, ISLE, 'The Low Isles');
-      await closed(page, keel, 'Thornmere');
+      // The refusal comes late enough that a slow browser is typing by then.
+      await closed(page, keel, 'Thornmere', 9000);
       await openCard(page, 440, 550);
       await page.click('.zf-name');
       await page.keyboard.type('X');
@@ -905,7 +906,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       await page.click('.zone-discard').catch(() => {});
       await page.click('.discard-yes').catch(() => {});
       await idle(page);
-      await closed(page, keel, 'Thornmere');
+      await closed(page, keel, 'Thornmere', 9000);
       await begin(page);
       for (const [x, y] of QUAD.slice(0, 2)) await click(page, x + 300, y);
       await until(page, () => /was not saved/.test(document.querySelector('.board-status')?.textContent ?? ''));
