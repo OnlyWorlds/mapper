@@ -53,6 +53,9 @@ export interface BoardPanelOptions {
   store: WorldStore;
   zonesRead: () => boolean;
   readZone: (id: string) => Promise<{ zone: Row; markers: Row[] }>;
+  /** What a region drawn on an account with no PIN needs of the page (ui/zones.ts). */
+  tryAgain: () => void;
+  letGo: () => void;
 }
 
 export class BoardPanel implements BoardHooks {
@@ -110,6 +113,8 @@ export class BoardPanel implements BoardHooks {
       zonesRead: o.zonesRead,
       worldZones: async () => o.held.get('zone') ?? o.read('zone'),
       readZone: o.readZone,
+      tryAgain: o.tryAgain,
+      letGo: o.letGo,
     });
     const counted = (t: string) => {
       const n = o.counts?.[t];
@@ -194,6 +199,10 @@ export class BoardPanel implements BoardHooks {
     clearTimeout(this.savedTimer);
     this.zones.destroy();
     this.endDrag();
+  }
+
+  get mapId(): string {
+    return this.o.mapId;
   }
 
   // ---- BoardHooks
@@ -732,9 +741,11 @@ export class BoardPanel implements BoardHooks {
     this.emptyLine.hidden = pins === null || pins > 0 || !s?.complete;
     // A touch chooses a row, never drags it, and the list is a sheet opened by Elements.
     this.emptyLine.textContent = isPhone() ? EMPTY_BOARD_TOUCH_LINE : EMPTY_BOARD_LINE;
-    this.statusWords.textContent = b.status ?? '';
+    // The tools went off with a region in hand: that region's own line, which says how it can still be saved.
+    const said = this.zones.offLine() ?? b.status;
+    this.statusWords.textContent = said ?? '';
     this.statusRetry.hidden = !b.statusRetry;
-    this.statusLine.hidden = !b.status;
+    this.statusLine.hidden = !said;
     this.statusLine.classList.toggle('failure', !b.statusGood);
     this.statusLine.classList.toggle('note', b.statusGood);
     const saving = b.zones.savingLine;
