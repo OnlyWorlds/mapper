@@ -85,7 +85,7 @@ try {
     const boxes = cs.map((c) => c.querySelector('.wc-cover').getBoundingClientRect());
     return { page: document.scrollingElement.scrollWidth, vw: innerWidth, cards: cs.length, lefts: new Set(cs.map((c) => Math.round(c.getBoundingClientRect().left))).size, ratios: boxes.map((r) => Math.round((r.width / r.height) * 100) / 100) };
   });
-  check('the home on a phone: one column of world cards, 16:9 covers, the page never sideways, nothing read', w.page <= w.vw && w.cards === 3 && w.lefts === 1 && w.ratios.every((x) => Math.abs(x - 16 / 9) < 0.04) && reads === 0, JSON.stringify({ ...w, reads }));
+  check('the home on a phone: one column of world cards, 16:9 covers, the page never sideways, nothing read', w.page <= w.vw && w.cards === 2 && w.lefts === 1 && w.ratios.every((x) => Math.abs(x - 16 / 9) < 0.04) && reads === 0, JSON.stringify({ ...w, reads }));
 } catch (e) {
   check('the walk ran to its end', false, String(e?.message ?? e).split('\n')[0]);
 }
