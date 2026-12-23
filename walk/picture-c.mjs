@@ -305,6 +305,14 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     await page.keyboard.press('Delete');
     check('C3 a line never falls under two points', (await tool(page)).points.length === 2);
     await page.keyboard.press('Escape');
+    // Out and back on itself: the handle pressed says which edge takes the point.
+    await page.keyboard.press('Escape');
+    await add(page, 'Dead end', [[300, 120], [700, 120], [400, 120]], 'line');
+    await page.click('.zone-reshape');
+    await click(page, 550, 120);
+    const folded = (await tool(page)).points;
+    check('C3 on a line that runs back over itself the point goes on the edge whose handle was pressed', folded.length === 4 && near([folded[2]], [[550, 120]]), JSON.stringify(folded));
+    await page.keyboard.press('Escape');
     check('shape: no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close();
   });
@@ -623,6 +631,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     await begin(page);
     for (const q of QUAD) await click(page, ...q);
     await page.click('button.back');
+    await page.waitForSelector('#leave-words');
     const ask = await text(page, '#leave-words');
     await page.click('.leave-stay');
     const kept = (await tool(page))?.points.length;

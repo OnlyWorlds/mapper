@@ -58,7 +58,7 @@ type State =
   | { k: 'shaping'; zone: string; look: Look; before: Outline; now: Outline; past: Outline[]; future: Outline[]; chosen: string | null };
 
 /** What a pointer has hold of while an outline is changed. */
-type Hold = { k: 'point'; id: string } | { k: 'mid'; at: XY } | { k: 'centre' };
+type Hold = { k: 'point'; id: string } | { k: 'mid'; at: XY; edge: number } | { k: 'centre' };
 
 const isTouch = (e: PointerEvent) => e.pointerType !== 'mouse';
 
@@ -492,14 +492,14 @@ export class ZoneTools implements MapTool {
     return this.state?.k === 'shaping' ? `zone:${this.state.zone}@${this.o.mapId}` : null;
   }
 
-  private mids(o: Outline): XY[] {
+  private mids(o: Outline): (XY & { edge: number })[] {
     const scale = this.view!.scaleNow();
     const n = o.shape === 'polygon' ? o.points.length : o.points.length - 1;
-    const out: XY[] = [];
+    const out: (XY & { edge: number })[] = [];
     for (let i = 0; i < n; i++) {
       const a = o.points[i];
       const b = o.points[(i + 1) % o.points.length];
-      if (Math.hypot(b.x - a.x, b.y - a.y) * scale >= MID_FROM_PX) out.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+      if (Math.hypot(b.x - a.x, b.y - a.y) * scale >= MID_FROM_PX) out.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, edge: i });
     }
     return out;
   }
@@ -565,20 +565,23 @@ export class ZoneTools implements MapTool {
     if (best) return { k: 'point', id: best.id };
     const c = this.centreOf(s.now);
     if (near({ x: c.at[0], y: c.at[1] }, CENTRE_R + 2, c.dx, c.dy) !== null) return { k: 'centre' };
-    let mid: { at: XY; d: number } | null = null;
+    let mid: { at: XY & { edge: number }; d: number } | null = null;
     for (const m of this.mids(s.now)) {
       const d = near(m, 8);
       if (d !== null && (!mid || d < mid.d)) mid = { at: m, d };
     }
-    return mid ? { k: 'mid', at: mid.at } : null;
+    return mid ? { k: 'mid', at: mid.at, edge: mid.at.edge } : null;
   }
 
   /** The point a middle handle adds, put on its edge; whether there was room for one. */
   private addPoint(s: Extract<State, { k: 'shaping' }>, hold: NonNullable<ZoneTools['hold']>): boolean {
     if (hold.on.k !== 'mid') return false;
-    const got = insertPoint(hold.from, hold.on.at, this.frame(), () => crypto.randomUUID());
+    // On that edge alone: where two lie on each other (a road out and back), the place would not say which.
+    const { points } = hold.from;
+    const i = hold.on.edge;
+    const got = insertPoint({ ...hold.from, shape: 'line', points: [points[i], points[(i + 1) % points.length]] }, hold.on.at, this.frame(), () => crypto.randomUUID());
     if (!got.id) return false;
-    s.now = got.outline;
+    s.now = { ...hold.from, points: [...points.slice(0, i + 1), got.outline.points[1], ...points.slice(i + 1)] };
     hold.id = got.id;
     return true;
   }
