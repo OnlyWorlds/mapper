@@ -343,9 +343,9 @@ export class ZoneTools implements MapTool {
   }
 
   /** The question before what could be finished is dropped. */
-  private discardBox(words: string, drop: () => void, keep: () => void): HTMLElement {
+  private discardBox(words: string, drop: () => void, keep: () => void, stays = 'Keep it'): HTMLElement {
     return h('div', { class: 'zone-ask discard-ask', role: 'group' }, h('p', {}, words),
-      h('p', { class: 'zone-acts' }, button('Discard', drop, { class: 'danger discard-yes' }), ' ', button('Keep it', keep, { class: 'quiet discard-no' })));
+      h('p', { class: 'zone-acts' }, button('Discard', drop, { class: 'danger discard-yes' }), ' ', button(stays, keep, { class: 'quiet discard-no' })));
   }
 
   /** Out of the tool: the map answers to a press again. `select`: a region to open the card of. */
@@ -404,7 +404,7 @@ export class ZoneTools implements MapTool {
     if (!s) return;
     if (kind === 'asking' && s.k !== 'naming') {
       this.line.append(s.k === 'drawing' ? this.discardBox(discardAsk(s.d.shape, s.d.points.length), () => this.stop(), () => this.keep())
-        : this.discardBox(dropChangesAsk(s.look.name || null), () => this.stop(s.zone), () => this.keep()));
+        : this.discardBox(dropChangesAsk(s.look.name || null), () => this.stop(s.zone), () => this.keep(), 'Keep them'));
       return;
     }
     const acts = h('p', { class: 'tool-acts' });
