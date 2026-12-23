@@ -46,7 +46,7 @@ export interface ZoneToolsOptions {
   /** Every Zone of the world, read once, for the kinds its people use. */
   worldZones: () => Promise<Row[]>;
   /** A Zone and its Markers on every map, as the world has them now, for the question before a delete. */
-  readZone: (id: string) => Promise<{ zone: Row; markers: Row[] }>;
+  readZone: (id: string) => Promise<{ zone: Row; markers: Row[]; links: string[] }>;
   /** The board's tools went off for want of a PIN: one more try, in case it is set by now. */
   tryAgain: () => void;
   /** Nothing drawn is in hand any more on a board whose tools are off: the map can be shown as it is for a reader. */
@@ -124,7 +124,7 @@ export class ZoneTools implements MapTool {
   private others: [number, number][] = [];
   private othersOf: unknown = null;
   private card: { id: string; el: HTMLElement; head: HTMLElement; type: HTMLElement; said: HTMLElement; fields: Fields; acts: HTMLElement; shown: string } | null = null;
-  private asking: { id: string; is: 'counting' } | { id: string; is: 'asked'; d: Difference; points: number; maps: number } | { id: string; is: 'failed' } | null = null;
+  private asking: { id: string; is: 'counting' } | { id: string; is: 'asked'; d: Difference; points: number; maps: number; links: string[] } | { id: string; is: 'failed' } | null = null;
   private kinds: string[] = kindsOffered([]);
   private kindsRead = false;
   /** The map was left: what comes back now waits for its next opening. */
@@ -1041,17 +1041,17 @@ export class ZoneTools implements MapTool {
     // The presses stay the same ones while what they say does: a name saved as one of them is pressed loses no press.
     const key = JSON.stringify([rest, this.asking && { ...this.asking, d: null }]);
     const q = c.acts.querySelector('#zone-delete-q');
-    if (q && this.asking?.is === 'asked') q.textContent = deleteAsk(name, shape, this.asking.points, this.asking.maps);
+    if (q && this.asking?.is === 'asked') q.textContent = deleteAsk(name, shape, this.asking.points, this.asking.maps, this.asking.links.length);
     if (key === c.shown) return;
     c.shown = key;
     const kept = c.acts.contains(document.activeElement);
     clear(c.acts);
     const a = this.asking?.id === c.id ? this.asking : null;
     if (a?.is === 'asked') {
-      const q = h('p', { id: 'zone-delete-q' }, deleteAsk(name, shape, a.points, a.maps));
+      const q = h('p', { id: 'zone-delete-q' }, deleteAsk(name, shape, a.points, a.maps, a.links.length));
       const yes = button('Delete', () => {
         this.asking = null;
-        if (!board.zones.remove(c.id, mapId, a.d)) return;
+        if (!board.zones.remove(c.id, mapId, a.d, a.links)) return;
         this.view?.clearSelection();
         this.view?.focusMap();
       }, { class: 'danger zone-delete-yes', 'aria-describedby': 'zone-delete-q' });
@@ -1078,18 +1078,18 @@ export class ZoneTools implements MapTool {
     if (row) this.renderCard(row);
   }
 
-  /** Delete asks once, and says what goes: every point it has on every map is read first. */
+  /** Delete asks once, and says what goes: every point it has on every map, and what links to it, is read first. */
   async askDelete(id: string): Promise<void> {
     if (this.asking?.id === id && this.asking.is === 'counting') return;
     this.card?.fields.leave();
     this.ask(id, { id, is: 'counting' });
     try {
-      const { zone, markers } = await this.o.readZone(id);
+      const { zone, markers, links } = await this.o.readZone(id);
       if (this.asking?.id !== id) return;
       const own = markers.map((m) => ({ ...m, zone: linkId(m.zone), map: linkId(m.map) }) as Row);
       const { difference: d } = zoneRemoved(zone, own, this.o.mapId);
       const maps = new Set(own.filter((m) => m.zone === id && m.map && m.map !== this.o.mapId).map((m) => m.map));
-      this.ask(id, { id, is: 'asked', d, points: d.remove.filter((r) => r.type === 'marker').length, maps: maps.size });
+      this.ask(id, { id, is: 'asked', d, points: d.remove.filter((r) => r.type === 'marker').length, maps: maps.size, links });
     } catch {
       if (this.asking?.id === id) this.ask(id, { id, is: 'failed' });
     }

@@ -283,6 +283,18 @@ export class Api {
     return { rows, over: false };
   }
 
+  /** The head of every element that links to this one, as this reader is served them. */
+  async backlinks(type: string, id: string, signal?: AbortSignal): Promise<{ id: string; type: string }[]> {
+    const out: { id: string; type: string }[] = [];
+    let cursor: string | undefined;
+    do {
+      const p = await this.run(() => this.#client.backlinks(type, id, { limit: 1000, ...(cursor ? { cursor } : {}) }), signal);
+      out.push(...p.data.map((r) => ({ id: r.id, type: r.type as string })));
+      cursor = p.has_more && p.next_cursor ? p.next_cursor : undefined;
+    } while (cursor);
+    return out;
+  }
+
   /** Bodies by id, in calls of at most 200 (one type a call). */
   async byIds(type: string, ids: readonly string[], onCall?: (rows: Row[]) => void, signal?: AbortSignal): Promise<Row[]> {
     const out: Row[] = [];

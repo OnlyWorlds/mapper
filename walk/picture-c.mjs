@@ -623,8 +623,37 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     const q = await text(s.page, '#zone-delete-q');
     await s.page.keyboard.press('Enter');
     await idle(s.page);
+    check('C7 with nothing linked to it, the question says nothing of links', !/link/.test(q), q);
     check('C7 on this map alone: asked once, then its points go before it, and nothing is left behind', q === 'Delete The Fen and its 4 points?' && s.keel.rows(WORLD, 'marker').length === 0 && s.keel.row(WORLD, 'zone', FEN) === null && posts(s.keel).map((w) => w.split('/')[1]).join() === 'marker,marker,marker,marker,zone', JSON.stringify([q, posts(s.keel)]));
     await s.ctx.close();
+  });
+
+  // What links to it goes with it: the question counts it, and a link put there after the question stops the delete.
+  await part('delete-links', async () => {
+    const { keel, ctx, page } = await session(OWNER, LAPTOP, { mod: (rows) => void (rows.location[2].zone = FEN) });
+    await openMap(page, ISLE, 'The Low Isles');
+    await openCard(page, 440, 550);
+    const asks = async () => {
+      await page.click('.zone-delete');
+      await page.waitForSelector('.zone-delete-yes');
+      return text(page, '#zone-delete-q');
+    };
+    const one = await asks();
+    check('S3 one element links to it: the question says so, before anything is written', one === 'Delete The Fen and its 4 points? 1 element links to it; that link goes with it.' && writes(keel).length === 0, one);
+    const said = await page.evaluate(() => { const e = document.querySelector('#zone-delete-q'); const p = document.querySelector('.panel'); return [e.scrollWidth <= e.clientWidth, p.scrollWidth <= p.clientWidth]; });
+    check('S3 the longer question stays inside the card', said.every(Boolean), said.join());
+    keel.patchDirect(WORLD, 'pin', id(110), { element_type: 'zone', element_id: FEN });
+    await page.click('.zone-delete-yes');
+    await idle(page);
+    check('S3 linked by somebody after the question: nothing goes, and it is said', writes(keel).length === 0 && keel.row(WORLD, 'zone', FEN) !== null && /was changed somewhere else/.test(await text(page, '.board-status')), await text(page, '.board-status'));
+    const two = await asks();
+    await page.click('.zone-delete-yes');
+    await idle(page);
+    check('S3 asked again, it counts both, and then it goes', two === 'Delete The Fen and its 4 points? 2 elements link to it; those links go with it.' && keel.row(WORLD, 'zone', FEN) === null, two);
+    await page.click('.board-bar .undo');
+    await idle(page);
+    check('S3 after Undo the page says how many links did not come back', keel.row(WORLD, 'zone', FEN) !== null && (await text(page, '.board-status')).startsWith('The Fen is back. 2 links to it did not come back.'), await text(page, '.board-status'));
+    await ctx.close();
   });
 
   // meanwhile (C8). Someone else changed it: nothing of theirs is written over, it is said, and shown as it is.

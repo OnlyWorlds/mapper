@@ -8,7 +8,7 @@ import { zoneRemoved } from '../core/outline-diff';
 import { WorldStore } from '../core/store';
 import type { Row } from '../core/types';
 import { deleteAsk, zoneBackAlreadyWords, zoneGoneWords } from '../core/zone-words';
-import { ReadQueue } from '../net/api';
+import { Api, ReadQueue } from '../net/api';
 import { WriteClient } from '../net/write';
 import { Board } from './board';
 import type { ZoneEnd } from './zones';
@@ -54,6 +54,8 @@ function setup() {
     keel.patchDirect(W, type, row.id, {});
   };
   const point = (o: object = {}) => put('marker', { id: THEIRS, name: 'Ben point', zone: FEN, map: MAP, x: 650, y: 650, order: 150, ...o });
+  /** What the page reads before it asks (net/api.ts, backlinks). */
+  const links = () => new Api({ world: W, key: OWNER, fetch }).backlinks('zone', FEN).then((l) => l.filter((r) => r.type !== 'marker'));
   const undo = async () => (board.undoLast(), idle());
   const redo = async () => (board.redoLast(), idle());
   const sent = () => keel.log.filter((r) => r.m !== 'GET').map((r) => `${r.m} ${r.path.split('/')[1]}`);
@@ -69,7 +71,7 @@ function setup() {
     board.retry();
     await idle();
   };
-  return { keel, net, store, board, idle, here, there, ask, put, point, undo, redo, sent, cutOff, again };
+  return { keel, net, store, board, idle, here, there, ask, put, point, links, undo, redo, sent, cutOff, again };
 }
 type S = ReturnType<typeof setup>;
 
@@ -303,7 +305,7 @@ describe('what a delete takes with it', () => {
     const s = setup();
     s.keel.patchDirect(W, 'pin', PIN, { element_type: 'zone', element_id: FEN });
     s.put('location', { id: id(60), name: 'Inn', zone: FEN });
-    const links = await s.board.zones.linksTo(FEN);
+    const links = await s.links();
     expect(links.map((l) => l.id).sort()).toEqual([PIN, id(60)].sort());
     expect(deleteAsk('The Fen', 'polygon', 4, 0, links.length)).toBe('Delete The Fen and its 4 points? 2 elements link to it; those links go with it.');
     expect(deleteAsk('The Fen', 'polygon', 4, 0, 1)).toBe('Delete The Fen and its 4 points? 1 element links to it; that link goes with it.');
@@ -311,7 +313,7 @@ describe('what a delete takes with it', () => {
     s.board.zones.remove(FEN, MAP, s.ask(), links.map((l) => l.id));
     await s.idle();
     expect([s.board.status, s.there()!.length]).toEqual([elsewhereWords('The Fen', 'deleted'), 4]);
-    s.board.zones.remove(FEN, MAP, s.ask(), (await s.board.zones.linksTo(FEN)).map((l) => l.id));
+    s.board.zones.remove(FEN, MAP, s.ask(), (await s.links()).map((l) => l.id));
     await s.idle();
     expect(s.keel.row(W, 'zone', FEN)).toBeNull();
     await s.undo();

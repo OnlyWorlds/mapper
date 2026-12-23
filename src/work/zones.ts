@@ -237,14 +237,6 @@ export class ZoneActs {
   }
 
   /**
-   * What links to a region or a line besides its own points: elements whose link goes when it is deleted. For
-   * the question before a delete (`deleteAsk`), whose answer hands their ids to `remove`.
-   */
-  async linksTo(id: string): Promise<{ id: string; type: string; name: string }[]> {
-    return (await this.linking(id)).filter((r) => r.type !== 'marker').map((r) => ({ id: r.id, type: r.type, name: r.name }));
-  }
-
-  /**
    * A delete asked about and confirmed: `asked` is what the question counted, `links` the elements it named as
    * linking to it. With those given, a link put there since stops the delete, as a point added since does.
    */

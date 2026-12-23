@@ -52,7 +52,7 @@ export interface BoardPanelOptions {
   /** What drawing and changing regions reads: the page's store, whether this map's have all come, and one with all its points. */
   store: WorldStore;
   zonesRead: () => boolean;
-  readZone: (id: string) => Promise<{ zone: Row; markers: Row[] }>;
+  readZone: (id: string) => Promise<{ zone: Row; markers: Row[]; links: string[] }>;
   /** What a region drawn on an account with no PIN needs of the page (ui/zones.ts). */
   tryAgain: () => void;
   letGo: () => void;

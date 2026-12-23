@@ -2470,7 +2470,9 @@ export class App {
         zonesRead: () => steps[2].state === 'done',
         readZone: async (id) => {
           const zone = (await ws.api.get('zone', id, signal)) as unknown as Row;
-          return { zone, markers: await ws.api.all('marker', { zone: id }, undefined, undefined, signal) };
+          const markers = await ws.api.all('marker', { zone: id }, undefined, undefined, signal);
+          const links = (await ws.api.backlinks('zone', id, signal)).filter((r) => r.type !== 'marker').map((r) => r.id);
+          return { zone, markers, links };
         },
         tryAgain: () => {
           board.off = null;
