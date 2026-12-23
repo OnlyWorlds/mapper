@@ -25,7 +25,7 @@ export const PIC = (name) => `https://media.onlyworlds.com/made-up/${name}.png`;
 const SIZE_WAIT = 'This map has no written size, so pins can be placed on it only once its picture has loaded.';
 
 /** A made-up island, as a PNG: sea, a shore, and land that darkens inland. */
-function island(w, h, seed) {
+export function island(w, h, seed) {
   const crc = (buf) => {
     let c = ~0;
     for (const b of buf) {

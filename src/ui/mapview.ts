@@ -137,6 +137,8 @@ export interface MapViewHost {
   mapName(mapId: string): string;
   /** A picture this page holds, by the name the scene gives it. */
   held?(url: string): HeldPicture | null;
+  /** What the bar says is on the map, where it is not the scene's own count. */
+  counts?(): string;
   /** The map's name is changed in place, in the bar. */
   rename?(name: string): void;
   /** Start a new map of a Location on this one. */
@@ -768,9 +770,10 @@ export class MapView implements ModeHost {
   private nameWas = '';
 
   private nameField(name: string): HTMLElement {
-    const i = h('input', { type: 'text', class: 'map-name-edit', autocomplete: 'off', spellcheck: 'false', maxlength: '255', 'aria-label': MAP_NAME_LABEL });
+    const i = h('input', { type: 'text', class: 'map-name-edit', autocomplete: 'off', spellcheck: 'false', maxlength: '255', 'aria-label': MAP_NAME_LABEL, size: '1' });
     this.nameInput = i;
     this.showName(name);
+    const box = h('span', { class: 'name-grow' }, i);
     i.addEventListener('input', () => this.fitName());
     i.addEventListener('change', () => this.keepName());
     i.addEventListener('keydown', (e) => {
@@ -786,12 +789,13 @@ export class MapView implements ModeHost {
         this.focusMap();
       }
     });
-    return i;
+    this.fitName();
+    return box;
   }
 
-  /** The field is as wide as its name. */
+  /** The field is as wide as its name: the same words stand unseen under it. */
   private fitName(): void {
-    if (this.nameInput) this.nameInput.size = Math.max(4, Math.min(40, this.nameInput.value.length + 1));
+    this.nameInput?.parentElement?.setAttribute('data-name', this.nameInput.value);
   }
 
   private showName(name: string): void {
@@ -2143,7 +2147,7 @@ export class MapView implements ModeHost {
     const line = (text: string, cls = '') => box.append(h('p', { class: cls }, text));
     const s = this.scene;
     // Until every read has landed the count line says it is partial: a Zone or a link not read yet is not none.
-    const counts = !s ? '' : this.unsaved ? elementsLine(s.counts) : s.complete ? countsLine(s.counts) : partialCountsLine(s.counts, this.status.read ?? { pins: false, zones: false, stopped: false });
+    const counts = !s ? '' : this.host.counts ? this.host.counts() : this.unsaved ? elementsLine(s.counts) : s.complete ? countsLine(s.counts) : partialCountsLine(s.counts, this.status.read ?? { pins: false, zones: false, stopped: false });
     if (this.els.counts.textContent !== counts) this.els.counts.textContent = counts;
     if (this.line3d) {
       const l = this.line3d;

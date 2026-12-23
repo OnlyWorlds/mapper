@@ -37,6 +37,9 @@
 //   - GET /account/worlds lists the worlds the account owns or is a member of, each row with `role`
 //     (owner or collaborator) and, for a member, `member_role`; a world is read on the token with
 //     `?world=` by its owner or a member;
+//   - POST /account/worlds makes a world the account owns, `{name, pin?, key_name?}`: 201 with its row and its one write
+//     key, shown once; an account with no PIN must send one of 4 digits, which becomes its PIN (left out: 422
+//     naming `pin`); with one, a PIN sent is checked first (wrong: 401 naming `pin`, nothing made). Sent twice, it makes two;
 //   - POST /account/worlds/{id}/keys mints a world key (owner: the owner's key; member: a person's key
 //     at their role), never replayed: a second mint under the same Idempotency-Key makes a second key;
 //     a member's write key while their account has no PIN is 409 `pin_required`; `keep` and `bound`
@@ -368,6 +371,22 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       }
       return json(204, null);
     }
+    if (parts[0] === 'account' && parts[1] === 'worlds' && !parts[2] && m === 'POST') {
+      const body = JSON.parse(req.body ?? '{}');
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      if (!name || name.length > 255) return json(422, envelope('invalid_request', 'name must be 1 to 255 characters.', { param: 'name' }));
+      const a = accOf(t.account);
+      const pin = body.pin === undefined || body.pin === null ? null : String(body.pin);
+      if (!a.pin && (!pin || !/^[1-9]\d{3}$/.test(pin))) return json(422, envelope('invalid_request', 'This account has no PIN yet: send one, 1000 to 9999.', { param: 'pin' }));
+      if (a.pin && pin && pin !== a.pin) return json(401, envelope('invalid_credentials', 'Incorrect PIN.', { param: 'pin' }));
+      if (!a.pin) a.pin = pin;
+      const id = crypto.randomUUID();
+      const rows = new Map(TYPES.map((ty) => [ty, new Map()]));
+      W.set(id, { id, name, pin: a.pin, proposals: false, public: false, owner: t.account, members: {}, rows, tomb: new Map(), tombBy: new Map(), seq: 100, linkBar: 5000, ticketsPerDay: 200, imageRoom: 1024 ** 3 });
+      const key = `ow_w_made${id.replaceAll('-', '')}`;
+      keys[key] = { world: id, scope: 'write', kind: 'owner', role: 'owner', account: t.account, membership: null };
+      return json(201, { id, name, role: 'owner', public_read: false, keys: [{ name: body.key_name ?? '', last4: key.slice(-4), scope: 'WRITE', revoked: false, ended: false }], key });
+    }
     if (parts[0] === 'account' && parts[1] === 'worlds' && !parts[2]) {
       const rows = [];
       for (const w of W.values()) {
@@ -666,7 +685,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       if (!k && !reader && !w.public) return json(404, envelope('not_found', 'World not found.'));
       const types = {};
       for (const t of TYPES) types[t] = w.rows.get(t).size;
-      return json(200, { id: w.id, name: w.name, counts: { total: Object.values(types).reduce((a, b) => a + b, 0), types } });
+      return json(200, { id: w.id, name: w.name, public_read: !!w.public, counts: { total: Object.values(types).reduce((a, b) => a + b, 0), types } });
     }
     if (parts[0] === 'media' || parts[0] === 'bulk') {
       if (!k) return json(401, envelope('invalid_credentials', 'A key is required.'));

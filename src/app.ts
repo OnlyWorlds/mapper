@@ -47,7 +47,7 @@ import { dropFrame, refuseDrops } from './ui/drop';
 import { SavePanel } from './ui/save-panel';
 import { newDraft, unnamed, type DraftWorld } from './core/draft';
 import { draftReading, draftSlice, heldUrl } from './core/draft-scene';
-import { barWords, DELETE_HERE, deleteHereAsk, draftLeaveWords, FROM_PICTURE, FROM_PICTURE_HINT, leftAsTheyAre, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_HERE_LINE, OPEN_AGAIN, SAVE_TO_WORLD, savedInWords, signInToName, SIGN_IN_FOR_LIST } from './core/draft-words';
+import { barWords, DELETE_HERE, deleteHereAsk, draftLeaveWords, FROM_PICTURE, FROM_PICTURE_HINT, leftAsTheyAre, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_HERE_LINE, onItWords, OPEN_AGAIN, SAVE_TO_WORLD, savedInWords, signInToName, SIGN_IN_FOR_LIST } from './core/draft-words';
 import { summaryOf } from './core/draft';
 import { unsavedDrawingWords } from './core/zone-words';
 import { DraftStore } from './net/drafts';
@@ -1694,6 +1694,7 @@ export class App {
       goIn: () => undefined,
       mapName: () => board.draft.name,
       held: (u: string) => (u === url ? { blob: board.picture, w, h: hgt } : null),
+      counts: () => onItWords(board.draft),
       rename: (name: string) => void board.rename(name),
     };
     const mv = new MapView(host, this.page, reading, null, { at: null, element: null, arrives });

@@ -31,6 +31,13 @@ export function nameOfFile(file: string): string {
 const nameOr = (world: string | null | undefined): string => world || 'your world';
 
 export const ONLY_HERE = 'Only on this computer';
+/** What is on it, sketch elements counted with the rest. */
+export function onItWords(d: Pick<Draft, 'pins' | 'sketches' | 'zones'>): string {
+  const lines = d.zones.filter((z) => z.shape === 'line').length;
+  const regions = d.zones.length - lines;
+  const parts = [d.pins.length + d.sketches.length ? plural(d.pins.length + d.sketches.length, 'element') : '', regions ? plural(regions, 'region') : '', lines ? plural(lines, 'line') : ''].filter(Boolean);
+  return parts.join(' · ') || 'Nothing on it yet';
+}
 export const SAVE_TO_WORLD = 'Save to my world';
 export const MAP_NAME_LABEL = 'The map’s name';
 /** In the bar: where the map is, before it is whole in its world. */
