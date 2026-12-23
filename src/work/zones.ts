@@ -794,6 +794,7 @@ export class ZoneActs {
           // Nothing was written: these ids are held. Ours, from an answer that was lost, are done; the rest goes again.
           const here = await this.present(got.held);
           const other = got.held.filter((i) => !here.has(i.element.id) || !readsAs(here.get(i.element.id)!, i.element));
+          if (this.loosePoints(j, other, here)) continue;
           if (other.length && !(await this.renamedHalf(j, other, here))) throw new Stop(zoneBackAlreadyWords(j.name));
           if (j.tries++ >= 4) throw new Stop(refusalWords(j.name, j.notDone, 'change'));
           j.doubt = true;
@@ -814,6 +815,26 @@ export class ZoneActs {
     if (typeof at !== 'number') return false;
     const before = j.tombs.get(first.element.id) ?? null;
     return before === null ? !j.from : at > before;
+  }
+
+  /**
+   * A drawing added again after its Zone alone was deleted: its points are in the world still, on no region. They
+   * are made anew under other ids, since a create never writes over a row. False when any is more than such a point.
+   */
+  private loosePoints(j: Job, other: readonly SaveItem[], here: ReadonlyMap<string, Row>): boolean {
+    const loose = (i: SaveItem) => {
+      const row = here.get(i.element.id);
+      return i.type === 'marker' && !!row && !linkId(row.zone) && readsAs({ ...row, zone: i.element.zone, map: i.element.map }, i.element);
+    };
+    if (j.from || !other.length || !other.every(loose)) return false;
+    const ids = new Map(other.map((i) => [i.element.id, crypto.randomUUID() as string]));
+    const anew = <T extends { id: string }>(r: T): T => (ids.has(r.id) ? { ...r, id: ids.get(r.id)! } : r);
+    j.d = { ...j.d, create: j.d.create.map(anew) };
+    j.sends = writes(j.d);
+    j.draft = { ...j.draft, d: j.d };
+    j.entry = { ...j.entry, zone: { ...j.entry.zone!, d: j.d } };
+    j.batches!.forEach((b, i) => (j.batches![i] = b.map((it) => ({ ...it, element: anew(it.element) }))));
+    return true;
   }
 
   /**

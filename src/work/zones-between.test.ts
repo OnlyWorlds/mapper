@@ -178,6 +178,19 @@ describe('a new region is saved only when all of it is there', () => {
     await s.again();
     expect([s.board.status, s.keel.row(W, 'zone', THORN), s.board.saves, s.board.undoTop, s.ends]).toEqual([zoneGoneWords('Thorn'), null, 0, null, ['waits', 'not']]);
   });
+  it('the form come back with it can add it again, whatever of it was deleted', async () => {
+    for (const alone of [true, false]) {
+      const s = await waiting();
+      if (!alone) for (const n of [51, 52, 53]) s.keel.deleteDirect(W, 'marker', id(n));
+      s.keel.deleteDirect(W, 'zone', THORN);
+      await s.again();
+      thorn(s);
+      await s.idle();
+      expect([s.board.status, s.there(THORN)], String(alone)).toEqual([null, POINTS]);
+      await s.undo();
+      expect([s.board.status, s.keel.row(W, 'zone', THORN)]).toEqual([null, null]);
+    }
+  });
   it('all of it deleted: it is not made again', async () => {
     const s = await waiting();
     for (const n of [51, 52, 53]) s.keel.deleteDirect(W, 'marker', id(n));
