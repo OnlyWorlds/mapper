@@ -7,7 +7,7 @@ import { addPin, addSketch, addZone, movePin, newDraft, removePin, removeSketch,
 import { saveItems } from '../core/draft-save';
 import { ReadQueue } from '../net/api';
 import { DraftStore, STORE_WORDS } from '../net/drafts';
-import { WriteClient } from '../net/write';
+import { MintFailed, WriteClient } from '../net/write';
 import { giveUpSave, LANDS_WITHIN_MS, saveDraft, SAVED_KEPT_LINE, type GaveUp, type Saved, type SaveOptions, type Stopped } from './save-draft';
 
 const W = '0195e000-0000-7000-8000-000000000001';
@@ -89,6 +89,9 @@ async function half(d = draft(), then: 'lose' | 'drop' | 'late' = 'lose') {
   return { ...s, left };
 }
 
+/** A computer with no room for the note of the rows, and room for all else. */
+const cramped = (s: Setup) => ({ put: async (x: Draft) => (Object.keys(x.save?.sent ?? {}).length ? { ok: false as const, why: 'full' as const, words: STORE_WORDS.full } : s.store.put(x)), delete: s.store.delete.bind(s.store) });
+
 const drop = (s: Setup, d: Draft, id: string) => s.put('pin', { id, map: d.id, element_type: 'character', element_id: ADA, x: 1, y: 1 });
 
 describe('the map is read back whole before it leaves the computer', () => {
@@ -144,7 +147,7 @@ describe('the map is read back whole before it leaves the computer', () => {
     const { keel, save, left } = await half();
     keel.deleteDirect(W, 'character', ADA);
     const r = stopped(await save(left));
-    expect(r).toMatchObject({ why: 'row', row: { type: 'pin', field: 'element_id' } });
+    expect(r).toMatchObject({ why: 'row', row: { type: 'pin', field: 'element_id' }, words: 'The pin “Ada” stands for an element that is no longer in Sikelia. Take the pin off, then press Save.' });
     const d = r.draft.pins.reduce((x, p) => removePin(x, p.id), r.draft);
     expect((await save(d)).ok).toBe(true);
   });
@@ -242,7 +245,7 @@ describe('what somebody else has written', () => {
     const b = await half();
     b.keel.patchDirect(W, 'marker', b.left.markers[1].id, { x: 95 });
     const r = (await b.save(removeZone(b.left, b.left.zones[0].id))) as Saved;
-    expect(r).toMatchObject({ ok: true, words: 'Somebody has changed the zone “Reach” since, so it stays on the map.' });
+    expect(r).toMatchObject({ ok: true, words: 'The zone “Reach” was changed in Sikelia since, so it stays on the map.' });
     expect([b.keel.rows(W, 'zone').length, b.keel.rows(W, 'marker').length]).toEqual([1, 3]);
   });
 });
@@ -385,7 +388,7 @@ describe('a computer that keeps no note of the save', () => {
     const d = draft();
     const s = await setup(d);
     // The note of the rows is the write that finds no room.
-    const full = { put: async (x: Draft) => (Object.keys(x.save?.sent ?? {}).length ? { ok: false as const, why: 'full' as const, words: STORE_WORDS.full } : s.store.put(x)), delete: s.store.delete.bind(s.store) };
+    const full = cramped(s);
     expect(stopped(await s.save(d, { store: full }))).toMatchObject({ why: 'unkept', notKept: STORE_WORDS.full });
     expect(s.ids()).toEqual([]);
     s.keel.fault({ on: isBulk, then: 'lose' });
@@ -396,6 +399,140 @@ describe('a computer that keeps no note of the save', () => {
     const moved = movePin(back, back.pins[0].id, 300, 301);
     expect((await s.save(moved)).ok).toBe(true);
     expect(s.lacks(moved)).toBe('');
+  });
+
+  it('given up after a reload: the map found there is said, and neither it nor its picture is touched', async () => {
+    const d = draft();
+    const s = await setup(d);
+    s.keel.fault({ on: isBulk, then: 'lose' });
+    stopped(await s.save(d, { store: cramped(s), unkept: true }));
+    const before = s.ids();
+    const r = stopped(await s.giveUp((await s.read(s.store))!));
+    expect(r).toMatchObject({ why: 'elsewhere', rows: expect.arrayContaining([{ id: d.id, type: 'map' }, { id: d.sketches[0].id, type: 'pin' }]) });
+    expect(r.words).toContain('no note');
+    expect([s.ids(), s.keel.media.size, r.draft.save!.picture.url]).toEqual([before, 1, expect.any(String)]);
+  });
+
+  it('given up after a reload while the rows are still on their way: waited for, not forgotten', async () => {
+    const d = draft();
+    const s = await setup(d);
+    s.keel.fault({ on: isBulk, then: 'late' });
+    stopped(await s.save(d, { store: cramped(s), unkept: true }));
+    expect(stopped(await s.giveUp((await s.read(s.store))!)).why).toBe('wait');
+    s.keel.land();
+    expect(stopped(await s.giveUp((await s.read(s.store))!)).why).toBe('elsewhere');
+  });
+});
+
+describe('a link somebody emptied', () => {
+  it('on purpose stays empty, and is told; one a delete emptied is set again', async () => {
+    const d = draft(2, { location: LOC });
+    const s = await half(d);
+    s.keel.patchDirect(W, 'map', d.id, { location: null });
+    s.keel.patchDirect(W, 'pin', d.pins[0].id, { map: null });
+    s.keel.patchDirect(W, 'pin', d.pins[1].id, { element_type: null, element_id: null });
+    s.keel.deleteDirect(W, 'zone', d.zones[0].id);
+    const r = stopped(await s.save(s.left));
+    expect(r).toMatchObject({ why: 'changed', rows: [{ id: d.id }, { id: d.pins[0].id }, { id: d.pins[1].id }] });
+    expect(s.lacks(d)).toBe('map.location, pin.map, pin.element_type, pin.element_id');
+    expect(await s.save(r.draft)).toMatchObject({ ok: true, theirs: [{ id: d.id }, { id: d.pins[0].id }, { id: d.pins[1].id }] });
+    expect(s.lacks(d)).toBe('map.location, pin.map, pin.element_type, pin.element_id');
+  });
+
+  it('by a delete stays a delete’s, when the save that made the map again was cut before the links', async () => {
+    for (const how of ['lose', 'drop'] as const) {
+      for (let k = 1; ; k++) {
+        const s = await half();
+        s.keel.deleteDirect(W, 'map', s.left.id);
+        let n = 0;
+        let cut = false;
+        s.keel.fault({ on: () => ++n === k && (cut = true), then: how });
+        const second = await s.save(s.left);
+        s.keel.clearFaults();
+        if (!cut) break;
+        const third = second.ok ? second : await s.save((await s.read(s.store))!);
+        expect([how, k, third.ok, s.lacks(s.left)]).toEqual([how, k, true, '']);
+      }
+    }
+  });
+});
+
+describe('a pin somebody only renamed', () => {
+  const renames: [string, Record<string, unknown>][] = [
+    ['another member', { name: 'Ada was murdered here' }],
+    ['the same person in another tool', { name: 'Ada was murdered here', changed_by: null, changed_client: 'atlas' }],
+    ['a member with this tool', { name: 'Ada was murdered here', changed_by: 'mem-ben', changed_client: 'mapper' }],
+  ];
+  it.each(renames)('by %s: Give up takes nothing out, and a save leaves it where it was taken off', async (_who, change) => {
+    const a = await half();
+    const { id } = a.left.pins[0];
+    a.keel.patchDirect(W, 'pin', id, change);
+    const before = a.ids();
+    expect(stopped(await a.giveUp(a.left))).toMatchObject({ why: 'elsewhere', rows: [{ id }] });
+    expect(a.ids()).toEqual(before);
+    const b = await half();
+    const pin = b.left.pins[0].id;
+    b.keel.patchDirect(W, 'pin', pin, change);
+    expect(await b.save(removePin(b.left, pin))).toMatchObject({ ok: true, stays: [{ id: pin, name: 'Ada was murdered here' }], words: 'The pin “Ada was murdered here” was changed in Sikelia since, so it stays on the map.' });
+    expect(b.keel.row(W, 'pin', pin)!.name).toBe('Ada was murdered here');
+  });
+
+  it('a link a delete emptied is nobody’s hand on the row, and a member’s own rows are the member’s', async () => {
+    const d = draft();
+    const s = await setup(d);
+    const ben = { client: s.client(BEN, '2') };
+    s.keel.fault({ on: isBulk, then: 'lose' });
+    const left = stopped(await s.save(d, ben)).draft;
+    s.keel.deleteDirect(W, 'character', ADA);
+    expect((await s.giveUp(left, ben)).ok).toBe(true);
+    expect(s.ids()).toEqual([d.sketches[0].element]);
+  });
+});
+
+describe('the words of a give up', () => {
+  it('never send the person back to Save, whatever stops it', async () => {
+    const heard: string[] = [];
+    const hear = (r: GaveUp) => {
+      const s = stopped(r);
+      heard.push(s.words);
+      expect(`${s.words} ${s.notKept ?? ''}`, s.why).not.toMatch(/\bsav(e|es|ing)\b/i);
+      expect(s.words, s.why).not.toMatch(/did not take the map/);
+    };
+    const says = (status: number, code: string, o: object = {}) => ({ status, headers: { 'retry-after': '1', 'content-type': 'application/json' }, body: JSON.stringify({ error: { code, message: 'no', ...o } }) });
+    const answers = [says(401, 'invalid_credentials', { param: 'API-Pin' }), says(429, 'rate_limited', { param: 'API-Pin' }), says(401, 'key_revoked'), says(403, 'permission_error'), says(403, 'not_author'), says(429, 'quota_exceeded'), says(422, 'invalid_request'), says(500, 'api_error'), says(403, 'storage_full'), { status: 200, headers: {}, body: '<html>' }];
+    for (const then of answers) {
+      const s = await half();
+      s.keel.fault({ on: (r) => (then.status === 200 ? r.path === '/me/' : r.m === 'DELETE'), then });
+      hear(await s.giveUp(s.left));
+    }
+    const ended = await half();
+    const c = ended.client();
+    c.end();
+    hear(await ended.giveUp(ended.left, { client: c }));
+    for (const why of ['pin-required', 'refused', 'ended'] as const) {
+      const s = await half();
+      const mint = new WriteClient({ key: { key: () => Promise.reject(new MintFailed(why)), forget: () => {} }, pin: null, queue: new ReadQueue(), fetch: keelFetch(s.keel) });
+      hear(await s.giveUp(s.left, { client: mint }));
+    }
+    const full = await half();
+    const no = async () => ({ ok: false as const, why: 'full' as const, words: STORE_WORDS.full });
+    hear(await full.giveUp(full.left, { store: { put: no, delete: no } }));
+    const broken = await half();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    hear(await broken.giveUp(broken.left, { onStep: () => { throw new Error('the page'); } }));
+    error.mockRestore();
+    const theirs = await half();
+    drop(theirs, theirs.left, 'p-ben');
+    hear(await theirs.giveUp(theirs.left));
+    const late = await half();
+    late.keel.fault({ on: (r) => r.m === 'DELETE', then: () => (drop(late, late.left, 'p-ben'), null) });
+    hear(await late.giveUp(late.left));
+    const waits = await half(draft(), 'drop');
+    hear(await waits.giveUp(waits.left));
+    const other = await half();
+    hear(await other.giveUp(other.left, { client: other.client(KEY2) }));
+    hear(await other.giveUp({ ...other.left, save: { ...other.left.save!, done: true } }));
+    expect(heard).toHaveLength(21);
   });
 });
 
@@ -459,7 +596,7 @@ it('a map whose Location is gone from the world is saved without it', async () =
   const { keel, save, lacks } = await setup(d);
   keel.deleteDirect(W, 'location', LOC);
   const r = stopped(await save(d));
-  expect(r).toMatchObject({ why: 'row', row: { id: d.id, type: 'map', field: 'location' } });
+  expect(r).toMatchObject({ why: 'row', row: { id: d.id, type: 'map', field: 'location' }, words: 'The place this map belongs to is no longer in Sikelia. Take it off the map, then press Save.' });
   const without = setLocation(r.draft, null);
   expect((await save(without)).ok).toBe(true);
   expect(lacks(without)).toBe('');
@@ -505,7 +642,6 @@ it('an answer that is not the server’s is said as that, and the next press goe
 
 // ---- every call of a save cut, and what may happen before the next press
 
-type Cell = { said: string; world: string; computer: string; bad: string };
 const PRESSES = 5;
 
 /** Pressed until it says saved or stops twice for the same reason; every press is held to the promise. */
@@ -524,44 +660,67 @@ async function toEnd(s: Setup, d: Draft, said: string[], allowed: (lacks: string
 }
 
 const whole = (lacks: string) => lacks === '';
-const BETWEEN: Record<string, (s: Setup, d: Draft, said: string[]) => Promise<string>> = {
-  'nothing': (s, d, said) => toEnd(s, d, said, whole),
-  'the map deleted': async (s, d, said) => (s.keel.deleteDirect(W, 'map', d.id), toEnd(s, d, said, whole)),
-  'a zone deleted': async (s, d, said) => (s.keel.deleteDirect(W, 'zone', d.zones[0].id), toEnd(s, d, said, whole)),
+/** What a cell came to: `bad` when a promise broke, and what somebody else's hand leaves otherwise than drawn. Null: nothing was there yet for it to happen to. */
+type Came = { bad: string; may?: string } | null;
+type Act = (s: Setup, d: Draft, said: string[]) => Promise<Came>;
+const ended = async (s: Setup, d: Draft, said: string[], presses?: Parameters<typeof toEnd>[4]): Promise<Came> => ({ bad: await toEnd(s, d, said, whole, presses) });
+
+const BETWEEN: Record<string, Act> = {
+  'nothing': ended,
+  'the map deleted': async (s, d, said) => {
+    if (!s.keel.row(W, 'map', d.id)) return null;
+    s.keel.deleteDirect(W, 'map', d.id);
+    return ended(s, d, said);
+  },
+  'a zone deleted': async (s, d, said) => {
+    if (!s.keel.row(W, 'zone', d.zones[0].id)) return null;
+    s.keel.deleteDirect(W, 'zone', d.zones[0].id);
+    return ended(s, d, said);
+  },
   'a pin moved by someone': async (s, d, said) => {
-    const there = !!s.keel.row(W, 'pin', d.pins[0].id);
-    if (there) s.keel.patchDirect(W, 'pin', d.pins[0].id, { x: 555 });
-    const bad = await toEnd(s, d, said, (l) => l === (there ? 'pin.x' : ''));
-    if (there && s.keel.row(W, 'pin', d.pins[0].id)?.x !== 555) return 'their pin was moved back';
-    return bad || (there && !said.includes('changed') ? 'their move was not told' : '');
+    const { id } = d.pins[0];
+    if (!s.keel.row(W, 'pin', id)) return null;
+    s.keel.patchDirect(W, 'pin', id, { x: 555 });
+    const may = 'pin.x';
+    const bad = await toEnd(s, d, said, (l) => l === may);
+    return { bad: bad || (s.keel.row(W, 'pin', id)!.x !== 555 ? 'their pin was moved back' : said.includes('changed') ? '' : 'their move was not told'), may };
   },
   'another tab finished': async (s, d, said) => {
     const stale = (await s.read(s.store))!;
     const other = s.tab();
     const r = await s.save((await s.read(other))!, { store: other, batchRows: 6 });
-    if (!r.ok) return `the other tab stopped: ${r.words}`;
-    return toEnd(s, d, said, whole, [() => s.save(stale, { batchRows: 6 }), () => s.save(stale, { batchRows: 6 })]);
+    if (!r.ok) return { bad: `the other tab stopped: ${r.words}` };
+    return ended(s, d, said, [() => s.save(stale, { batchRows: 6 }), () => s.save(stale, { batchRows: 6 })]);
   },
-  'another tab finished, and Give up pressed here': async (s, d, said) => {
+  'another tab finished, and Give up pressed here': async (s, _d, said) => {
     const stale = (await s.read(s.store))!;
     const other = s.tab();
     const r = await s.save((await s.read(other))!, { store: other, batchRows: 6 });
-    if (!r.ok) return `the other tab stopped: ${r.words}`;
+    if (!r.ok) return { bad: `the other tab stopped: ${r.words}` };
+    // Where nothing was ever sent from here, the map there is still this draft's own, and is found.
     const g = await s.giveUp(stale);
     said.push(g.ok ? 'given up' : `give up: ${g.why}`);
-    return s.lacks(d) && `the other tab’s map lacks ${s.lacks(d)}`;
+    return { bad: g.ok ? 'said given up, and the map is there' : '' };
   },
   'another world’s key': async (s, d, said) => {
-    const bad = await toEnd(s, d, said, whole, [(x) => s.save(x, { client: s.client(KEY2), batchRows: 6 })]);
-    return s.ids(W2).length ? 'something was written in the other world' : bad;
+    const came = await ended(s, d, said, [(x) => s.save(x, { client: s.client(KEY2), batchRows: 6 })]);
+    return s.ids(W2).length ? { bad: 'something was written in the other world' } : came;
   },
   'Give up, then Save': async (s, d, said) => {
     const g = await s.giveUp((await s.read(s.store))!);
     said.push(g.ok ? 'given up' : `give up: ${g.why}`);
-    const map = s.keel.row(W, 'map', d.id);
-    if (map || TYPES.some((t) => t !== 'location' && s.keel.rows(W, t).length)) return 'given up, and part of the map is left';
-    return toEnd(s, d, said, whole);
+    return onMap(s) ? { bad: 'given up, and part of the map is left' } : ended(s, d, said);
   },
+};
+
+/** Rows of a map in the world, whoever's: elements are not. */
+const onMap = (s: Setup) => TYPES.filter((t) => t !== 'location').reduce((n, t) => n + s.keel.rows(W, t).length, 0);
+
+/** Give up pressed after this: either all of the map goes, or, with somebody's hand in it, none. */
+const GIVING: Record<string, (s: Setup, d: Draft) => 'goes' | 'stays' | null> = {
+  'a placed element deleted, then Give up': (s, d) => (s.keel.row(W, 'pin', d.pins[0].id) ? (s.keel.deleteDirect(W, 'character', ADA), 'goes') : null),
+  'somebody’s own pin, then Give up': (s, d) => (s.keel.row(W, 'map', d.id) ? (drop(s, d, 'p-ben'), 'stays') : null),
+  'a pin renamed, then Give up': (s, d) => (s.keel.row(W, 'pin', d.pins[0].id) ? (s.keel.patchDirect(W, 'pin', d.pins[0].id, { name: 'Ada was murdered here' }), 'stays') : null),
 };
 
 /** New elements and a region only: a map that any world would take. */
@@ -571,31 +730,137 @@ function sketched(): Draft {
   return d;
 }
 
+/** The call at this place of a press is cut, or something happens at it. Answers what it was, or '' when the press had fewer. */
+function atCall(s: Setup, k: number, then: unknown): { cut: string } {
+  const at = { cut: '' };
+  let n = 0;
+  s.keel.fault({ on: (r) => ++n === k && !!(at.cut = `${r.m} ${r.path.replace(/[0-9a-f-]{36}/, '…')}`), then });
+  return at;
+}
+
+const HOWS = ['lose', 'drop', 'late'] as const;
+const heldIn = async (s: Setup) => ((await s.read()) ? 'the draft' : 'nothing');
+
 describe('each call of a save cut, and something happening before the next press', () => {
   const rows: string[] = [];
+  let empty = 0;
+  const tell = (...cells: string[]) => rows.push(`| ${cells.join(' | ')} |`);
+
   for (const [what, act] of Object.entries(BETWEEN)) {
     it(`${what}: no press says saved while something drawn is missing, and the only copy never goes`, async () => {
       const bad: string[] = [];
-      for (const how of ['lose', 'drop', 'late'] as const) {
+      for (const how of HOWS) {
         for (let k = 1; ; k++) {
           const d = what === 'another world’s key' ? sketched() : draft(5);
           const s = await setup(d);
-          let n = 0;
-          let cut = '';
-          s.keel.fault({ on: (r) => ++n === k && !!(cut = `${r.m} ${r.path}`), then: how });
+          const at = atCall(s, k, how);
           await s.save(d, { batchRows: 6 });
           s.keel.clearFaults();
-          if (!cut) break;
+          if (!at.cut) break;
           const said: string[] = [];
-          const cell: Cell = { said: '', world: '', computer: '', bad: await act(s, d, said) };
-          // Late means late: what was held back lands after all of it.
+          const came = await act(s, d, said);
+          if (!came) {
+            empty++;
+            continue;
+          }
+          // Late means late: what was held back lands after all of it, and changes nothing.
           s.keel.land();
-          cell.said = said.join(', ');
-          cell.world = s.lacks(d) || 'whole';
-          cell.computer = (await s.read()) ? 'the draft' : 'nothing';
-          const twice = s.ids().length !== saveItems(d, '').length ? `${s.ids().length} rows for ${saveItems(d, '').length}` : '';
-          if (cell.bad || twice) bad.push(`${how} ${k} (${cut}): ${cell.bad || twice} [${cell.said}]`);
-          rows.push(`| ${what} | ${how} | ${k} ${cut} | ${cell.said} | ${cell.world} | ${cell.computer} |`);
+          const world = s.lacks(d);
+          const wrong = came.bad || (world === (came.may ?? '') ? '' : `in the end the world lacks ${world}`) || (s.ids().length === saveItems(d, '').length ? '' : `${s.ids().length} rows for ${saveItems(d, '').length}`);
+          if (wrong) bad.push(`${how} ${k} (${at.cut}): ${wrong} [${said}]`);
+          tell(what, how, `${k} ${at.cut}`, said.join(', '), world || 'whole', await heldIn(s));
+        }
+      }
+      expect(bad).toEqual([]);
+    }, 120_000);
+  }
+
+  for (const [what, act] of Object.entries(GIVING)) {
+    it(`${what}: all of the map goes, or none of it`, async () => {
+      const bad: string[] = [];
+      for (const how of HOWS) {
+        for (let k = 1; ; k++) {
+          const d = draft(5);
+          const s = await setup(d);
+          const at = atCall(s, k, how);
+          await s.save(d, { batchRows: 6 });
+          s.keel.clearFaults();
+          if (!at.cut) break;
+          const want = act(s, d);
+          if (!want) {
+            empty++;
+            continue;
+          }
+          const before = s.ids();
+          const g = await s.giveUp((await s.read(s.store)) ?? d);
+          const said = g.ok ? 'given up' : `give up: ${g.why}`;
+          const wrong = want === 'goes' ? (g.ok && !onMap(s) && !s.keel.media.size ? '' : 'part of it is left') : !g.ok && s.ids().join() === before.join() && s.keel.media.size === 1 ? '' : 'something was taken out';
+          if (wrong) bad.push(`${how} ${k} (${at.cut}): ${wrong} [${said}]`);
+          tell(what, how, `${k} ${at.cut}`, said, want === 'goes' ? 'nothing of the map' : 'as it was', await heldIn(s));
+        }
+      }
+      expect(bad).toEqual([]);
+    }, 120_000);
+  }
+
+  it('no note kept, then Give up: what is there is said and left, and what is not there is forgotten', async () => {
+    const bad: string[] = [];
+    for (const how of HOWS) {
+      for (let k = 1; ; k++) {
+        const d = draft(5);
+        const s = await setup(d);
+        const at = atCall(s, k, how);
+        await s.save(d, { batchRows: 6, store: cramped(s), unkept: true });
+        s.keel.clearFaults();
+        if (!at.cut) break;
+        const before = s.ids();
+        const pictures = s.keel.media.size;
+        const g = await s.giveUp((await s.read(s.store))!);
+        const said = [g.ok ? 'given up' : `give up: ${g.why}`];
+        let wrong = onMap(s) ? (!g.ok && s.ids().join() === before.join() && s.keel.media.size === pictures ? '' : 'said given up, or took a part, with the map there') : '';
+        // What was on its way lands: the next press finds it.
+        s.keel.land();
+        if (onMap(s) && g.ok) wrong ||= 'forgotten, and the map came after';
+        if (onMap(s) && !g.ok) {
+          const again = await s.giveUp((await s.read(s.store))!);
+          said.push(again.ok ? 'given up' : `give up: ${again.why}`);
+          if (again.ok) wrong ||= 'said given up with the map there';
+        }
+        if (wrong) bad.push(`${how} ${k} (${at.cut}): ${wrong} [${said}]`);
+        tell('no note kept, then Give up', how, `${k} ${at.cut}`, said.join(', '), onMap(s) ? 'as it was' : 'nothing of the map', await heldIn(s));
+      }
+    }
+    expect(bad).toEqual([]);
+  }, 120_000);
+
+  for (const press of ['Save', 'Give up'] as const) {
+    it(`a batch with no answer is written at each call of the next ${press}`, async () => {
+      const bad: string[] = [];
+      for (const batch of [1, 2]) {
+        for (let j = 1; ; j++) {
+          const d = draft(5);
+          const s = await setup(d);
+          let n = 0;
+          s.keel.fault({ on: (r) => isBulk(r) && ++n === batch, then: 'late' });
+          await s.save(d, { batchRows: 6 });
+          s.keel.clearFaults();
+          const at = atCall(s, j, () => (s.keel.land(), null));
+          const said: string[] = [];
+          let wrong = '';
+          if (press === 'Save') wrong = await toEnd(s, d, said, whole);
+          else {
+            let g: GaveUp;
+            do {
+              g = await s.giveUp((await s.read(s.store))!);
+              said.push(g.ok ? 'given up' : `give up: ${g.why}`);
+            } while (!g.ok && said.length < 3);
+            if (!g.ok) wrong = 'never given up';
+          }
+          s.keel.clearFaults();
+          if (!at.cut) break;
+          wrong ||= press === 'Save' ? s.lacks(d) : onMap(s) || s.keel.media.size ? `${onMap(s)} rows and ${s.keel.media.size} pictures are left` : '';
+          if (wrong) bad.push(`batch ${batch} at ${j} (${at.cut}): ${wrong} [${said}]`);
+          tell(`batch ${batch} written during the next ${press}`, 'late', `${j} ${at.cut}`, said.join(', '), press === 'Save' ? s.lacks(d) || 'whole' : 'nothing of the map', await heldIn(s));
         }
       }
       expect(bad).toEqual([]);
@@ -604,24 +869,26 @@ describe('each call of a save cut, and something happening before the next press
 
   it('each call of a give up cut, then Save: the map is there, whole', async () => {
     const bad: string[] = [];
-    for (const how of ['lose', 'drop'] as const) {
+    for (const how of HOWS) {
       for (let k = 1; ; k++) {
         const d = draft(3);
         const s = await half(d);
-        let n = 0;
-        let cut = '';
-        s.keel.fault({ on: (r) => ++n === k && !!(cut = `${r.m} ${r.path.replace(/[0-9a-f-]{36}/, '…')}`), then: how });
+        const at = atCall(s, k, how);
         const g = await s.giveUp(s.left);
         s.keel.clearFaults();
-        if (!cut) break;
+        if (!at.cut) break;
         const said = [g.ok ? 'given up' : `give up: ${g.why}`];
         const b = await toEnd(s, d, said, whole);
-        if (b) bad.push(`${how} ${k} (${cut}): ${b} [${said}]`);
-        rows.push(`| Save, after a give up cut | ${how} | ${k} ${cut} | ${said.join(', ')} | ${s.lacks(d) || 'whole'} | ${(await s.read()) ? 'the draft' : 'nothing'} |`);
+        if (b) bad.push(`${how} ${k} (${at.cut}): ${b} [${said}]`);
+        s.keel.land();
+        const after = s.lacks(d);
+        // Not guarded, and said at the head of save-draft.ts: a delete carried out after the save still takes its one thing out.
+        if (after && !(how === 'late' && /DELETE|\/v1\/remove/.test(at.cut))) bad.push(`${how} ${k} (${at.cut}): in the end the world lacks ${after}`);
+        tell('Save, after a give up cut', how, `${k} ${at.cut}`, said.join(', '), after ? `whole, then ${after} by the late call` : 'whole', await heldIn(s));
       }
     }
     expect(bad).toEqual([]);
-    expect(rows.length).toBeGreaterThan(200);
-    if ((globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.TABLE) console.log(`TABLE ${rows.length}\n${rows.join('\n')}`);
+    expect(rows.length).toBeGreaterThan(300);
+    if ((globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.TABLE) console.log(`TABLE ${rows.length}, and ${empty} left out\n${rows.join('\n')}`);
   }, 120_000);
 });

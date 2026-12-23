@@ -161,9 +161,10 @@ export interface RowReading {
 
 /**
  * A row of the draft held against the world's. A name, a kind or a colour somebody else changed is theirs
- * and no more is said, unless the person changed that same field too.
+ * and no more is said, unless the person changed that same field too. `standing`: the rows links go to that
+ * are there and have been all along, so that a link to one was emptied by somebody, and not by a delete.
  */
-export function readRow(was: SentRow, now: Record<string, unknown>, row: Row): RowReading {
+export function readRow(was: SentRow, now: Record<string, unknown>, row: Row, standing: ReadonlySet<string> = new Set()): RowReading {
   const out: RowReading = { patch: {}, changed: [], theirs: [] };
   for (const k of new Set([...Object.keys(was.body), ...Object.keys(was.also ?? {}), ...Object.keys(now)])) {
     if (k === 'id' || (k === 'name' && !('name' in was.body))) continue;
@@ -171,25 +172,44 @@ export function readRow(was: SentRow, now: Record<string, unknown>, row: Row): R
     const v = plain(row[k]);
     if (v === is) continue;
     const told = !!was.told && was.told.seq === row.change_seq && k in was.told.ours;
-    if ((v === null && LINKS.has(k)) || isOurs(was, k, v) || (was.unknown && PLACE.has(k))) out.patch[k] = is;
+    const cleared = v === null && LINKS.has(k) && !standing.has(String(now[k === 'element_type' ? 'element_id' : k]));
+    if (cleared || isOurs(was, k, v) || (was.unknown && PLACE.has(k))) out.patch[k] = is;
     // The person knows of it: left as it was drawn, theirs stays; changed here since, the person's goes in.
     else if (told && plain(was.told!.ours[k]) === is) out.theirs.push(k);
     else if (told) out.patch[k] = is;
     else if (PLACE.has(k) || was.unknown || is !== plain(was.body[k])) out.changed.push(k);
     else out.theirs.push(k);
   }
+  // The two halves of a Pin's element are written together or not at all.
+  if ('element_id' in out.patch || 'element_type' in out.patch) for (const k of ['element_type', 'element_id']) out.patch[k] = plain(now[k]);
   return out;
+}
+
+/** What a row's empty links go to by the drawing, where the world has none: to be looked for before they are set again. */
+export function emptied(now: Record<string, unknown>, row: Row): { id: string; type: string }[] {
+  const to: Record<string, unknown> = { map: 'map', parent_map: 'map', zone: 'zone', location: 'location', element_id: now.element_type };
+  return Object.entries(to).flatMap(([k, type]) => (typeof now[k] === 'string' && now[k] && typeof type === 'string' && plain(row[k]) === null ? [{ id: now[k] as string, type }] : []));
 }
 
 /** Keys of a served row that are the server's own, not a tool's. */
 const SERVED = /^x_(served|review)_/;
 
+/** Who writes: the key's membership in the world (null for its owner; undefined where it is not said). */
+export interface Hand {
+  by: string | null | undefined;
+}
+/** This tool's name on what it writes. */
+const TOOL = 'mapper';
+
 /**
- * Whether anyone but this draft has written on a row since: a value it never sent, or a field filled that
- * it left empty. A link emptied is a delete's doing, and nobody's writing. A placed element's Pin whose name
- * was changed is not seen: that name is not remembered.
+ * Whether anyone but this draft has written on a row since: the last write was another member's or another
+ * tool's (where the world says so: a delete's clean-up of links leaves that as it was), or there is a value
+ * this draft never sent, or a field filled that it left empty. A link emptied is a delete's doing, and
+ * nobody's writing. A placed element's Pin renamed is seen by its writer only: that name is not remembered.
  */
-export function touched(was: SentRow, row: Row): boolean {
+export function touched(was: SentRow, row: Row, hand?: Hand): boolean {
+  if (hand?.by !== undefined && row.changed_by !== undefined && row.changed_by !== hand.by) return true;
+  if (row.changed_client !== undefined && row.changed_client !== TOOL) return true;
   const own = Object.keys(row).filter((k) => /^(x|atlas|shadow)_/.test(k) && !SERVED.test(k));
   for (const k of new Set([...Object.keys(FIELD_SCHEMA[was.type as keyof typeof FIELD_SCHEMA] ?? {}), ...own, ...Object.keys(was.body)])) {
     if (k === 'id' || (k === 'name' && !('name' in was.body))) continue;

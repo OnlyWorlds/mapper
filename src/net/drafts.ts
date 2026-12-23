@@ -18,7 +18,7 @@ export type Answer<T> = { ok: true; value: T } | { ok: false; why: StoreWhy; wor
 export const STORE_WORDS: Record<StoreWhy, string> = {
   full: 'This computer has no room left for the map. The last change is not kept: free some space, or save the map to a world.',
   refused: 'This browser did not let the mapper keep the map on this computer. It is lost when you leave this page, unless you save it to a world.',
-  elsewhere: 'This map was changed or deleted in another tab. Open it again to go on.',
+  elsewhere: 'This map was changed, saved or deleted in another tab. Open it again to go on.',
 };
 
 interface Kept {

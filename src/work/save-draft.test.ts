@@ -177,7 +177,7 @@ describe('a save cut short and pressed again', () => {
     keel.patchDirect(W, 'pin', a.id, { x: 555 });
     const first = stopped(await saveDraft(movePin(left, b.id, 9, 99), PICTURE, { client, store }));
     expect(first).toMatchObject({ why: 'changed', rows: [{ id: a.id, type: 'pin' }] });
-    expect(first.words).toContain('the pin “Ada” in Sikelia');
+    expect(first.words).toContain('The pin “Ada” was changed in Sikelia since');
     const r = (await saveDraft(first.draft, PICTURE, { client, store })) as Saved;
     expect(r).toMatchObject({ ok: true, theirs: [{ id: a.id, type: 'pin' }] });
     expect([keel.row(W, 'pin', a.id)!.x, keel.row(W, 'pin', b.id)!.y]).toEqual([555, 99]);
@@ -339,10 +339,12 @@ describe('a save given up', () => {
     expect(keel.writes.length).toBe(before);
   });
 
-  it('one never begun has nothing to give up', async () => {
+  it('one never begun has nothing to give up: in no world nothing is asked, in one only whether it is there', async () => {
     const { keel, client, store } = setup();
-    const d = draft();
-    expect(await giveUpSave(d, { client, store })).toEqual({ ok: true, draft: d, stays: [], words: null, notKept: null });
+    const none = draft(0, null);
+    expect(await giveUpSave(none, { client, store })).toEqual({ ok: true, draft: none, stays: [], words: null, notKept: null });
     expect(keel.log).toEqual([]);
+    expect(await giveUpSave(draft(), { client, store })).toMatchObject({ ok: true, draft: { save: null }, stays: [], words: null, notKept: null });
+    expect(keel.writes).toEqual([]);
   });
 });

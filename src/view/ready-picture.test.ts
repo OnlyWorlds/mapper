@@ -36,7 +36,9 @@ describe('its size as the file says it, before it is unfolded', () => {
     expect(pictureSize(bytes(0, 0, 0, 28, 'ftypavif', 'iiis', ...ispe(512, 512), ...ispe(9000, 7000)), 'avif')).toEqual({ w: 9000, h: 7000 });
     for (const k of ['png', 'webp', 'jpeg', 'avif'] as const) expect(pictureSize(bytes(1, 2, 3), k)).toBeNull();
   });
-  it('past 100 megapixels it is refused with nothing decoded, and at 100 it goes on', async () => {
+  it('past 150 megapixels it is refused with nothing decoded; a large map and a phone’s photo go on', async () => {
+    expect(PICTURE_PIXELS).toBe(150_000_000);
+    for (const [w, h] of [[12288, 8192], [12000, 9000]]) await expect(readyPicture(new Blob([PNG(w, h)]))).rejects.not.toMatchObject({ why: 'large' });
     await expect(readyPicture(new Blob([PNG(10000, PICTURE_PIXELS / 10000 + 1)]))).rejects.toMatchObject({ why: 'large', message: TOO_LARGE_LINE });
     // Here there is no canvas and no decoder at all: anything else is the decoder's word.
     await expect(readyPicture(new Blob([PNG(10000, PICTURE_PIXELS / 10000)]))).rejects.not.toMatchObject({ why: 'large' });

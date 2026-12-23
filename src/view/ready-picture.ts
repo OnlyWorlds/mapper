@@ -16,7 +16,7 @@ export const PICTURE_QUALITY = 0.9;
 /** The upload takes 15 MiB; the picture is kept under 15 MB. */
 export const PICTURE_BYTES = 15_000_000;
 /** The most pixels a picture may have as it comes: unfolded, each takes four bytes of memory. */
-export const PICTURE_PIXELS = 100_000_000;
+export const PICTURE_PIXELS = 150_000_000;
 /** As much of a file as its size is looked for in. */
 const HEAD_BYTES = 2_000_000;
 
@@ -143,7 +143,7 @@ export class PictureRefused extends Error {
 export const NOT_A_PICTURE_LINE = 'This file is not a picture the mapper can use. Choose a PNG, JPEG, WebP or AVIF picture.';
 export const UNREADABLE_LINE = 'This picture could not be opened. It may be damaged, or too large for this browser.';
 export const NOT_ENCODED_LINE = 'This browser could not make the picture ready. Try a smaller one.';
-export const TOO_LARGE_LINE = 'This picture has more than 100 million pixels, too many to open here. Make it smaller first: the map keeps at most 8,192 on its longest side.';
+export const TOO_LARGE_LINE = 'This picture has more than 150 million pixels, too many to open here. Make it smaller first: the map keeps at most 8,192 on its longest side.';
 export const COLOURS_LINE = 'This browser changes the colours of a picture a page prepares, so the map would come out as noise. That is your browser’s protection against fingerprinting: turn it off for this page, or make the map in another browser.';
 
 export async function readyPicture(file: Blob): Promise<ReadyPicture> {

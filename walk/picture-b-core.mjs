@@ -146,7 +146,7 @@ async function walk(which, site) {
     const gif = await ready(Buffer.from('GIF89a\x01\x00\x01\x00\x00\x00\x00;', 'latin1'));
     const broken = await ready(plain.subarray(0, 40));
     const vast = await ready(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0x4e, 0x20, 0, 0, 0x4e, 0x20]), Buffer.alloc(9)]));
-    check('a small file that says it is 20,000 by 20,000 is refused by its header', vast.refused === 'large' && /100 million/.test(vast.words), JSON.stringify(vast));
+    check('a small file that says it is 20,000 by 20,000 is refused by its header', vast.refused === 'large' && /150 million/.test(vast.words), JSON.stringify(vast));
     check('a file of another kind, and a damaged one, are refused in words', gif.refused === 'type' && /PNG, JPEG, WebP or AVIF/.test(gif.words) && broken.refused === 'unreadable', `${gif.words} / ${broken.words}`);
 
     // ---- the store

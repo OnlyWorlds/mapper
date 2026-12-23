@@ -88,6 +88,8 @@ export interface SentRow {
   also?: Record<string, unknown[]>;
   /** The person was told that the world has this row otherwise: at which `change_seq`, and what the draft said then. */
   told?: { seq: number; ours: Record<string, unknown> };
+  /** Its row was gone from the world and is sent once more: what linked to it may be empty by that, and by nobody's wish. */
+  again?: boolean;
   /** The row was in the world already when this record was made: what was first sent is not known. */
   unknown?: boolean;
 }
@@ -443,6 +445,7 @@ function keptRow(s: SentRow): SentRow {
     body: { ...s.body },
     ...(s.also ? { also: { ...s.also } } : {}),
     ...(s.told ? { told: { seq: s.told.seq, ours: { ...s.told.ours } } } : {}),
+    ...(s.again ? { again: true } : {}),
     ...(s.unknown ? { unknown: true } : {}),
   };
 }
