@@ -163,11 +163,15 @@ export function changedWords(at: number, now: number = Date.now()): string {
   return `Changed ${d.getDate()} ${month}${d.getFullYear() === new Date(now).getFullYear() ? '' : ` ${d.getFullYear()}`} at ${time}`;
 }
 
-/** The world a listed map belongs to: a private one's name is never kept here. */
+/** On the card of a map that is whole in its world: to its map there, and to let the copy go. */
+export const OPEN_THERE = 'Open it there';
+export const DELETE_COPY = 'Delete this copy';
+
+/** The world a listed map belongs to. A private one's name is never kept here: it is said only where the person is signed in. */
 export function ofWorldWords(s: Pick<DraftSummary, 'world' | 'saved' | 'halfSaved'>): string | null {
   if (!s.world) return null;
-  const world = s.world.name || (s.world.private ? 'a private world' : 'a world');
-  if (s.saved) return `Saved in ${world}. Only this copy is left here.`;
+  const world = s.world.name || 'a world of yours';
+  if (s.saved) return `Saved in ${world}.`;
   if (s.halfSaved) return `Half saved in ${world}. Open it to finish.`;
   return `For ${world}`;
 }
@@ -175,8 +179,9 @@ export function ofWorldWords(s: Pick<DraftSummary, 'world' | 'saved' | 'halfSave
 /** The one question before a map is deleted here. */
 export function deleteHereAsk(s: Pick<DraftSummary, 'name' | 'world' | 'saved' | 'halfSaved'>): string {
   const world = s.world?.name || 'its world';
-  const ask = `Delete “${s.name || 'A map with no name'}” from this computer?`;
-  if (s.saved) return `${ask} The map in ${world} stays.`;
+  const name = s.name || 'A map with no name';
+  if (s.saved) return `Delete this copy of “${name}”? The map in ${world} stays.`;
+  const ask = `Delete “${name}” from this computer?`;
   if (s.halfSaved) return `${ask} What was saved of it in ${world} stays there. To take that out, open the map and press Give up first.`;
   return `${ask} It is in no world, so it cannot be brought back.`;
 }

@@ -47,7 +47,7 @@ import { dropFrame, refuseDrops } from './ui/drop';
 import { SavePanel } from './ui/save-panel';
 import { newDraft, unnamed, type DraftWorld } from './core/draft';
 import { draftReading, draftSlice, heldUrl } from './core/draft-scene';
-import { barWords, DELETE_HERE, deleteHereAsk, draftLeaveWords, FROM_PICTURE, FROM_PICTURE_HINT, leftAsTheyAre, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_HERE_LINE, onItWords, OPEN_AGAIN, SAVE_TO_WORLD, savedInWords, signInToName, SIGN_IN_FOR_LIST } from './core/draft-words';
+import { barWords, DELETE_COPY, deleteHereAsk, draftLeaveWords, FROM_PICTURE, FROM_PICTURE_HINT, leftAsTheyAre, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_HERE_LINE, ofWorldWords, onItWords, OPEN_AGAIN, OPEN_THERE, SAVE_TO_WORLD, savedInWords, signInToName, SIGN_IN_FOR_LIST } from './core/draft-words';
 import { summaryOf } from './core/draft';
 import { unsavedDrawingWords } from './core/zone-words';
 import { DraftStore } from './net/drafts';
@@ -814,17 +814,20 @@ export class App {
       h('h1', {}, 'OnlyWorlds mapper'),
       h('p', { class: 'purpose' }, 'See a world’s maps, and place pins on one you own or build.'),
       right);
-    const mine = draftCards({
+    const here = draftCards({
       store: this.drafts,
       start: () => this.go({ ...HOME, fresh: 'picture' }),
       open: (id) => this.go({ ...HOME, draft: id }),
+      openThere: (world, map) => this.go({ ...HOME, world, map }),
+      worldName: (id) => this.accountRow(id)?.name || null,
       saving: (id) => this.runs.has(id),
       written: this.written,
       ends: this.runs.values(),
       signal,
     });
-    const home = h('div', { class: 'home column' }, head, said, going, this.howSignIn(), mine, this.sortBar());
-    if (s) home.append(this.mineSection(gen, signal));
+    const home = h('div', { class: 'home column' }, head, said, going, this.howSignIn(), here.el);
+    // Signed in it sorts every section under it; signed out, the public worlds alone, and stands on their heading's line.
+    if (s) home.append(this.sortBar(), this.mineSection(gen, signal, here.named));
     home.append(this.demoSection(), this.waysSection(error));
     this.page.append(home);
     this.sortWords();
@@ -905,6 +908,7 @@ export class App {
     });
     // One name, signed in or out.
     const sec = this.gridSection('demos', 'Public worlds to try', cards, false);
+    if (!this.session) sec.querySelector('h2')!.after(this.sortBar());
     sec.hidden = shown.length === 0;
     this.applyFind();
     return sec;
@@ -954,7 +958,7 @@ export class App {
   }
 
   /** Signed in: the account's worlds, yours then shared with you, every card's maps read in turn. */
-  private mineSection(gen: number, signal: AbortSignal): HTMLElement {
+  private mineSection(gen: number, signal: AbortSignal, onRead: () => void): HTMLElement {
     const status = h('p', { class: 'progress', role: 'status' }, 'Reading your worlds.');
     const box = h('div', { class: 'mine' }, status);
     const load = async () => {
@@ -978,6 +982,7 @@ export class App {
       }
       if (gen !== this.gen) return;
       status.hidden = true;
+      onRead();
       // A demo world on the account's list is shown once, in the person's own section.
       this.page.querySelector('.home-section.demos')?.replaceWith(this.demoSection());
       if (!mine.length) {
@@ -1665,10 +1670,12 @@ export class App {
   /** The map is whole in its world, and only its copy is left here. */
   private savedCopy(draft: DraftBoard['draft'], box: HTMLElement): void {
     const at = draft.world;
+    const s = summaryOf(draft);
+    const named = at && !at.name ? { ...s, world: { ...at, name: this.accountRow(at.id)?.name || null } } : s;
     clear(box);
-    box.append(h('p', {}, `${savedInWords(at?.name ?? null)}.`), h('p', {}, this.link('Open it there', { ...HOME, world: at!.id, map: draft.id })));
-    const ask = h('p', {}, deleteHereAsk(summaryOf(draft)));
-    box.append(ask, h('p', {}, button(DELETE_HERE, () => void this.drafts.delete(draft.id).then((got) => (got.ok ? this.go(HOME) : void (ask.textContent = got.words))), { class: 'danger' })));
+    box.append(h('p', {}, ofWorldWords(named)!), h('p', {}, this.link(OPEN_THERE, { ...HOME, world: at!.id, map: draft.id })));
+    const ask = h('p', {}, deleteHereAsk(named));
+    box.append(ask, h('p', {}, button(DELETE_COPY, () => void this.drafts.delete(draft.id).then((got) => (got.ok ? this.go(HOME) : void (ask.textContent = got.words))), { class: 'danger' })));
   }
 
   /** What is said where a private world's elements cannot be read here. */

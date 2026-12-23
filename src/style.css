@@ -655,6 +655,13 @@ a.back-to { color: var(--text); text-decoration: none; }
 .save-give { margin-top: 0.9rem; padding-top: 0.6rem; border-top: 1px solid var(--border); }
 .save-key { margin-top: 0.6rem; }
 
+/* Signed out, the sort stands on the line of the one heading it sorts. */
+.home-section.demos:has(> .sort) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 1rem; }
+.home-section.demos > .sort { margin: 0; }
+.home-section.demos:has(> .sort) > h2 { margin: 0; }
+.home-section.demos:has(> .sort) > .wgrid, .home-section.demos:has(> .sort) > .section-status { flex: 1 1 100%; margin-top: 0.3rem; }
+.home-section.demos[hidden] { display: none; }
+
 /* The home's list of maps on this computer. */
 .drafts { margin-bottom: 1.4rem; }
 .drafts .draft-start { margin: 0.8rem 0; }

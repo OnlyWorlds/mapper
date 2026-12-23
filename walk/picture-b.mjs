@@ -1277,9 +1277,26 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     const cards = [await card(third), await card(second), await card(first)];
     check('each says its name, when it was changed, and its world', (await text(page, '#drafts-h')) === 'On this computer' && /^Third isle \| Changed today at \d\d:\d\d \| Open \| Delete from this computer$/.test(cards[0]), cards);
     check('a half-saved map says so', /Half saved in .*Open it to finish/.test(cards[2]) && /\| Open \|/.test(cards[2]), cards[2]);
-    check('one that is saved and whose copy is left offers only the delete', /Only this copy is left here/.test(cards[1]) && !/\| Open/.test(cards[1]), cards[1]);
+    check('signed out, one that is saved names no private world: its map there, and the copy to delete', /^Second isle \| Saved in a world of yours\. \| Changed today at \d\d:\d\d \| Open it there \| Delete this copy$/.test(cards[1]), cards[1]);
+    const sort = await page.evaluate(() => {
+      const [h, s, g] = ['.demos h2', '.demos .sort', '.demos .wgrid'].map((q) => document.querySelector(q).getBoundingClientRect());
+      return { line: Math.abs(h.y + h.height / 2 - (s.y + s.height / 2)), right: s.right - g.right, under: g.top - s.bottom, bars: document.querySelectorAll('.sort').length };
+    });
+    check('the sort stands on the line of the heading it sorts, at its right', sort.line < 4 && Math.abs(sort.right) < 2 && sort.under >= 0 && sort.bars === 1, sort);
     const order = await page.evaluate(() => [...document.querySelectorAll('.draft-card')].map((c) => c.dataset.draft));
     check('the last changed first', order[0] === third && order.length === 3, order);
+    // Its own press there, signed out: the map's address, where the page asks for a way in.
+    await page.click(`[data-draft="${second}"] .draft-there`);
+    await until(page, () => /could not be opened/.test(document.querySelector('h1')?.textContent ?? ''));
+    check('Open it there goes to the map’s address, which asks for the sign-in or the key', (await page.evaluate(() => location.search)) === `?world=${SIK}&map=${second}` && (await shown(page, '.signin')) && (await shown(page, '#world-key')), await page.evaluate(() => location.search));
+    await page.goto(`${PROD}/`);
+    await signIn(page, '.signin');
+    await until(page, () => /Sikelia/.test([...document.querySelectorAll('.draft-card .wc-role')].map((e) => e.textContent).join()));
+    check('signed in, the cards name the world, and nothing of its name is kept', /Saved in Sikelia\./.test(await card(second)) && /Half saved in Sikelia\. Open it to finish\./.test(await card(first)) && !(await keepsHere(page)).includes('Sikelia'), [await card(second), await card(first)]);
+    await until(page, () => document.querySelectorAll('.draft-card canvas').length === 3);
+    await shot(page, 'desk-1689-home-signed-in');
+    await page.goto(`${PROD}/`);
+    await until(page, () => document.querySelectorAll('.draft-card canvas').length === 3);
     await page.click(`[data-draft="${third}"] .draft-delete`);
     check('Delete asks once, and says what is lost', (await text(page, '.draft-ask p')) === 'Delete “Third isle” from this computer? It is in no world, so it cannot be brought back.', await text(page, '.draft-ask'));
     await page.keyboard.press('Escape');
@@ -1293,7 +1310,7 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     check('its address says that it is not here, and leads home', /This map is not on this computer/.test((await text(page, '.status-page')) ?? '') && (await page.locator('.status-page a').count()) === 1, await text(page, '.status-page'));
     await page.goto(`${PROD}/?draft=${second}`);
     await until(page, () => /Saved in/.test(document.querySelector('.status-page')?.textContent ?? ''));
-    check('the saved one’s address offers its map in the world, and the delete', (await page.locator('.status-page a').count()) === 1 && (await text(page, '.status-page button')) === 'Delete from this computer', await text(page, '.status-page'));
+    check('the saved one’s address offers its map in the world, and the delete', (await page.locator('.status-page a').count()) === 1 && (await text(page, '.status-page button')) === 'Delete this copy', await text(page, '.status-page'));
     check('list: no console errors', w.errors.length === 0, w.errors.slice(0, 2));
     await w.ctx.close();
   });

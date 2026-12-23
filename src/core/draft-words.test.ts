@@ -60,7 +60,8 @@ describe('the words of a map on this computer', () => {
     const s = summaryOf(start());
     expect(deleteHereAsk(s)).toBe('Delete “Coast” from this computer? It is in no world, so it cannot be brought back.');
     expect(deleteHereAsk({ ...s, halfSaved: true })).toMatch(/What was saved of it in Sikelia stays there/);
-    expect(deleteHereAsk({ ...s, saved: true })).toBe('Delete “Coast” from this computer? The map in Sikelia stays.');
-    expect([ofWorldWords(s), ofWorldWords({ ...s, world: null }), ofWorldWords({ ...s, world: { ...world, name: null as never, private: true } })]).toEqual(['For Sikelia', null, 'For a private world']);
+    expect(deleteHereAsk({ ...s, saved: true })).toBe('Delete this copy of “Coast”? The map in Sikelia stays.');
+    expect([ofWorldWords(s), ofWorldWords({ ...s, world: null }), ofWorldWords({ ...s, world: { ...world, name: null as never, private: true } })]).toEqual(['For Sikelia', null, 'For a world of yours']);
+    expect([ofWorldWords({ ...s, saved: true }), ofWorldWords({ ...s, saved: true, world: { ...world, name: null as never, private: true } })]).toEqual(['Saved in Sikelia.', 'Saved in a world of yours.']);
   });
 });
