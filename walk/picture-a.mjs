@@ -338,7 +338,7 @@ export async function pictureWalk({ browser, which, check: count, base, only = n
       const r = (q) => { const e = document.querySelector(q); const b = e?.getBoundingClientRect(); return b && b.height ? { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), mid: Math.round((b.top + b.bottom) / 2) } : null; };
       return { name: r('.map-name'), counts: r('.top .counts'), saves: r('.top .saves-line'), saved: r('.top .saved'), top: r('.top'), bar: r('.top > .bar'), words: document.querySelector('.quiet-row').innerText };
     });
-    check('one bar at a desk: the counts and the save line in one row under the name', !!bar.counts && !!bar.saves && Math.abs(bar.counts.mid - bar.saves.mid) <= 2 && bar.counts.top >= bar.name.bottom - 2 && bar.counts.left === bar.name.left && /4 pins|5 pins|6 pins/.test(bar.words) && bar.words.includes('Changes save to the world as you make them.') && bar.saved === null && bar.bar.bottom - bar.counts.bottom < 14, JSON.stringify(bar));
+    check('one bar at a desk: the counts and the save line in one row under the name', !!bar.counts && !!bar.saves && Math.abs(bar.counts.mid - bar.saves.mid) <= 2 && bar.counts.top >= bar.name.bottom - 2 && bar.counts.left === bar.name.left && /4 elements|5 elements|6 elements/.test(bar.words) && bar.words.includes('Changes save to the world as you make them.') && bar.saved === null && bar.bar.bottom - bar.counts.bottom < 14, JSON.stringify(bar));
     check('A1 only Pins were written, never the Map', posts(keel).every((w) => / \/pin\//.test(w)), posts(keel).join(' | '));
     check('pins: no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close();
