@@ -14,6 +14,20 @@ describe('where a name stands', () => {
     expect(Math.hypot(s.x - 50, s.y - 50)).toBeLessThan(2);
     expect(s.room).toBeGreaterThan(48);
   });
+  it('is nearest the middle where many spots have as much room, so a name with room there fits', () => {
+    for (const [w, h] of [[400, 60], [60, 400], [200, 20], [1000, 100]]) {
+      const long = p([0, 0], [w, 0], [w, h], [0, h]);
+      const s = nameSpot('polygon', long)!;
+      expect(Math.hypot(s.x - w / 2, s.y - h / 2), `${w} by ${h}`).toBeLessThan(2);
+      expect(s.room).toBeGreaterThan(Math.min(w, h) * 0.48);
+    }
+    const long = p([0, 0], [400, 0], [400, 60], [0, 60]);
+    expect(nameFits('polygon', long, nameSpot('polygon', long)!, 90, 16)).toBe(true);
+    // A band that leans, and one that is even but for a wide end: the end has more room, so it stands there.
+    const leans = nameSpot('polygon', p([0, 0], [300, 300], [260, 340], [-40, 40]))!;
+    expect(Math.hypot(leans.x - 130, leans.y - 170)).toBeLessThan(6);
+    expect(nameSpot('polygon', p([0, 20], [300, 20], [300, 0], [400, 0], [400, 100], [300, 100], [300, 80], [0, 80]))!.x).toBeGreaterThan(330);
+  });
   it('is inside a region that bends round', () => {
     const s = nameSpot('polygon', bay)!;
     expect(inside(bay.map((q) => [q.x, q.y]), s.x, s.y)).toBe(true);

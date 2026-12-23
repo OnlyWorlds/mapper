@@ -1,5 +1,5 @@
-// Where a Zone's name stands on the map: in a region, the inner point farthest from its edges; on a
-// line, the middle of its length. And whether the text has room there. All in Map units: the screen
+// Where a Zone's name stands on the map: in a region, the inner point farthest from its edges, and where
+// many are as far (a region of even width), the one nearest its middle; on a line, the middle of its length. And whether the text has room there. All in Map units: the screen
 // divides its pixels by the scale first.
 import { inside, segDist } from './hit';
 import { boxOf, type Shape, type XY } from './outline';
@@ -72,7 +72,34 @@ export function nameSpot(shape: Shape, points: readonly XY[]): NameSpot | null {
     const h = c.h / 2;
     for (const [sx, sy] of [[-h, -h], [h, -h], [-h, h], [h, h]]) look(c.x + sx, c.y + sy, h);
   }
-  return best.room > 0 ? best : { ...middle(points), room: 0 };
+  if (!(best.room > 0)) return { ...middle(points), room: 0 };
+
+  // Of all the spots with as much room, to the same precision, the one nearest the middle of the region's box:
+  // squares again, the nearest looked into first, until none can hold a nearer one.
+  const enough = best.room - side * PRECISION;
+  const mx = (x0 + x1) / 2;
+  const my = (y0 + y1) / 2;
+  let far = Math.hypot(best.x - mx, best.y - my);
+  const near = (s: { x: number; y: number; h: number }) => Math.max(0, Math.hypot(s.x - mx, s.y - my) - s.h * Math.SQRT2);
+  const open: Square[] = [{ x: mx, y: my, h: Math.max(x1 - x0, y1 - y0) / 2, most: 0 }];
+  left = Math.min(LOOKS, EDGES / ring.length) / 2;
+  while (left-- > 0 && open.length) {
+    let i = 0;
+    for (let k = 1; k < open.length; k++) if (near(open[k]) < near(open[i])) i = k;
+    const [c] = open.splice(i, 1);
+    if (near(c) >= far) break;
+    const d = depth(c.x, c.y);
+    if (d + c.h * Math.SQRT2 < enough) continue;
+    const at = Math.hypot(c.x - mx, c.y - my);
+    if (d >= enough && at < far) {
+      Object.assign(best, { x: c.x, y: c.y, room: d });
+      far = at;
+    }
+    if (c.h <= (side * PRECISION) / 2) continue;
+    const h = c.h / 2;
+    for (const [sx, sy] of [[-h, -h], [h, -h], [-h, h], [h, h]]) open.push({ x: c.x + sx, y: c.y + sy, h, most: 0 });
+  }
+  return best;
 }
 
 /** Whether the segment enters the open box. */
