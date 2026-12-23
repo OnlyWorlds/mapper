@@ -22,7 +22,7 @@ import { DOUBLE_MS } from '../core/ways';
 import { isPress } from '../core/outline-trace';
 import type { WorldStore } from '../core/store';
 import { CENTRE_R, POINT_R, type Overlay } from '../view/outline-overlay';
-import type { Board } from '../work/board';
+import type { Board, OpenDrawing } from '../work/board';
 import { button, clear, h, isPhone } from './dom';
 import type { MapTool, MapView } from './mapview';
 import { snapSaid } from './said';
@@ -47,6 +47,10 @@ export interface ZoneToolsOptions {
   worldZones: () => Promise<Row[]>;
   /** A Zone and its Markers on every map, as the world has them now, for the question before a delete. */
   readZone: (id: string) => Promise<{ zone: Row; markers: Row[] }>;
+  /** The board's tools went off for want of a PIN: one more try, in case it is set by now. */
+  tryAgain: () => void;
+  /** Nothing drawn is in hand any more on a board whose tools are off: the map can be shown as it is for a reader. */
+  letGo: () => void;
 }
 
 interface Look {
@@ -59,7 +63,33 @@ interface Look {
 type State =
   | { k: 'drawing'; d: Drawing; asking: boolean }
   | { k: 'naming'; o: Outline; look: Look; sent: boolean; asking: boolean }
-  | { k: 'shaping'; zone: string; look: Look; before: Outline; now: Outline; past: Outline[]; future: Outline[]; chosen: string | null; keyed: string | null };
+  | { k: 'shaping'; zone: string; look: Look; before: Outline; now: Outline; past: Outline[]; future: Outline[]; chosen: string | null; keyed: string | null; asking: boolean };
+type Naming = Extract<State, { k: 'naming' }>;
+type Shaping = Extract<State, { k: 'shaping' }>;
+
+/**
+ * What was sent, let go of, and then refused: kept with the world's board, in page memory only, until its map
+ * has room for it. The form opens again with it, or its points do.
+ */
+const kept = new WeakMap<Board, { map: string; s: Naming | Shaping }[]>();
+export const keptOn = (board: Board, map: string): boolean => !!kept.get(board)?.some((x) => x.map === map);
+/** The person let it go: on one map, or (null) on all of them. */
+export function forgetKept(board: Board, map: string | null): void {
+  kept.set(board, (kept.get(board) ?? []).filter((x) => map !== null && x.map !== map));
+}
+
+/** Said while the account has no PIN and something drawn waits on the page for one. */
+export function noPinLine(what: 'drawing' | 'outline', shape: Shape, name: string | null): string {
+  const [is, press, stays] = what === 'drawing'
+    ? [`The ${nounOf(shape)} you drew is`, 'Add to the map', 'It stays']
+    : [`Your changes to the outline${name ? ` of ${name}` : ''} are`, 'Done', 'They stay'];
+  return `${is} not saved: your OnlyWorlds account has no PIN. Set one on onlyworlds.com, then press ${press} again. ${stays} here meanwhile.`;
+}
+
+/** Dropping a changed outline asks once too. */
+export function dropChangesAsk(name: string | null): string {
+  return `Discard your changes to the outline${name ? ` of ${name}` : ''}?`;
+}
 
 /** What a pointer has hold of while an outline is changed. */
 type Hold = { k: 'point'; id: string } | { k: 'mid'; at: XY; edge: number } | { k: 'centre' };
@@ -97,6 +127,10 @@ export class ZoneTools implements MapTool {
   private asking: { id: string; is: 'counting' } | { id: string; is: 'asked'; d: Difference; points: number; maps: number } | { id: string; is: 'failed' } | null = null;
   private kinds: string[] = kindsOffered([]);
   private kindsRead = false;
+  /** The map was left: what comes back now waits for its next opening. */
+  private gone = false;
+  /** The field somebody is typing in, waited for before a form opens over it. */
+  private waitsFor: Element | null = null;
 
   constructor(private readonly o: ZoneToolsOptions) {
     this.press = button(DRAW, () => this.toggleMenu(), { class: 'draw-press', 'aria-haspopup': 'menu', 'aria-expanded': 'false' });
@@ -115,6 +149,9 @@ export class ZoneTools implements MapTool {
   }
 
   destroy(): void {
+    // A field typed in and not left is saved, however the map is left.
+    this.leaveCard();
+    this.gone = true;
     window.removeEventListener('pointerdown', this.outside, true);
     this.o.board.drawing = null;
   }
@@ -124,6 +161,64 @@ export class ZoneTools implements MapTool {
     this.press.disabled = !this.o.board.takesActs || !this.o.zonesRead();
     this.press.title = this.o.zonesRead() ? '' : 'Drawing starts once this map’s regions have been read.';
     if (this.state) this.renderLine();
+    else this.resume();
+  }
+
+  // ---- what was refused after it was let go of
+
+  /** Something drawn or changed here is not in the world, and is in the person's hands. */
+  inHand(): boolean {
+    return this.state !== null || keptOn(this.o.board, this.o.mapId);
+  }
+
+  /** A field of the open card says something new and has not been left, so it is not saved yet. */
+  typing(): boolean {
+    return !!this.card?.fields.unsaved();
+  }
+
+  /** What the page says of it while the tools are off for want of a PIN, or null. */
+  offLine(): string | null {
+    const d = this.openDrawing();
+    return this.o.board.off && d ? noPinLine(d.what, d.shape, d.name ?? null) : null;
+  }
+
+  private keepFor(s: Naming | Shaping): void {
+    const { board, mapId } = this.o;
+    // The sign-in ended: the page has said what went with it.
+    if (!board.takesActs && !board.off) return;
+    kept.set(board, [...(kept.get(board) ?? []), { map: mapId, s }]);
+    if (this.gone) return;
+    if (!this.state) board.drawing = this.openDrawing();
+    this.resume();
+  }
+
+  /** Opens what was kept of this map, once nothing else is in hand and nobody is typing. */
+  private resume(): void {
+    const { board, mapId } = this.o;
+    if (this.gone || this.state || !this.view?.scene || !this.o.zonesRead() || !keptOn(board, mapId)) return;
+    if (!board.takesActs && !board.off) return;
+    const at = document.activeElement;
+    if (at instanceof HTMLInputElement && at !== this.waitsFor) {
+      this.waitsFor = at;
+      at.addEventListener('blur', () => setTimeout(() => {
+        this.waitsFor = null;
+        this.resume();
+      }), { once: true });
+    }
+    if (at instanceof HTMLInputElement) return;
+    const list = kept.get(board)!;
+    const { s } = list.find((x) => x.map === mapId)!;
+    kept.set(board, list.filter((x) => x.s !== s));
+    this.toggleMenu(false);
+    this.pointer = null;
+    this.othersOf = null;
+    this.view.boardActed();
+    if (s.k === 'shaping') {
+      this.byKeys = false;
+      this.set({ ...s, asking: false });
+      return this.view.focusMap();
+    }
+    this.openForm({ ...s, sent: false, asking: false });
   }
 
   // ---- the Draw press and its two rows
@@ -172,13 +267,18 @@ export class ZoneTools implements MapTool {
     this.trail = null;
     this.hold = null;
     if (s?.k !== 'naming') this.form = null;
-    const { board } = this.o;
-    board.drawing = !s ? null
-      : s.k === 'drawing' ? (canFinish(s.d) ? { shape: s.d.shape, what: 'drawing' } : null)
-        : s.k === 'naming' ? (s.sent ? null : { shape: s.o.shape, what: 'drawing' })
-          : sameOutline(s.before, s.now) ? null : { shape: s.now.shape, what: 'outline', name: s.look.name || undefined };
+    this.o.board.drawing = this.openDrawing();
     this.renderLine();
     this.view?.toolChanged(s ? this : null);
+  }
+
+  /** What would be lost if the map were left now. */
+  private openDrawing(): OpenDrawing | null {
+    const s = this.state ?? kept.get(this.o.board)?.find((x) => x.map === this.o.mapId)?.s;
+    if (!s) return null;
+    if (s.k === 'drawing') return canFinish(s.d) ? { shape: s.d.shape, what: 'drawing' } : null;
+    if (s.k === 'naming') return s.sent && s === this.state ? null : { shape: s.o.shape, what: 'drawing' };
+    return sameOutline(s.before, s.now) ? null : { shape: s.now.shape, what: 'outline', name: s.look.name || undefined };
   }
 
   /** The state for a walk to read: what is under way, and its points. */
@@ -224,25 +324,27 @@ export class ZoneTools implements MapTool {
     if (s?.k === 'drawing') this.drawTo(undoLast(s.d));
   }
 
-  /** Cancel drops the drawing; one that could be finished is asked about first. */
+  /** Cancel drops the drawing, or the changes to an outline; what could be finished, or was changed, is asked about first. */
   private quit(): void {
     const s = this.state;
-    if (s?.k !== 'drawing') return;
-    if (!canFinish(s.d)) return this.drawTo(cancel(s.d));
+    if (s?.k === 'shaping') {
+      if (sameOutline(s.before, s.now)) return this.stop(s.zone);
+    } else if (s?.k !== 'drawing') return;
+    else if (!canFinish(s.d)) return this.drawTo(cancel(s.d));
     this.set({ ...s, asking: true });
     this.line.querySelector<HTMLElement>('.discard-yes')?.focus({ preventScroll: true });
   }
 
   private keep(): void {
     const s = this.state;
-    if (s?.k !== 'drawing') return;
+    if (s?.k !== 'drawing' && s?.k !== 'shaping') return;
     this.set({ ...s, asking: false });
     this.view?.focusMap();
   }
 
   /** The question before what could be finished is dropped. */
-  private discardBox(shape: Shape, points: number, drop: () => void, keep: () => void): HTMLElement {
-    return h('div', { class: 'zone-ask discard-ask', role: 'group' }, h('p', {}, discardAsk(shape, points)),
+  private discardBox(words: string, drop: () => void, keep: () => void): HTMLElement {
+    return h('div', { class: 'zone-ask discard-ask', role: 'group' }, h('p', {}, words),
       h('p', { class: 'zone-acts' }, button('Discard', drop, { class: 'danger discard-yes' }), ' ', button('Keep it', keep, { class: 'quiet discard-no' })));
   }
 
@@ -252,11 +354,16 @@ export class ZoneTools implements MapTool {
     this.pointer = null;
     if (select) this.view?.selectZone(select);
     this.view?.focusMap();
+    this.resume();
+    if (this.o.board.off && !this.inHand()) this.o.letGo();
   }
 
   private toName(d: Drawing): void {
     const o = drawn(d, crypto.randomUUID(), this.o.mapId, () => crypto.randomUUID())!;
-    const s: State = { k: 'naming', o, look: { name: '', kind: '', colour: null, opacity: null }, sent: false, asking: false };
+    this.openForm({ k: 'naming', o, look: { name: '', kind: '', colour: null, opacity: null }, sent: false, asking: false });
+  }
+
+  private openForm(s: Naming): void {
     this.readKinds();
     this.form = this.makeForm(s);
     this.set(s);
@@ -267,7 +374,7 @@ export class ZoneTools implements MapTool {
 
   private renderLine(): void {
     const s = this.state;
-    const asking = s?.k === 'drawing' && s.asking;
+    const asking = (s?.k === 'drawing' || s?.k === 'shaping') && s.asking;
     const words = !s ? ''
       : this.saying ?? (s.k === 'drawing' ? (this.small ? TOO_SMALL_LINE : drawingLine(s.d.shape, canFinish(s.d))) : s.k === 'naming' ? namingLine(s.o.shape) : this.byKeys ? SHAPING_KEYS_LINE : SHAPING_LINE);
     const kind = !s ? '' : asking ? 'asking' : s.k;
@@ -295,8 +402,9 @@ export class ZoneTools implements MapTool {
     clear(this.line);
     const s = this.state;
     if (!s) return;
-    if (kind === 'asking' && s.k === 'drawing') {
-      this.line.append(this.discardBox(s.d.shape, s.d.points.length, () => this.stop(), () => this.keep()));
+    if (kind === 'asking' && s.k !== 'naming') {
+      this.line.append(s.k === 'drawing' ? this.discardBox(discardAsk(s.d.shape, s.d.points.length), () => this.stop(), () => this.keep())
+        : this.discardBox(dropChangesAsk(s.look.name || null), () => this.stop(s.zone), () => this.keep()));
       return;
     }
     const acts = h('p', { class: 'tool-acts' });
@@ -305,7 +413,7 @@ export class ZoneTools implements MapTool {
     const act = (word: string, fn: () => void, cls: string) => {
       const b = button(word, () => {
         fn();
-        if (this.state && this.state.k !== 'naming' && !(this.state.k === 'drawing' && this.state.asking)) this.view?.focusMap();
+        if (this.state && this.state.k !== 'naming' && !this.state.asking) this.view?.focusMap();
       }, { class: cls });
       this.acts.set(word, b);
       acts.append(b, ' ');
@@ -319,7 +427,7 @@ export class ZoneTools implements MapTool {
       act('Remove point', () => this.removeChosen(), 'tool-remove');
       act('Undo', () => this.step(-1), 'quiet tool-undo');
       act('Redo', () => this.step(1), 'quiet tool-redo');
-      act('Cancel', () => this.state?.k === 'shaping' && this.stop(this.state.zone), 'quiet tool-cancel');
+      act('Cancel', () => this.quit(), 'quiet tool-cancel');
     }
   }
 
@@ -373,7 +481,7 @@ export class ZoneTools implements MapTool {
       this.downAt = { x: e.clientX, y: e.clientY };
       return true;
     }
-    if (s.k === 'naming') return false;
+    if (s.k === 'naming' || s.asking) return false;
     const on = this.handleAt(e, isTouch(e));
     if (!on) return false;
     // What is added to the pointer's place: a point keeps its distance from it, the whole goes by how far it went.
@@ -476,7 +584,7 @@ export class ZoneTools implements MapTool {
     this.pointer = e ? { x: e.clientX, y: e.clientY, alt: e.altKey } : null;
     this.view?.invalidate();
     const s = this.state;
-    if (s?.k === 'drawing' && s.asking) return '';
+    if (s && s.k !== 'naming' && s.asking) return '';
     if (s?.k === 'drawing') {
       const at = e && this.view?.mapAt(e);
       this.saySnap(at ? this.caught(at, this.aim(e.altKey)) : null);
@@ -520,12 +628,14 @@ export class ZoneTools implements MapTool {
     const k = e.key.toLowerCase();
     const undo = ctrl && k === 'z' && !e.shiftKey;
     const redo = ctrl && ((k === 'z' && e.shiftKey) || k === 'y');
+    if (s.asking) {
+      // The question has the keys: Escape keeps what is in hand, and nothing reaches it from behind.
+      if (e.key !== 'Escape') return undo || redo || e.key === 'Backspace' || e.key === 'Delete';
+      this.keep();
+      return true;
+    }
     if (s.k === 'drawing') {
-      if (s.asking) {
-        // The question has the keys: Escape keeps the drawing, and nothing reaches it from behind.
-        if (e.key === 'Escape') this.keep();
-        else return undo || redo || e.key === 'Backspace' || e.key === 'Delete';
-      } else if (e.key === 'Enter' && !onButton) this.drawTo(finish(s.d));
+      if (e.key === 'Enter' && !onButton) this.drawTo(finish(s.d));
       else if (e.key === 'Backspace' || undo) this.undoPoint();
       else if (e.key === 'Escape') this.quit();
       else return redo || e.key === 'Delete';
@@ -544,7 +654,7 @@ export class ZoneTools implements MapTool {
     else if (e.key.startsWith('Arrow') && s.chosen !== null) this.nudge(e.key, e.shiftKey);
     else if (e.key === 'Escape') {
       if (this.hold?.moving) this.cancel();
-      else this.stop(s.zone);
+      else this.quit();
     } else return false;
     return true;
   }
@@ -587,9 +697,9 @@ export class ZoneTools implements MapTool {
     const light = held && !this.pointer?.alt && this.aim(false).points.some(([x, y]) => x === held.x && y === held.y) ? [held.x, held.y] as const : null;
     return {
       ...none, shape: s.now.shape, points: s.now.points.map((p) => [p.x, p.y] as const), ...this.inkOf(s.now.shape, s.look),
-      handles: true, chosen: i < 0 ? null : i, light,
-      mids: moving ? [] : this.mids(s.now).map((m) => [m.x, m.y] as const),
-      centre: moving && this.hold!.on.k !== 'centre' ? null : this.centreOf(s.now),
+      handles: !s.asking, chosen: i < 0 ? null : i, light,
+      mids: moving || s.asking ? [] : this.mids(s.now).map((m) => [m.x, m.y] as const),
+      centre: s.asking || moving && this.hold!.on.k !== 'centre' ? null : this.centreOf(s.now),
     };
   }
 
@@ -680,7 +790,7 @@ export class ZoneTools implements MapTool {
   }
 
   /** The point a middle handle adds, put on its edge; whether there was room for one. */
-  private addPoint(s: Extract<State, { k: 'shaping' }>, hold: NonNullable<ZoneTools['hold']>): boolean {
+  private addPoint(s: Shaping, hold: NonNullable<ZoneTools['hold']>): boolean {
     if (hold.on.k !== 'mid') return false;
     // On that edge alone: where two lie on each other (a road out and back), the place would not say which.
     const { points } = hold.from;
@@ -693,7 +803,7 @@ export class ZoneTools implements MapTool {
   }
 
   /** One change made: a step to undo, when it changed anything. */
-  private shapeTo(s: Extract<State, { k: 'shaping' }>, now: Outline, chosen: string | null, from: Outline = s.now): void {
+  private shapeTo(s: Shaping, now: Outline, chosen: string | null, from: Outline = s.now): void {
     const same = sameOutline(from, now);
     this.set({ ...s, keyed: null, now: same ? from : now, chosen, past: same ? s.past : [...s.past, from], future: same ? s.future : [] });
   }
@@ -739,8 +849,17 @@ export class ZoneTools implements MapTool {
   private done(): void {
     const s = this.state;
     if (s?.k !== 'shaping' || this.hold) return;
-    // Refused (the sign-in ended, the tools went off): what was changed stays in hand, not saved.
-    if (!sameOutline(s.before, s.now) && !this.o.board.zones.outline(s.before, s.now)) return;
+    if (sameOutline(s.before, s.now)) return this.stop(s.zone);
+    const { board } = this.o;
+    if (board.off) this.o.tryAgain();
+    // Refused (the sign-in ended): what was changed stays in hand, not saved.
+    if (!board.zones.outline(s.before, s.now)) return;
+    // No key could be made for it, the account having no PIN: it was never sent, and comes back into the hand.
+    const over = board.on(() => {
+      if (board.zones.held(s.zone)) return;
+      over();
+      if (board.off) this.keepFor(s);
+    });
     this.stop(s.zone);
   }
 
@@ -754,13 +873,13 @@ export class ZoneTools implements MapTool {
     this.othersOf = null;
     this.byKeys = false;
     this.view.boardActed();
-    this.set({ k: 'shaping', zone: id, look: this.lookOf(id), before, now: before, past: [], future: [], chosen: null, keyed: null });
+    this.set({ k: 'shaping', zone: id, look: this.lookOf(id), before, now: before, past: [], future: [], chosen: null, keyed: null, asking: false });
     this.view.focusMap();
   }
 
   // ---- the form after the last point
 
-  private makeForm(s: Extract<State, { k: 'naming' }>): HTMLElement {
+  private makeForm(s: Naming): HTMLElement {
     const { shape } = s.o;
     const add = h('button', { type: 'submit', class: 'zone-add' }, 'Add to the map');
     const off = button('Discard', () => this.discard(s), { class: 'quiet zone-discard' });
@@ -775,7 +894,7 @@ export class ZoneTools implements MapTool {
     });
     fields.offer(this.kinds);
     fields.set(s.look);
-    add.disabled = true;
+    add.disabled = !s.look.name.trim();
     const form = h('form', { class: 'block zone-form', 'aria-label': `New ${nounOf(shape)}` },
       h('h2', {}, `New ${nounOf(shape)}`), h('p', { class: 'type' }, plural(s.o.points.length, 'point')), fields.el, acts, ask);
     form.addEventListener('submit', (e) => {
@@ -788,9 +907,10 @@ export class ZoneTools implements MapTool {
 
   private formParts: { fields: Fields; add: HTMLButtonElement; off: HTMLButtonElement; acts: HTMLElement; ask: HTMLElement } | null = null;
 
-  private send(s: Extract<State, { k: 'naming' }>): void {
+  private send(s: Naming): void {
     const p = this.formParts!;
     const { board } = this.o;
+    if (board.off) this.o.tryAgain();
     const { name, kind, colour, opacity } = s.look;
     const body = { name: name.trim(), ...(kind.trim() ? { supertype: kind.trim() } : {}), ...(colour ? { atlas_color: colour } : {}), ...(opacity !== null ? { atlas_opacity: opacity } : {}) };
     // Sent and waiting for an answer: pressed again, it asks the board to try the same one again, never another.
@@ -805,7 +925,8 @@ export class ZoneTools implements MapTool {
       p.off.disabled = sent;
     };
     const taken = board.zones.draw(s.o, body, (end) => {
-      if (this.state !== s) return;
+      // The form was closed meanwhile, or the map left: what is refused comes back, never dropped.
+      if (this.state !== s || this.gone) return end === 'not' ? this.keepFor(s) : undefined;
       if (end === 'landed') return this.stop(s.o.zone);
       // Waiting: it may be in the world already, so it is tried again as it is, or left to wait on the map as
       // it will be. Not saved: the form is the person's again.
@@ -826,19 +947,19 @@ export class ZoneTools implements MapTool {
   }
 
   /** Discard drops the drawing, after one question. */
-  private discard(s: Extract<State, { k: 'naming' }>): void {
+  private discard(s: Naming): void {
     if (s.sent) return this.formParts!.off.disabled ? undefined : this.stop();
     if (!s.asking) this.askDiscard(s, true);
   }
 
-  private askDiscard(s: Extract<State, { k: 'naming' }>, open: boolean): void {
+  private askDiscard(s: Naming, open: boolean): void {
     const p = this.formParts!;
     s.asking = open;
     p.acts.hidden = open;
     p.ask.hidden = !open;
     clear(p.ask);
     if (!open) return p.off.focus({ preventScroll: true });
-    p.ask.append(this.discardBox(s.o.shape, s.o.points.length, () => this.stop(), () => this.askDiscard(s, false)));
+    p.ask.append(this.discardBox(discardAsk(s.o.shape, s.o.points.length), () => this.stop(), () => this.askDiscard(s, false)));
     p.ask.querySelector<HTMLElement>('.discard-yes')?.focus({ preventScroll: true });
   }
 
@@ -1090,6 +1211,12 @@ class Fields {
       if (what === 'name' && !look.name.trim()) return this.set(this.was);
       this.on.commit(what, look);
     }
+  }
+
+  /** Something typed here is new and not saved yet. */
+  unsaved(): boolean {
+    const { look, was } = this;
+    return [...this.typed].some((k) => (k === 'name' ? !!look.name.trim() && look.name.trim() !== was.name : k === 'kind' ? look.kind.trim() !== was.kind : look[k] !== was[k]));
   }
 
   /** The card is being closed: each field typed in is saved as if it had been left. */

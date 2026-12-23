@@ -37,10 +37,10 @@ const WORLD_PIN = '2468';
 const TEAM_KEY = 'ow_w_teamowner00000000000000000000000001';
 const CO_PIN = '1357';
 
-function makeKeel() {
+function makeKeel(more = {}) {
   const world = (id, name, extra) => ({
     id, name, ...extra,
-    rows: { map: [{ id: PLAN[id], name: 'Harbour plan', width: 2000, height: 2000 }], character: NAMES.map((n, i) => ({ id: C(id, i), name: n })) },
+    rows: { map: [{ id: PLAN[id], name: 'Harbour plan', width: 2000, height: 2000 }], character: NAMES.map((n, i) => ({ id: C(id, i), name: n })), ...more[id] },
   });
   return playedKeel({
     worlds: [
@@ -64,8 +64,8 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
   let shotN = 0;
 
   /** A context with the played keel: `account` is who signs in; `expires` the token's end (ms from the exchange) or null; `tokenId: false` an exchange that names no token id. */
-  async function session({ account, expires = 6 * 3600e3, clock = false, tokenId = true } = {}) {
-    const keel = makeKeel();
+  async function session({ account, expires = 6 * 3600e3, clock = false, tokenId = true, rows = {} } = {}) {
+    const keel = makeKeel(rows);
     const ctx = await browser.newContext(opts);
     const page = await ctx.newPage();
     if (clock) await page.clock.install({ time: Date.now() });
@@ -404,6 +404,104 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     check(L('nothing written, and nothing minted again'), pinPosts(keel).length === 0 && mintsOf(keel).length === 1 && pinsOf(keel, TEAM_W).length === 0);
     await snap('nopin');
     await ctx.close();
+  });
+
+  // What was drawn is not lost to an account with no PIN: it stays on the page, and is saved there once a PIN is set.
+  if (!phone) await part('nopin-region', async () => {
+    const pageLine = (what, press, stays) => `${what} not saved: your OnlyWorlds account has no PIN. Set one on onlyworlds.com, then press ${press} again. ${stays} here meanwhile.`;
+    const DREW = pageLine('The region you drew is', 'Add to the map', 'It stays');
+    const CHANGED = pageLine('Your changes to the outline of The Fen are', 'Done', 'They stay');
+    const NO_PIN = { on: (r) => r.m === 'POST' && /\/keys\/?$/.test(r.path), then: { status: 409, headers: { 'content-type': 'application/json', 'access-control-allow-origin': PROD }, body: JSON.stringify({ error: { code: 'pin_required', message: 'x' } }) } };
+    const tool = (page) => page.evaluate(() => window.__mapper.tool);
+    const press = async (page, x, y) => { const p = await screenOf(page, x, y); await page.mouse.click(p.x, p.y); };
+    const draw = async (page) => {
+      await page.click('.draw-press');
+      await page.click('.draw-row[data-shape="polygon"]');
+      for (const [x, y] of [[600, 600], [1000, 620], [1020, 1000], [620, 980]]) await press(page, x, y);
+      await page.keyboard.press('Enter');
+      await page.fill('.zf-name', 'Thornmere');
+      const { points } = await tool(page);
+      await page.click('.zone-add');
+      return points;
+    };
+    const said = (page) => text(page, '.board-status span');
+    const zones = (keel) => keel.rows(TEAM_W, 'zone');
+    const drew = (page, ms = 10_000) => until(page, (w) => document.querySelector('.board-status span')?.textContent === w && window.__mapper.tool?.k === 'naming' && !document.querySelector('.zone-add').disabled, DREW, ms);
+    {
+      const { keel, ctx, page, errors, snap } = await session({ account: 'np' });
+      await signInTo(page, TEAM_W);
+      const points = await draw(page);
+      const stays = await drew(page);
+      check(L('no PIN on the account: the region drawn stays, with its name, and the page says how to save it'), stays && JSON.stringify((await tool(page)).points) === JSON.stringify(points) && (await page.inputValue('.zf-name')) === 'Thornmere' && zones(keel).length === 0, `${await said(page)} ${JSON.stringify(await tool(page))}`);
+      await snap('nopin-region');
+      if (stays) {
+        await page.click('.zone-add');
+        await until(page, () => window.__mapper.tool?.k === 'naming' && !document.querySelector('.zone-discard').disabled);
+        await sleep(400);
+        check(L('pressed again with no PIN yet, it asks once more for a key and says the same'), (await drew(page)) && mintsOf(keel).length === 2);
+        const asks = await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+        await page.click('.zone-discard');
+        await page.click('.discard-yes');
+        const reads = await until(page, () => !window.__mapper.board?.on && !document.querySelector('.draw-press') && window.__mapper.scene?.complete);
+        check(L('a reload asks about it, and once it is discarded the map is a reader’s, with the line that says why'), asks && reads && (await page.locator('main').innerText()).includes(PIN_REQUIRED), JSON.stringify([asks, reads]));
+      }
+      check(L('no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
+      await ctx.close();
+    }
+    {
+      // The PIN set meanwhile: the same press saves it. The form had been closed before the answer came.
+      const { keel, ctx, page, errors } = await session({ account: 'co' });
+      await signInTo(page, TEAM_W);
+      keel.fault({ ...NO_PIN, then: { ...NO_PIN.then, delayMs: 5200 } });
+      const points = await draw(page);
+      await page.waitForFunction(() => document.querySelector('.zone-discard')?.textContent === 'Close' && !document.querySelector('.zone-discard').disabled, null, { timeout: 5000 });
+      await page.click('.zone-discard');
+      const back = await drew(page);
+      check(L('a form closed before that answer opens again with it'), back && JSON.stringify((await tool(page)).points) === JSON.stringify(points), `${await said(page)} ${JSON.stringify(await tool(page))}`);
+      if (back) {
+        await page.click('.zone-add');
+        await until(page, (t) => window.__mapper.board?.ask === t, PIN_PERSON_ASK);
+        await page.fill('#board-pin', CO_PIN);
+        await page.click('.board-bar .pin-save');
+        await settledPin(page);
+        await sleep(200);
+      }
+      check(L('and once a PIN is set, Add to the map saves it, without a new sign-in'), zones(keel).map((z) => z.name).join() === 'Thornmere' && (await tool(page)) === null && (await board(page))?.on === true && !(await page.locator('.board-status').isVisible()), JSON.stringify([zones(keel), await said(page)]));
+      check(L('no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
+      await ctx.close();
+    }
+    {
+      const fen = sid(900);
+      const at = [[600, 600], [1000, 600], [1000, 1000], [600, 1000]];
+      const { keel, ctx, page, errors } = await session({ account: 'co', rows: { [TEAM_W]: { zone: [{ id: fen, name: 'The Fen', shape: 'polygon' }], marker: at.map(([x, y], i) => ({ id: sid(901 + i), name: '', map: PLAN[TEAM_W], zone: fen, x, y, order: i })) } } });
+      await signInTo(page, TEAM_W);
+      keel.fault(NO_PIN);
+      await press(page, 800, 850);
+      await page.click('.zone-reshape');
+      const a = await screenOf(page, 600, 600);
+      await page.mouse.move(a.x, a.y);
+      await page.mouse.down();
+      await page.mouse.move(a.x - 40, a.y + 10, { steps: 5 });
+      await page.mouse.up();
+      const { points } = await tool(page);
+      await page.click('.tool-done');
+      const back = await until(page, (w) => document.querySelector('.board-status span')?.textContent === w && window.__mapper.tool?.k === 'shaping', CHANGED);
+      check(L('a changed outline stays in hand in the same way'), back && JSON.stringify((await tool(page)).points) === JSON.stringify(points) && JSON.stringify(points[0]) !== JSON.stringify(at[0]), `${await said(page)} ${JSON.stringify(await tool(page))}`);
+      if (back) {
+        // Slower than a double press, whose second half presses nothing here.
+        await sleep(500);
+        await page.click('.tool-done');
+        await until(page, (t) => window.__mapper.board?.ask === t, PIN_PERSON_ASK);
+        await page.fill('#board-pin', CO_PIN);
+        await page.click('.board-bar .pin-save');
+        await settledPin(page);
+        await sleep(200);
+      }
+      const m = keel.row(TEAM_W, 'marker', sid(901));
+      check(L('and Done saves it once a PIN is set'), JSON.stringify([m.x, m.y]) === JSON.stringify(points[0]) && (await tool(page)) === null, JSON.stringify([m.x, m.y, points[0]]));
+      check(L('no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
+      await ctx.close();
+    }
   });
 
   if (!phone) await part('keyend', async () => {

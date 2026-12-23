@@ -41,6 +41,7 @@ import { initial, worldCard, type WorldCardParts } from './ui/home';
 import { LayoutFailure, layOutOffPage } from './ui/layout-worker';
 import { MapView, type MapStatus } from './ui/mapview';
 import { BoardPanel } from './ui/board';
+import { forgetKept, keptOn } from './ui/zones';
 
 /** The home's name on a back control: what the home is, a page of worlds. */
 const ALL_WORLDS = 'All worlds';
@@ -213,6 +214,8 @@ export class App {
   private madeDropped: string[] = [];
   /** Leaving a board's page: its view stops listening and Undo is emptied (its writes go on). */
   private leaveBoard: (() => void) | null = null;
+  /** The open map's board page. */
+  private panel: BoardPanel | null = null;
   /**
    * One queue per world and key for the key reader's reads and its board's writes. A board lives and
    * dies with its world state; after Leave, its write on the wire still finishes, and a world read
@@ -257,7 +260,7 @@ export class App {
     });
     // A write not yet answered: the page asks before it is left (the write itself is never stopped).
     window.addEventListener('beforeunload', (e) => {
-      if (this.leaveAnswered || !this.world?.board?.holdsOnLeave) return;
+      if (this.leaveAnswered || !(this.world?.board?.holdsOnLeave || this.panel?.zones.typing())) return;
       e.preventDefault();
       e.returnValue = '';
     });
@@ -339,8 +342,10 @@ export class App {
         if (leave) {
           if (mapOnly) {
             if (board) board.drawing = null;
+            if (board && this.panel) forgetKept(board, this.panel.mapId);
           } else {
             if (!signOut) board?.abandon();
+            if (board && !signOut) forgetKept(board, null);
             this.leaveAnswered = true;
           }
         } else this.backToShown();
@@ -1424,7 +1429,8 @@ export class App {
         onOff: () => {
           // The account has no PIN of its own: every co-builder board of this sign-in stays off.
           if (person && this.minter === minter) this.pinRequired = true;
-          if (this.world === ws) void this.route();
+          // A region in hand stays on the page, to be saved once a PIN is set: the map is drawn again when it is gone.
+          if (this.world === ws && !this.panel?.zones.inHand()) void this.route();
         },
       });
       this.boards.add(ws.board);
@@ -2390,7 +2396,8 @@ export class App {
       about.push(`The map ${ground.name} is placed ${where}. ${what}; its own pins are not drawn.`);
     }
     if (reading.pictureRefused) notes.push('This map names a picture that is not on a secure (https) address, so it is not drawn.');
-    if (!element && takesPins(reading.kind) && ws.board?.off) notes.push(ws.board.off);
+    const waits = !!ws.board && keptOn(ws.board, mapId);
+    if (!element && takesPins(reading.kind) && ws.board?.off && !waits) notes.push(ws.board.off);
     // A Map made a layout elsewhere drops the board's sketches on it, said once.
     if (!takesPins(reading.kind) && ws.board) {
       const n = ws.board.sketchesOn(mapId).length;
@@ -2400,7 +2407,7 @@ export class App {
       }
     }
     // A board draws its links for a keeper, hidden ends included (so About's hidden line is not said there).
-    const boardPage = !element && takesPins(reading.kind) && !!ws.board && (!ws.board.off || ws.board.sketchesOn(mapId).length > 0);
+    const boardPage = !element && takesPins(reading.kind) && !!ws.board && (!ws.board.off || waits || ws.board.sketchesOn(mapId).length > 0);
 
     let pictureSize: { w: number; h: number } | null = null;
     const host = {
@@ -2465,8 +2472,16 @@ export class App {
           const zone = (await ws.api.get('zone', id, signal)) as unknown as Row;
           return { zone, markers: await ws.api.all('marker', { zone: id }, undefined, undefined, signal) };
         },
+        tryAgain: () => {
+          board.off = null;
+          this.pinRequired = false;
+        },
+        letGo: () => {
+          if (gen === this.gen) void this.route();
+        },
       });
       panel = p;
+      this.panel = p;
       p.attach(mv);
       const off = board.on(() => {
         if (gen !== this.gen) return;
@@ -2484,6 +2499,7 @@ export class App {
       this.leaveBoard = () => {
         off();
         p.destroy();
+        this.panel = null;
         board.rereadPins = null;
         board.leave();
       };
