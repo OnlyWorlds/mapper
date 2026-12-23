@@ -33,7 +33,7 @@ describe('a draft drawn as a map', () => {
 
   it('has the look and the names it was given; an element whose name is not known has none', () => {
     const s = sceneOf(draft());
-    expect(s.items.find((i) => i.kind === 'zone')).toMatchObject({ name: 'Reach', colour: '#c93a34', opacity: 0.5, said: 'Marsh' });
+    expect(s.items.find((i) => i.kind === 'zone' && i.name === 'Reach')).toMatchObject({ colour: '#c93a34', opacity: 0.5, said: 'Marsh' });
     expect(s.items.flatMap((i) => (i.kind === 'label' ? [i.text] : []))).toEqual(['Ada']);
   });
 
