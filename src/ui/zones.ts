@@ -22,7 +22,8 @@ import { DOUBLE_MS } from '../core/ways';
 import { isPress } from '../core/outline-trace';
 import type { WorldStore } from '../core/store';
 import { CENTRE_R, POINT_R, type Overlay } from '../view/outline-overlay';
-import type { Board, OpenDrawing } from '../work/board';
+import type { OpenDrawing } from '../work/board';
+import type { ZoneBoard } from '../work/panel-board';
 import { button, clear, h, isPhone } from './dom';
 import type { MapTool, MapView } from './mapview';
 import { snapSaid } from './said';
@@ -38,9 +39,10 @@ const SAME_PX = 6;
 const DRAG_PX = 4;
 
 export interface ZoneToolsOptions {
-  board: Board;
+  board: ZoneBoard;
   mapId: string;
-  store: WorldStore;
+  /** Where the open map's rows are: a world's store, or a draft's own. */
+  store: Pick<WorldStore, 'get' | 'onMap'>;
   /** This map's regions and lines have all been read: before that, what to snap to is not known. */
   zonesRead: () => boolean;
   /** Every Zone of the world, read once, for the kinds its people use. */
@@ -71,10 +73,10 @@ type Shaping = Extract<State, { k: 'shaping' }>;
  * What was sent, let go of, and then refused: kept with the world's board, in page memory only, until its map
  * has room for it. The form opens again with it, or its points do.
  */
-const kept = new WeakMap<Board, { map: string; s: Naming | Shaping }[]>();
-export const keptOn = (board: Board, map: string): boolean => !!kept.get(board)?.some((x) => x.map === map);
+const kept = new WeakMap<ZoneBoard, { map: string; s: Naming | Shaping }[]>();
+export const keptOn = (board: ZoneBoard, map: string): boolean => !!kept.get(board)?.some((x) => x.map === map);
 /** The person let it go: on one map, or (null) on all of them. */
-export function forgetKept(board: Board, map: string | null): void {
+export function forgetKept(board: ZoneBoard, map: string | null): void {
   kept.set(board, (kept.get(board) ?? []).filter((x) => map !== null && x.map !== map));
 }
 
@@ -87,7 +89,7 @@ export function noPinLine(what: 'drawing' | 'outline', shape: Shape, name: strin
 }
 
 /** Said on the world's page of what was refused after its map was left, or null. */
-export function keptLine(board: Board, mapName: (id: string) => string): string | null {
+export function keptLine(board: ZoneBoard, mapName: (id: string) => string): string | null {
   const x = kept.get(board)?.[0];
   if (!x) return null;
   const is = x.s.k === 'naming' ? `The ${nounOf(x.s.o.shape)} you drew is` : `Your changes to the outline${x.s.look.name ? ` of ${x.s.look.name}` : ''} are`;
@@ -182,6 +184,11 @@ export class ZoneTools implements MapTool {
   /** A field of the open card says something new and has not been left, so it is not saved yet. */
   typing(): boolean {
     return !!this.card?.fields.unsaved();
+  }
+
+  /** The fields of the open card are left now, and what was typed in them kept. */
+  leaveFields(): void {
+    this.card?.fields.leave();
   }
 
   /** What the page says of it while the tools are off for want of a PIN, or null. */
@@ -932,10 +939,10 @@ export class ZoneTools implements MapTool {
       p.add.disabled = !add;
       p.off.disabled = sent;
     };
-    const taken = board.zones.draw(s.o, body, (end) => {
+    const taken = board.zones.draw(s.o, body, (end, id) => {
       // The form was closed meanwhile, or the map left: what is refused comes back, never dropped.
       if (this.state !== s || this.gone) return end === 'not' ? this.keepFor(s) : undefined;
-      if (end === 'landed') return this.stop(s.o.zone);
+      if (end === 'landed') return this.stop(id ?? s.o.zone);
       // Waiting: it may be in the world already, so it is tried again as it is, or left to wait on the map as
       // it will be. Not saved: the form is the person's again.
       rest(end === 'waits', true);

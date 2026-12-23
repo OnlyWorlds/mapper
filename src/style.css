@@ -582,3 +582,70 @@ a.back-to { color: var(--text); text-decoration: none; }
 /* Undo and Redo are presses in a grey row of words: they look as every link does. */
 .quiet-row button.undo, .quiet-row button.redo { color: var(--hover); text-decoration: underline; text-underline-offset: 3px; }
 @media (hover: hover) { .quiet-row button.undo:hover, .quiet-row button.redo:hover { color: var(--link-hover); } }
+
+/* A map from a picture. The empty page: one frame, standing where the picture will, one sentence in it. */
+.drop-page { position: relative; height: 100%; }
+.drop-top { position: absolute; top: 14px; left: 14px; }
+.drop, .drop-frame { position: absolute; inset: 0; }
+.drop { inset: 6.2rem 3% 3%; }
+.drop-page.with-list .drop { right: calc(min(22rem, 40vw) + 8px + 3%); }
+.drop-frame { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.6rem; width: 100%; padding: 1rem; border: 2px dashed var(--border); border-radius: 10px; background: var(--map-frame); color: var(--text); font-size: 1.1rem; text-align: center; overflow-wrap: anywhere; }
+@media (hover: hover) { .drop-frame:hover { border-color: var(--muted); } }
+/* A file is over the page: the frame lights, and nothing else changes. */
+.drop-frame.over { border-color: var(--accent); border-style: solid; background: var(--surface); box-shadow: inset 0 0 0 3px var(--accent); }
+.drop-frame.working { cursor: progress; }
+.drop-words, .drop-why { max-width: 34rem; }
+.drop-why { color: var(--error); }
+.drop-why:empty { display: none; }
+.drop-frame.refused .drop-words { color: var(--muted); font-size: 1rem; }
+.drop-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+/* The picture fades in where it stays; the bar and the panel are there from the start. */
+.mapview .surface-flat { transition: opacity 0.35s ease-out; }
+.mapview.arriving .surface-flat { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .mapview .surface-flat { transition: none; } }
+
+/* Its bar: the name changed in place, where the map is, and the one strong press of the screen. */
+.map-name-edit { max-width: 100%; min-height: 1.9rem; margin: -0.15rem 0 -0.15rem -0.35rem; padding: 0.05rem 0.35rem; border: 1px solid transparent; border-radius: 6px; background: none; font-weight: inherit; text-overflow: ellipsis; }
+@media (hover: hover) { .map-name-edit:hover { border-color: var(--border); } }
+.map-name-edit:focus { border-color: var(--muted); background: var(--surface); }
+.draft-where { color: var(--muted); }
+.quiet-row .save-map { flex: none; margin: 0.1rem 0.35rem; min-height: 1.8rem; padding: 0.05rem 0.7rem; background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+.quiet-row .save-map:disabled { opacity: 0.6; cursor: default; }
+@media (hover: hover) { .quiet-row .save-map:hover { border-color: var(--text); } }
+/* While Save is that press, Draw is an ordinary one. */
+.mapview:not(.tooling):has(.save-map) .draw-press { background: var(--surface); color: var(--text); border-color: var(--border); }
+@media (hover: hover) { .mapview:not(.tooling):has(.save-map) .draw-press:hover { border-color: var(--muted); } }
+.saved-in { display: inline-block; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+@media (max-width: 640px) { .quiet-row .saves-line.draft-state { display: inline-flex; align-items: center; } .quiet-row .saves-line.draft-state::before { content: none; } .draft-state .draft-where { display: none; } .quiet-row .save-map { min-height: 44px; } }
+.make-map-of { margin: 0.5rem 0; }
+.new-map-picture-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; margin: 0.4rem 0 0.8rem; }
+.new-map-picture-row .hint { flex: 1 1 14rem; min-width: 0; }
+
+/* Save to my world: a panel over the map. */
+.save-dialog { width: min(34rem, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; overflow-wrap: anywhere; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem 1.1rem; }
+.save-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+.save-dialog [hidden] { display: none; }
+.save-step { margin: 0.7rem 0; }
+.save-field { margin: 0.45rem 0; }
+.save-field label, .save-pin label { display: block; margin-bottom: 0.15rem; font-size: 0.9rem; }
+.save-dialog select, .save-field input, .save-pin input { font: inherit; color: inherit; width: 100%; min-width: 0; min-height: 2.25rem; padding: 0.3rem 0.5rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.save-pin input { max-width: 14rem; }
+.save-types h3 { margin-top: 0; }
+.save-type-rows { list-style: none; margin: 0; padding: 0; max-height: 30vh; overflow: auto; }
+.save-type-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(8rem, 12rem); align-items: center; gap: 0.6rem; margin: 0.25rem 0; }
+.save-will { margin-top: 0.8rem; font-weight: 600; }
+.save-progress { width: 100%; height: 0.6rem; accent-color: var(--accent); }
+.save-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; margin: 0.9rem 0 0.2rem; }
+.save-acts button:not(.quiet) { font-weight: 600; border-color: var(--muted); }
+.save-give:empty { display: none; }
+.save-give { margin-top: 0.9rem; padding-top: 0.6rem; border-top: 1px solid var(--border); }
+.save-key { margin-top: 0.6rem; }
+
+/* The home's list of maps on this computer. */
+.drafts .draft-start { margin: 0.8rem 0; }
+.drafts > h2 { margin-top: 0.8rem; }
+.draft-card .wc-name { margin-top: 0.55rem; }
+.draft-cover { position: absolute; inset: 0; width: 100%; height: 100%; }
+.draft-card .wc-maps { margin-bottom: 0.4rem; }
+.draft-acts { margin: auto 0.8rem 0.6rem; }
+.draft-ask p { margin: 0.2rem 0 0.5rem; font-size: 0.9rem; overflow-wrap: anywhere; }

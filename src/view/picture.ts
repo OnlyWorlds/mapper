@@ -109,6 +109,13 @@ async function copyOf(source: Blob | HTMLImageElement | ImageBitmap, w: number, 
   return c.transferToImageBitmap();
 }
 
+/** A picture this page holds itself, with its size: nothing is asked for it. */
+export interface HeldPicture {
+  blob: Blob;
+  w: number;
+  h: number;
+}
+
 export class Picture {
   state: PictureState = 'reading';
   natural: { w: number; h: number } | null = null;
@@ -124,7 +131,12 @@ export class Picture {
     /** How many device pixels wide the screen shows the picture now (asked once its bytes are held). */
     private wantPx: () => number = () => 1024,
     private limitMs = PICTURE_LIMIT_MS,
+    private readonly held: HeldPicture | null = null,
   ) {}
+
+  get isHeld(): boolean {
+    return this.held !== null;
+  }
 
   async load(): Promise<void> {
     const t0 = performance.now();
@@ -133,7 +145,8 @@ export class Picture {
     try {
       let source: Blob | HTMLImageElement;
       let objectUrl: string | null = null;
-      try {
+      if (this.held) source = this.held.blob;
+      else try {
         const res = await fetch(this.url, { mode: 'cors', signal: AbortSignal.timeout(this.limitMs) });
         if (!res.ok) throw new Error(String(res.status));
         source = await timeout(res.blob(), this.limitMs, 'time limit');
@@ -150,7 +163,8 @@ export class Picture {
       this.state = 'decoding';
       this.onChange();
       const t1 = performance.now();
-      const size = objectUrl ? await sizeOf(objectUrl) : { w: (source as HTMLImageElement).naturalWidth, h: (source as HTMLImageElement).naturalHeight };
+      // (A held picture's size is known: a `blob:` address is not drawn by every engine under the page's policy.)
+      const size = this.held ?? (objectUrl ? await sizeOf(objectUrl) : { w: (source as HTMLImageElement).naturalWidth, h: (source as HTMLImageElement).naturalHeight });
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       this.natural = { w: size.w, h: size.h };
       // The size is known: said at once, so a Map with no written size takes its frame now, before

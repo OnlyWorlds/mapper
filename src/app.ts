@@ -42,6 +42,18 @@ import { LayoutFailure, layOutOffPage } from './ui/layout-worker';
 import { MapView, type MapStatus } from './ui/mapview';
 import { BoardPanel } from './ui/board';
 import { forgetKept, keptLine, keptOn } from './ui/zones';
+import { draftCards } from './ui/draft-cards';
+import { dropFrame, refuseDrops } from './ui/drop';
+import { SavePanel } from './ui/save-panel';
+import { newDraft, unnamed, type DraftWorld } from './core/draft';
+import { draftReading, draftSlice, heldUrl } from './core/draft-scene';
+import { barWords, DELETE_HERE, deleteHereAsk, draftLeaveWords, FROM_PICTURE, FROM_PICTURE_HINT, leftAsTheyAre, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_HERE_LINE, OPEN_AGAIN, SAVE_TO_WORLD, savedInWords, signInToName, SIGN_IN_FOR_LIST } from './core/draft-words';
+import { summaryOf } from './core/draft';
+import { unsavedDrawingWords } from './core/zone-words';
+import { DraftStore } from './net/drafts';
+import { DraftBoard } from './work/draft-board';
+import { WorldMaker } from './work/new-world';
+import type { Saved } from './work/save-draft';
 
 /** The home's name on a back control: what the home is, a page of worlds. */
 const ALL_WORLDS = 'All worlds';
@@ -228,6 +240,14 @@ export class App {
   private shownDepth = 0;
   /** The leave dialog is open: a second Back meanwhile asks nothing more. */
   private asking: Promise<boolean> | null = null;
+  /** The maps kept on this computer only. */
+  private readonly drafts = new DraftStore();
+  /** The one on screen. `left`: leaving it was asked and answered. */
+  private draftPage: { board: DraftBoard; panel: BoardPanel; save: SavePanel; left: boolean } | null = null;
+  /** Saves that go on after their page was left, by map: it is opened again only when its save has ended. */
+  private readonly runs = new Map<string, Promise<void>>();
+  /** Maps saved while this page is open, and their world: an older entry of the history leads there. */
+  private readonly savedMaps = new Map<string, string>();
   /** A Stay is moving history back to the entry drawn: its popstate is not a new leaving. */
   private restoring = false;
   /** Leave was answered: the page's own unload asks nothing more. */
@@ -260,7 +280,9 @@ export class App {
     });
     // A write not yet answered: the page asks before it is left (the write itself is never stopped).
     window.addEventListener('beforeunload', (e) => {
-      if (this.leaveAnswered || !(this.world?.board?.holdsOnLeave || this.panel?.zones.typing())) return;
+      const p = this.draftPage;
+      const draft = !!p && (this.draftLeave() !== null || p.board.writing || p.panel.typingName() || p.panel.zones.typing() || !!this.map?.typing());
+      if (this.leaveAnswered || !(draft || this.world?.board?.holdsOnLeave || this.panel?.zones.typing())) return;
       e.preventDefault();
       e.returnValue = '';
     });
@@ -270,12 +292,24 @@ export class App {
   boardState(): { on: boolean; saving: string[]; queued: boolean; undo: string | null; redo: string | null; canUndo: boolean; status: string | null; ask: string | null; askError: string | null; listOpen: boolean; sketches: { id: string; name: string; x: number; y: number }[]; sketchCount: number; made: string | null; linking: number; unsettled: number } | null {
     const b = this.world?.board;
     const mv = this.map;
-    if (!b || !mv) return null;
+    if (!b || !mv || this.draftPage) return null;
     const on = !!mv.root.classList.contains('board');
     const top = b.undoTop;
     return {
       on, saving: [...b.busy], queued: b.unconfirmed, undo: top ? undoWords(top) : null, redo: b.redoTop ? redoWords(b.redoTop.name, b.redoTop.act === 'zone' ? b.redoTop.zone : undefined) : null, canUndo: b.canUndo, status: b.status, ask: b.ask?.text ?? null, askError: b.ask?.error ?? null, listOpen: mv.boardOpen,
       sketches: b.sketchesOn(mv.reading.id), sketchCount: b.sketchCount(), made: b.madeLine?.words ?? null, linking: b.linkDrafts.size, unsettled: b.pending().unsettled,
+    };
+  }
+
+  /** The open draft, for the walks: what is drawn, and how it is kept. */
+  draftState(): { id: string; name: string; world: string | null; location: string | null; parent: string | null; pins: { id: string; element: string; x: number; y: number }[]; sketches: { id: string; name: string; type: string | null; x: number; y: number }[]; zones: string[]; points: number; undo: string | null; redo: string | null; running: string | null; writing: boolean; notKept: string | null; half: boolean } | null {
+    const b = this.draftPage?.board;
+    if (!b) return null;
+    const d = b.draft;
+    return {
+      id: d.id, name: d.name, world: d.world?.id ?? null, location: d.location, parent: d.parent,
+      pins: d.pins.map((p) => ({ id: p.id, element: p.element.id, x: p.x, y: p.y })), sketches: d.sketches.map(({ id, name, type, x, y }) => ({ id, name, type, x, y })), zones: d.zones.map((z) => z.name), points: d.markers.length,
+      undo: b.undoSaid, redo: b.redoSaid, running: b.running, writing: b.writing, notKept: b.notKept, half: d.save !== null,
     };
   }
 
@@ -309,7 +343,7 @@ export class App {
    */
   private leavesBoard(world: string | null): boolean {
     const ws = this.world;
-    return this.leavesWorld(world) || !!ws?.board?.drawing;
+    return this.draftLeave() !== null || this.leavesWorld(world) || (!this.draftPage && !!ws?.board?.drawing);
   }
 
   private leavesWorld(world: string | null): boolean {
@@ -326,33 +360,54 @@ export class App {
    * drawing not yet saved; nothing else is asked about or abandoned.
    */
   private askLeave(signOut = false, mapOnly = false): Promise<boolean> {
+    const draft = signOut ? null : this.draftLeave();
+    if (draft) {
+      return this.asking ?? this.leaveDialog(draft, 'Leave', () => {
+        this.draftPage!.left = true;
+        this.draftPage!.board.drawing = null;
+        this.leaveAnswered = true;
+      }).then((leave) => leave && this.askLeave(false, mapOnly));
+    }
     const board = this.world?.board;
     // Sign out says what it drops across every board of the sign-in; Leave, what this world's board holds.
     const what = signOut ? this.signOutDrops()
       : mapOnly ? (board?.drawing ? { inFlight: false, forPin: 0, queued: 0, unsettled: 0, sketches: 0, cut: 0, drawing: board.drawing } : null)
         : board ? { ...board.pending(), sketches: board.sketchCount() } : null;
     if (!what || (signOut ? !dropsSomething(what) : !board?.holdsOnLeave)) return Promise.resolve(true);
-    if (this.asking) return this.asking;
+    return this.asking ?? this.leaveDialog(leaveWords(what, signOut ? 'sign out' : 'leave'), signOut ? 'Sign out' : 'Leave', () => {
+      if (mapOnly) {
+        if (board) board.drawing = null;
+        if (board && this.panel) forgetKept(board, this.panel.mapId);
+        return;
+      }
+      if (!signOut) board?.abandon();
+      if (board && !signOut) forgetKept(board, null);
+      this.leaveAnswered = true;
+    });
+  }
+
+  /** What leaving would do to the draft on screen, in words; null when it is all kept, or leaving was answered. */
+  private draftLeave(): string | null {
+    const p = this.draftPage;
+    if (!p || p.left || p.board.over) return null;
+    const { board } = p;
+    return draftLeaveWords({ drawing: board.drawing ? unsavedDrawingWords(board.drawing) : null, kept: board.notKept === null, saving: board.running !== null });
+  }
+
+  /** The page's own dialog: Stay (focused first), or the press that leaves; `onLeave` lets go of what the words named. */
+  private leaveDialog(words: string, go: string, onLeave: () => void): Promise<boolean> {
     this.asking = new Promise<boolean>((done) => {
       const d = h('dialog', { class: 'leave-dialog', 'aria-labelledby': 'leave-words' });
       const end = (leave: boolean) => {
         d.close();
         d.remove();
         this.asking = null;
-        if (leave) {
-          if (mapOnly) {
-            if (board) board.drawing = null;
-            if (board && this.panel) forgetKept(board, this.panel.mapId);
-          } else {
-            if (!signOut) board?.abandon();
-            if (board && !signOut) forgetKept(board, null);
-            this.leaveAnswered = true;
-          }
-        } else this.backToShown();
+        if (leave) onLeave();
+        else this.backToShown();
         done(leave);
       };
       const stay = button('Stay', () => end(false), { class: 'leave-stay' });
-      d.append(h('p', { id: 'leave-words' }, leaveWords(what, signOut ? 'sign out' : 'leave')), h('p', { class: 'leave-presses' }, stay, ' ', button(signOut ? 'Sign out' : 'Leave', () => end(true), { class: 'leave-go' })));
+      d.append(h('p', { id: 'leave-words' }, words), h('p', { class: 'leave-presses' }, stay, ' ', button(go, () => end(true), { class: 'leave-go' })));
       d.addEventListener('cancel', (e) => {
         e.preventDefault();
         end(false);
@@ -511,7 +566,7 @@ export class App {
     if (e && revoke) void revokeAfter(e);
     else e?.minter?.close();
     this.notice = this.withSketches(e?.dropped ? `${line} ${droppedWords(e.dropped, 'ended')}` : line, 'ended');
-    if (!a.world) void this.route();
+    if (!a.world) this.routeUnlessDraft();
     else if (onTokenPage) this.go(HOME);
   }
 
@@ -528,8 +583,13 @@ export class App {
     if (!e) return;
     void revokeAfter(e);
     this.notice = this.withSketches(e.dropped ? `${KEY_END_LINE} ${droppedWords(e.dropped, 'ended')}` : KEY_END_LINE, 'ended');
-    if (!a.world) void this.route();
+    if (!a.world) this.routeUnlessDraft();
     else if (onTokenPage) this.go(HOME);
+  }
+
+  /** A map on this computer needs no sign-in to stay open: only its Save does, and says so there. */
+  private routeUnlessDraft(): void {
+    if (!this.draftPage) void this.route();
   }
 
   /** A sign-in's line, with the sketches it dropped said after it. */
@@ -627,14 +687,14 @@ export class App {
   }
 
   /** Sign in with OnlyWorlds, offered only on the registered origin and only when signed out. */
-  private signInButton(said: HTMLElement): HTMLElement | null {
+  private signInButton(said: HTMLElement, resume = () => resumeFrom(location.pathname, location.search)): HTMLElement | null {
     if (this.session || !canSignIn()) return null;
     return button('Sign in with OnlyWorlds', async () => {
       // Signing in leaves the page: a board with anything unconfirmed is asked first.
       if (!(await this.askLeave())) return;
       said.hidden = false;
       said.textContent = 'Going to OnlyWorlds…';
-      beginSignIn(resumeFrom(location.pathname, location.search)).catch((err: unknown) => {
+      beginSignIn(resume()).catch((err: unknown) => {
         said.textContent = err instanceof Error ? err.message : 'Signing in did not start. Try again.';
       });
     }, { class: 'signin' });
@@ -686,6 +746,8 @@ export class App {
     this.shownDepth = this.writer.depth();
     this.leaveAnswered = false;
     this.teardown();
+    if (a.draft) return this.openDraft(a.draft, gen, a.save === true);
+    if (a.fresh && !a.world) return this.dropPage(null, a, gen);
     if (!a.world) return this.home(gen, null);
     if (!isId(a.world)) return this.home(gen, 'This is not a world id. A world id looks like 0695db52-5433-7332-8000-db7fe10da375.');
     // Signed in, which reader a world is read as waits on the account's list.
@@ -708,6 +770,7 @@ export class App {
     if (a.element) return this.elementPage(ws, a, gen);
     if (a.map) return this.mapPage(ws, a, gen, null, null);
     if (a.layout) return this.layoutPage(ws, gen);
+    if (a.fresh && ws.board && !ws.board.off) return this.dropPage(ws, a, gen);
     return this.mapsPage(ws, gen);
   }
 
@@ -745,7 +808,15 @@ export class App {
       h('h1', {}, 'OnlyWorlds mapper'),
       h('p', { class: 'purpose' }, 'See a world’s maps, and place pins on one you own or build.'),
       right);
-    const home = h('div', { class: 'home column' }, head, said, going, this.howSignIn(), this.sortBar());
+    const mine = draftCards({
+      store: this.drafts,
+      start: () => this.go({ ...HOME, fresh: 'picture' }),
+      open: (id) => this.go({ ...HOME, draft: id }),
+      saving: (id) => this.runs.has(id),
+      ends: this.runs.values(),
+      signal,
+    });
+    const home = h('div', { class: 'home column' }, head, said, going, this.howSignIn(), mine, this.sortBar());
     if (s) home.append(this.mineSection(gen, signal));
     home.append(this.demoSection(), this.waysSection(error));
     this.page.append(home);
@@ -1107,7 +1178,7 @@ export class App {
    * for no autocomplete, which is the answer to the browser's offer to save it: without a submitted
    * form the offer is rarely made, and a key a person chose to save is the smaller harm.
    */
-  private keyForm(addressWorld: string | null): HTMLElement {
+  private keyForm(addressWorld: string | null, onKey: (() => void) | null = null): HTMLElement {
     const input = h('input', { id: 'world-key', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true', placeholder: 'ow_r_… or ow_w_…' });
     const msg = h('p', { class: 'error', role: 'alert' });
     msg.hidden = true;
@@ -1200,12 +1271,14 @@ export class App {
       if (!(await this.askLeave())) return say(null);
       const want = addressWorld ?? this.writer.current().world;
       if (want && isId(want) && meta.id !== want) {
+        if (onKey) return say(`This key opens the world “${meta.name}”, not the one this map belongs to.`);
         return say(`This key opens the world “${meta.name}”, not the one in the address.`, button(`Open “${meta.name}” instead`, () => {
           this.useKey(key, meta.id, kind, me, pin);
           this.go({ world: meta.id, map: null, element: null, type: null, at: null, measure: false });
         }));
       }
       this.useKey(key, meta.id, kind, me, pin);
+      if (onKey) return this.holdsKeyFor(meta.id) ? onKey() : say(kind === 'write' ? NOT_WRITER_NOTE : 'This key only reads. Saving needs a write key (it starts with ow_w_).');
       if (want === meta.id) void this.route();
       else this.go({ world: meta.id, map: null, element: null, type: null, at: null, measure: false });
     };
@@ -1350,19 +1423,12 @@ export class App {
     const sketched = this.world?.id === id ? this.world.board?.sketchCount() ?? 0 : 0;
     if (this.world) this.release(this.world.api);
     this.world = null;
-    const account = reader === 'account' ? this.accountRow(id) : null;
     const s = this.statusPage('Opening the world');
     s.line('Reading the world.');
-    let waitLine: (l: string | null) => void = () => {};
-    const onWait = (n: number) => waitLine(n ? waitWords(reader, n) : null);
-    const queue = reader === 'key' && this.key ? this.keyQueue(id, this.key) : undefined;
-    const api = reader === 'account' ? this.tokenApi(id, { onWait }) : new Api({ world: id, key: reader === 'key' ? this.key : null, onWait, queue });
-    waitLine = (l) => l && s.line(l, 'wait');
-    let meta: OwWorldMeta;
+    let ws: WorldState;
     try {
-      meta = await api.world();
+      ws = await this.readWorld(id, reader, (l) => s.line(l, 'wait'));
     } catch (err) {
-      this.release(api);
       if (gen !== this.gen) return null;
       const f = asFailure(err);
       if (f.kind === 'ended') return null;
@@ -1373,6 +1439,49 @@ export class App {
       }
       s.fail(failureWords(f, 'world'), () => void this.route());
       return null;
+    }
+    if (sketched && (!ws.board || ws.board.off)) ws.dropped = sketchesDroppedWords(sketched, 'writer');
+    this.world = ws;
+    if (gen !== this.gen) return null;
+    clear(this.page);
+    return ws;
+  }
+
+  /** The world read quietly, for a page that is drawn already: one read at a time, and the world held is let go for another. */
+  private async quietWorld(id: string): Promise<WorldState> {
+    if (this.session) await this.ensureMine(new AbortController().signal);
+    const reader = this.readerFor(id);
+    if (this.world?.id === id && this.world.reader === reader) return this.world;
+    if (this.quiet?.id === id && this.quiet.reader === reader) return this.quiet.ws;
+    const run = { id, reader, ws: this.readWorld(id, reader, () => undefined) };
+    this.quiet = run;
+    try {
+      const ws = await run.ws;
+      if (this.quiet === run && this.world !== ws) {
+        if (this.world) this.release(this.world.api);
+        this.world = ws;
+      }
+      return ws;
+    } finally {
+      if (this.quiet === run) this.quiet = null;
+    }
+  }
+  private quiet: { id: string; reader: Reader; ws: Promise<WorldState> } | null = null;
+
+  /** One world read as this reader: its head, who reads, and for a writer its board. `say` is told of a wait. Throws the failure. */
+  private async readWorld(id: string, reader: Reader, say: (line: string) => void): Promise<WorldState> {
+    const account = reader === 'account' ? this.accountRow(id) : null;
+    let waitLine: (l: string | null) => void = () => {};
+    const onWait = (n: number) => waitLine(n ? waitWords(reader, n) : null);
+    const queue = reader === 'key' && this.key ? this.keyQueue(id, this.key) : undefined;
+    const api = reader === 'account' ? this.tokenApi(id, { onWait }) : new Api({ world: id, key: reader === 'key' ? this.key : null, onWait, queue });
+    waitLine = (l) => l && say(l);
+    let meta: OwWorldMeta;
+    try {
+      meta = await api.world();
+    } catch (err) {
+      this.release(api);
+      throw err;
     }
     // The rung: signed in, from the account's list (an account token cannot ask /me); a pasted key
     // asks /me; the public reads as the public.
@@ -1430,12 +1539,11 @@ export class App {
           // The account has no PIN of its own: every co-builder board of this sign-in stays off.
           if (person && this.minter === minter) this.pinRequired = true;
           // A region in hand stays on the page, to be saved once a PIN is set: the map is drawn again when it is gone.
-          if (this.world === ws && !this.panel?.zones.inHand()) void this.route();
+          if (this.world === ws && !this.draftPage && !this.panel?.zones.inHand()) void this.route();
         },
       });
       this.boards.add(ws.board);
     }
-    if (sketched && (!ws.board || ws.board.off)) ws.dropped = sketchesDroppedWords(sketched, 'writer');
     // The Maps list the home read on the token is handed over: a press from the home reads it once.
     const held = reader === 'account' ? this.homeMaps.get(id) : undefined;
     if (held) {
@@ -1443,12 +1551,6 @@ export class App {
       ws.done.add('maps');
     }
     waitLine = (l) => ws.onWait(l);
-    if (gen !== this.gen) {
-      this.world = ws;
-      return null;
-    }
-    this.world = ws;
-    clear(this.page);
     return ws;
   }
 
@@ -1473,6 +1575,319 @@ export class App {
     if (ws.reader === 'key') return h('p', { class: 'note reader-note' }, keyHeadWords(this.keyMe, !!this.keyPin, ws.rung));
     if (ws.reader === 'account' && ws.account) return h('p', { class: 'note reader-note' }, accountHeadWords(ws.account, roleWords(ws.account)));
     return null;
+  }
+
+  // ---- a map that is only on this computer
+
+  /** A pasted key that may write in this world is held (null: in any). */
+  private holdsKeyFor(world: string | null): boolean {
+    return !!this.key && (world === null || this.keyWorld === world) && isWriter(this.keyMe) && (!needsOwnPin(this.keyMe) || !!this.keyPin);
+  }
+
+  private draftWorldOf(ws: WorldState): DraftWorld {
+    // Not known to be public: its names are not kept.
+    return { id: ws.id, name: ws.meta.name || null, private: !(ws.account?.public_read ?? ws.meta.public_read ?? false) };
+  }
+
+  private backHome = () => {
+    if (this.writer.depth() > 0) history.back();
+    else this.go(HOME);
+  };
+
+  /** The empty page: one frame for a picture. What comes of it is a map on this computer, and this entry of the history is its own. */
+  private dropPage(ws: WorldState | null, a: Address, gen: number): void {
+    document.title = `${NEW_FROM_PICTURE} · OnlyWorlds mapper`;
+    const parent = a.parent && isId(a.parent) ? a.parent : null;
+    const back = backButton(ws ? this.backName(ws) : ALL_WORLDS, () => {
+      if (this.writer.depth() > 0) history.back();
+      else this.go(ws ? { ...HOME, world: ws.id, map: parent } : HOME);
+    });
+    if (isPhone()) {
+      this.page.append(h('section', { class: 'intro' }, h('p', {}, back), h('h1', {}, NEW_FROM_PICTURE), h('p', { class: 'note made-at-computer' }, MADE_AT_A_COMPUTER)));
+      return;
+    }
+    this.page.className = 'page full';
+    const f = dropFrame((picture, name) => {
+      const draft = newDraft({ name, picture, world: ws ? this.draftWorldOf(ws) : null, location: a.location && isId(a.location) ? a.location : null, parent });
+      void this.drafts.create(draft, picture.blob).then((kept) => {
+        if (gen !== this.gen) return;
+        this.writer.become({ ...HOME, draft: draft.id, measure: a.measure });
+        this.shown = this.writer.state();
+        this.teardown();
+        this.drawDraft(new DraftBoard(draft, picture.blob, this.drafts, kept.ok, kept.ok ? null : kept.words), ws, gen, true);
+      });
+    });
+    this.leave.signal.addEventListener('abort', () => f.close(), { once: true });
+    this.page.append(h('div', { class: `drop-page${ws ? ' with-list' : ''}` }, h('h1', { class: 'sr-only' }, NEW_FROM_PICTURE), h('div', { class: 'drop-top' }, back), f.el));
+  }
+
+  /** A map read from this computer. One whose save still runs from before is waited for; one saved here a while ago is opened in its world. */
+  private async openDraft(id: string, gen: number, save: boolean): Promise<void> {
+    const s = this.statusPage('Opening the map');
+    const home = () => h('p', {}, this.link('Back to the start', HOME));
+    const run = this.runs.get(id);
+    if (run) {
+      s.line('This map is still being saved. It opens once that has ended.');
+      await run;
+      if (gen !== this.gen) return;
+    }
+    const world = this.savedMaps.get(id);
+    if (world) {
+      this.writer.become({ ...HOME, world, map: id });
+      return this.route();
+    }
+    if (!isId(id)) return void (s.line(NOT_HERE_LINE, 'error'), s.box.append(home()));
+    const got = await this.drafts.read(id);
+    if (gen !== this.gen) return;
+    if (!got.ok) return s.fail('Could not read this map from this computer.', () => void this.route());
+    if (!got.value) return void (s.line(NOT_HERE_LINE, 'error'), s.box.append(home()));
+    const { draft, picture } = got.value;
+    if (draft.save?.done) return this.savedCopy(draft, s.box);
+    if (save) this.writer.become({ ...HOME, draft: id });
+    this.shown = this.writer.state();
+    clear(this.page);
+    this.drawDraft(new DraftBoard(draft, picture, this.drafts, true), null, gen, false);
+    if (save) this.draftPage?.save.show();
+  }
+
+  /** The map is whole in its world, and only its copy is left here. */
+  private savedCopy(draft: DraftBoard['draft'], box: HTMLElement): void {
+    const at = draft.world;
+    clear(box);
+    box.append(h('p', {}, `${savedInWords(at?.name ?? null)}.`), h('p', {}, this.link('Open it there', { ...HOME, world: at!.id, map: draft.id })));
+    const ask = h('p', {}, deleteHereAsk(summaryOf(draft)));
+    box.append(ask, h('p', {}, button(DELETE_HERE, () => void this.drafts.delete(draft.id).then((got) => (got.ok ? this.go(HOME) : void (ask.textContent = got.words))), { class: 'danger' })));
+  }
+
+  /** What is said where a private world's elements cannot be read here. */
+  private listFailed(err: unknown, type: string): string {
+    const f = asFailure(err);
+    return f.kind === 'not-found' && !this.session ? SIGN_IN_FOR_LIST : failureWords(f, `${typeName(type).toLowerCase()} elements`);
+  }
+
+  /** The draft drawn as any map with a picture is, by the same view and the same tools, on a board of its own. */
+  private drawDraft(board: DraftBoard, from: WorldState | null, gen: number, arrives: boolean): void {
+    const { signal } = this.leave;
+    const { id, width: w, height: hgt } = board.draft;
+    let ws = from;
+    this.page.className = 'page full';
+    refuseDrops(signal);
+    const reading = draftReading(board.draft);
+    const url = heldUrl(id);
+    const came = fromAddress(this.writer.state());
+    const placed = (el: string) => board.draft.pins.find((p) => p.element.id === el)?.element;
+    const host = {
+      world: null,
+      waymarkReader: 'guest' as const,
+      writer: this.writer,
+      measure: this.writer.current().measure,
+      infoOf: (el: string): ElementInfo => {
+        const e = placed(el);
+        if (e) return { id: el, type: e.type, name: e.name === null ? signInToName(typeName(e.type)) : e.name || null, hidden: false, knownOf: false, served: true };
+        const z = board.draft.zones.find((k) => k.id === el);
+        return { id: el, type: z ? 'zone' : null, name: z?.name || null, hidden: false, knownOf: false, served: !!z };
+      },
+      pinRow: (pin: string) => board.get(pin),
+      pictureSized: () => undefined,
+      back: this.backHome,
+      backName: came?.map && ws ? str(ws.store.get(came.map), 'name') : came?.world ? (came.world === ws?.id ? ALL_MAPS : null) : ALL_WORLDS,
+      goIn: () => undefined,
+      mapName: () => board.draft.name,
+      held: (u: string) => (u === url ? { blob: board.picture, w, h: hgt } : null),
+      rename: (name: string) => void board.rename(name),
+    };
+    const mv = new MapView(host, this.page, reading, null, { at: null, element: null, arrives });
+    this.map = mv;
+    const lists = from?.lists ?? new Map<string, Row[]>();
+    const world = async (): Promise<WorldState> => {
+      const got = await this.quietWorld(board.draft.world!.id);
+      ws = got;
+      for (const [type, rows] of got.lists) lists.set(type, rows);
+      return got;
+    };
+    const where = h('span', { class: 'draft-where', role: 'status' });
+    const press = button(SAVE_TO_WORLD, () => {
+      // What is typed and not left is on the map before the panel says what it will write.
+      leaveFields();
+      save.show();
+    }, { class: 'save-map' });
+    const again = button(OPEN_AGAIN, () => void this.route(), { class: 'retry open-again' });
+    const panel = new BoardPanel({
+      board,
+      mapId: id,
+      counts: from?.meta.counts?.types as Record<string, unknown> | undefined,
+      held: lists,
+      read: async (type) => {
+        if (!board.draft.world) throw new ReadFailure('page', null, 'no world');
+        const at = await world();
+        const rows = at.lists.get(type) ?? (await at.api.all(type, undefined, undefined, undefined, signal));
+        at.store.put(type, rows);
+        at.lists.set(type, rows);
+        lists.set(type, rows);
+        return rows;
+      },
+      failed: (err, type) => this.listFailed(err, type),
+      rowOf: (el) => ws?.store.get(el),
+      pinsRead: () => true,
+      store: board,
+      zonesRead: () => true,
+      readZone: (zone) => board.readZone(zone),
+      tryAgain: () => undefined,
+      letGo: () => undefined,
+      draft: { state: h('span', { class: 'saves-line draft-state' }, where, ' ', press), alone: !board.draft.world, rename: (sketch, name) => void board.renameSketch(sketch, name), behind: () => (board.behind ? again : null) },
+    });
+    const save = new SavePanel({
+      board,
+      mayWrite: (wid) => this.holdsKeyFor(wid) || (!!this.session && (wid === null || !this.mine || isSignedInWriter(this.accountRow(wid)))),
+      signedIn: () => this.session !== null,
+      worlds: () => this.writableWorlds(signal),
+      newWorld: (name, pin) => {
+        const { token } = this.session!;
+        if (this.maker?.token !== token) this.maker = { token, maker: new WorldMaker({ token, list: () => this.readMine() }) };
+        return this.maker.maker.make(name, pin).then((got) => {
+          if ('world' in got && this.mine && !this.mine.some((w) => w.id === got.world.id)) this.mine = accountOrder([...this.mine, got.world]);
+          return got;
+        });
+      },
+      wayIn: async (wid) => {
+        const held = this.world;
+        if (held && held.id !== wid && held.board?.holdsOnLeave && !(await this.askLeave())) throw new Error('Nothing was sent: changes in another world are still waiting there.');
+        const at = await this.quietWorld(wid).catch((e) => {
+          throw new Error(failureWords(asFailure(e), 'world'));
+        });
+        if (!at.board) throw new Error('You may not save in this world. Only its owner and its co-builders can.');
+        const b = at.board;
+        return { client: b.client, checkPin: (typed) => b.checkPin(typed) };
+      },
+      signIn: () => {
+        const said = h('p', { class: 'said', role: 'status', hidden: true });
+        const b = this.signInButton(said, () => `/?draft=${id}&save=1`);
+        return h('div', { class: 'save-signin' }, b ?? (this.session ? null : h('p', { class: 'note' }, 'Sign-in works on ', h('a', { href: 'https://maps.onlyworlds.com' }, 'maps.onlyworlds.com'), '.')), said);
+      },
+      keyForm: (wid, done) => this.keyForm(wid, done),
+      saved: (got) => this.draftSaved(board, got, gen),
+      openAgain: () => void this.route(),
+      show: (row) => {
+        if (row.type === 'pin' && board.draft.sketches.some((k) => k.id === row.id)) return mv.selectSketch(row.id);
+        const zone = row.type === 'marker' ? board.draft.markers.find((k) => k.id === row.id)?.zone : row.type === 'zone' ? row.id : null;
+        if (zone) mv.selectZone(zone);
+        else if (row.type === 'pin') mv.select([`pin:${row.id}`], true);
+      },
+    });
+    this.draftPage = { board, panel, save, left: false };
+    const leaveFields = () => {
+      mv.leaveFields();
+      panel.typingName(true);
+      panel.zones.leaveFields();
+    };
+    const cache = new GraphCache();
+    let drawn: DraftBoard['draft'] | null = null;
+    const draw = () => {
+      if (gen !== this.gen) return;
+      const d = board.draft;
+      document.title = `${d.name} · OnlyWorlds mapper`;
+      const words = barWords(d);
+      if (where.textContent !== words) where.textContent = words;
+      press.disabled = !board.takesActs;
+      if (d !== drawn) {
+        drawn = d;
+        mv.setName(d.name);
+        mv.setScene(build({ slice: draftSlice(d, (el) => ws?.store.get(el)), reading, ground: null, rung: 'owner', complete: true, pictureSize: null, versionOf: (el) => ws?.store.version(el) ?? 0, keeper: 'owner' }, cache));
+      }
+      panel.render();
+    };
+    panel.attach(mv);
+    const off = board.on(draw);
+    this.leaveBoard = () => {
+      leaveFields();
+      off();
+      panel.destroy();
+      save.destroy();
+      this.draftPage = null;
+      // A save under way goes on without its page; the map opens again once it has ended.
+      if (board.running) {
+        this.runs.set(id, board.ended().then(() => {
+          this.runs.delete(id);
+          if (board.over) this.savedMaps.set(id, board.draft.world!.id);
+        }));
+      }
+    };
+    draw();
+    if (board.draft.world && !from) void this.learnDraft(board, world, signal).then(() => gen === this.gen && (drawn = null, draw()));
+  }
+
+  /** The worlds are asked for with a token of the sign-in: another sign-in has a maker of its own. */
+  private maker: { token: string; maker: WorldMaker } | null = null;
+
+  /** What this computer does not keep of a private world is read again where it can be: its name, and the names of what is placed. */
+  private async learnDraft(board: DraftBoard, world: () => Promise<WorldState>, signal: AbortSignal): Promise<void> {
+    try {
+      const ws = await world();
+      board.learnWorld(this.draftWorldOf(ws));
+      const names = new Map<string, string>();
+      for (const [type, ids] of unnamed(board.draft)) {
+        const rows = await ws.api.byIds(type, ids, undefined, signal);
+        ws.store.put(type, rows);
+        for (const r of rows) names.set(r.id, str(r, 'name') ?? '');
+      }
+      board.named(names);
+    } catch {
+      /* not readable here now: the map is drawn all the same, and each such name says how it can be read */
+    }
+  }
+
+  /** The account's worlds, read again. */
+  private readMine(): Promise<OwAccountWorld[]> {
+    this.mine = null;
+    return this.ensureMine(new AbortController().signal);
+  }
+
+  /** The worlds a map can be saved in: those the sign-in owns or builds, and the one a pasted key opened. */
+  private async writableWorlds(signal: AbortSignal): Promise<DraftWorld[]> {
+    const mine = this.session ? (await this.ensureMine(signal)).filter((w) => isSignedInWriter(w)) : [];
+    const out = mine.map((w) => ({ id: w.id, name: w.name || null, private: !w.public_read }));
+    const key = this.holdsKeyFor(null) ? this.keyWorld! : null;
+    if (key && !out.some((w) => w.id === key)) out.push(this.draftWorldOf(await this.quietWorld(key)));
+    return out;
+  }
+
+  /** The map is in its world, whole: the same view, on the same entry of the history, is that world's map from here on. */
+  private async draftSaved(board: DraftBoard, got: Saved, gen: number): Promise<void> {
+    const { id, name, world, pins, sketches } = board.draft;
+    this.savedMaps.set(id, world!.id);
+    const here = () => gen === this.gen && this.draftPage?.board === board;
+    const ws = await this.quietWorld(world!.id);
+    for (const [type, rows] of got.rows) {
+      ws.store.put(type, rows);
+      const list = ws.lists.get(type);
+      if (list && type !== 'map') for (const r of rows) if (!list.some((x) => x.id === r.id)) list.push(r);
+    }
+    if (got.rows.size) {
+      ws.done.add(`pins@${id}`);
+      ws.done.add(`markers@${id}`);
+    }
+    ws.pinCounts?.set(id, pins.length + sketches.length);
+    ws.elements.clear();
+    const row = got.rows.get('map')?.find((m) => m.id === id);
+    const held = this.homeMaps.get(ws.id);
+    if (row && held && !held.some((m) => m.id === id)) held.push(row);
+    // What else the map's page reads, read before the page changes, so that nothing on it blinks. What fails is read there again.
+    const quiet = async (go: () => Promise<unknown>) => void (await go().catch(() => undefined));
+    await quiet(async () => (ws.meta = await ws.api.world()));
+    await quiet(() => this.ensureMaps(ws, () => undefined, new AbortController().signal));
+    await quiet(async () => {
+      for (const [type, ids] of bodiesToRead(ws.store, id)) for (const part of chunks(ids)) ws.store.put(type, await ws.api.byIds(type, part));
+    });
+    if (!here()) return;
+    const said = [got.words, got.notKept, got.theirs.length ? leftAsTheyAre(got.theirs.length, ws.meta.name) : null].filter((x): x is string => !!x);
+    const view = this.map!;
+    this.leaveBoard?.();
+    this.leaveBoard = null;
+    this.writer.become({ ...HOME, world: ws.id, map: id });
+    this.shown = this.writer.state();
+    document.title = `${name} · ${ws.meta.name} · OnlyWorlds mapper`;
+    void this.mapPage(ws, { ...HOME, world: ws.id, map: id }, gen, null, null, { view, said });
+    view.focusMap();
   }
 
   /** The Maps (one read), then each Map's Pin count when every Pin of the world fits one read. */
@@ -1927,6 +2342,8 @@ export class App {
           answered(got, name);
         });
       });
+      // Two ways to start one: a picture of the person's own, or the plan, which is this form.
+      box.append(isPhone() ? h('p', { class: 'note made-at-computer' }, MADE_AT_A_COMPUTER) : h('p', { class: 'new-map-picture-row' }, button(FROM_PICTURE, () => this.go({ ...HOME, world: ws.id, fresh: 'picture' }), { class: 'new-map-picture' }), ' ', h('span', { class: 'hint' }, FROM_PICTURE_HINT)));
       box.append(form);
       if (kept) {
         lockedLost();
@@ -2355,10 +2772,14 @@ export class App {
     return { id, type: t, name: str(b, 'name'), hidden: b.hidden === true, knownOf: b.known_of === true, served: true };
   }
 
-  private async mapPage(ws: WorldState, a: Address, gen: number, element: string | null, header: HTMLElement | null): Promise<void> {
+  /**
+   * `kept`: this map was only on this computer a moment ago, and its view stands: it is not drawn anew, only its
+   * board and what it stands in change. `said`: what the save had to say beside "saved".
+   */
+  private async mapPage(ws: WorldState, a: Address, gen: number, element: string | null, header: HTMLElement | null, kept: { view: MapView; said: string[] } | null = null): Promise<void> {
     const signal = this.leave.signal;
     const mapId = a.map!;
-    if (!element) {
+    if (!element && !kept) {
       const s = this.statusPage('Opening the map');
       ws.onWait = (l) => l && s.line(l, 'wait');
       const ok = await this.ensureMaps(ws, (l, f) => (f ? s.fail(failureWords(f, 'maps'), () => void this.route()) : l && s.line(l)), signal);
@@ -2376,7 +2797,7 @@ export class App {
         return;
       }
     }
-    clear(this.page);
+    if (!kept) clear(this.page);
     this.page.className = 'page full';
     const maps = ws.store.ofType('map');
     const reading = readMap(ws.store.get(mapId)!, maps, ws.store.ofType('pin'));
@@ -2384,7 +2805,7 @@ export class App {
     const ground = groundRow ? readMap(groundRow, maps) : null;
     document.title = `${reading.name} · ${ws.meta.name} · OnlyWorlds mapper`;
 
-    const notes: string[] = [];
+    const notes: string[] = [...(kept?.said ?? [])];
     if (reading.kind !== 'layout3d' && reading.depth !== null) notes.push(`This map has a depth of ${reading.depth}; it is drawn flat.`);
     // The ground in one line over the map; where it is placed, under the List.
     const about: string[] = [];
@@ -2430,8 +2851,10 @@ export class App {
       path: pathTo(maps, mapId),
       goIn: (id: string) => this.go({ ...HOME, world: ws.id, map: id }),
       mapName: (id: string) => mapName(ws.store.get(id)),
+      ...(boardPage && !ws.board!.off ? { makeMapOf: (el: string) => this.go({ ...HOME, world: ws.id, fresh: 'picture', location: el, parent: mapId }) } : {}),
     };
-    const mv = new MapView(host, this.page, reading, ground, { at: a.at, element, flat: a.view === 'flat' });
+    const mv = kept?.view ?? new MapView(host, this.page, reading, ground, { at: a.at, element, flat: a.view === 'flat' });
+    kept?.view.becomes(host, reading);
     this.map = mv;
     if (header) mv.setExtra(header);
     // A board: a picture or a plan, on its own page (not an element's), for a writer.
@@ -2481,6 +2904,7 @@ export class App {
         letGo: () => {
           if (gen === this.gen) void this.route();
         },
+        ...(kept ? { savedIn: ws.meta.name } : {}),
       });
       panel = p;
       this.panel = p;
@@ -2524,7 +2948,10 @@ export class App {
       push();
     };
     const markerMaps = [mapId, ...(ground ? [ground.id] : [])];
-    let complete = false;
+    // Saved a moment ago, its rows are all here: nothing is read, and nothing on it blinks.
+    const whole = !!kept && (ws.done.has('pins') || ws.done.has(`pins@${mapId}`)) && ws.done.has(`markers@${mapId}`) && !zonesToRead(ws.store, mapId, null).length && !bodiesToRead(ws.store, mapId).size;
+    if (whole) for (const st of steps) st.state = 'done';
+    let complete = whole;
     let countStarted = false;
     // What a `by-kind` layout map does not place (the default layouts page, `unplaced`): after the Map
     // is drawn, outside its reads, with its own line; a failure here is never the Map's.

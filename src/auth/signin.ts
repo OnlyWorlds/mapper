@@ -76,9 +76,9 @@ export function sweepStaleRecord(store: RecordStore | null = recordStore(), now:
 }
 
 const ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const RESUME = new RegExp(`^/(\\?world=${ID}(&map=${ID})?)?$`, 'i');
+const RESUME = new RegExp(`^/(\\?world=${ID}(&map=${ID})?|\\?draft=${ID}(&save=1)?)?$`, 'i');
 
-/** Only the mapper's own addresses come back from a round trip: the home, a world, a map in a world. */
+/** Only the mapper's own addresses come back from a round trip: the home, a world, a map in a world, a map on this computer. */
 export function resumeOf(raw: unknown): string | null {
   return typeof raw === 'string' && RESUME.test(raw) ? raw : null;
 }

@@ -11,6 +11,12 @@
 //                                       (pushState, so Back returns to the world's maps); it counts
 //                                       only with `world` and no `map`, `element` or `type`, `at` is
 //                                       never read or written on it, and `view=flat` rides beside it
+//   ?draft=<id>                         a map that is only on this computer; `&save=1`, with its Save
+//                                       panel open (where a sign-in started from it comes back to; dropped
+//                                       once read). Its camera is never written. Saved, the same entry
+//                                       becomes its map's in the world (`become`)
+//   ?new=picture                        the page a map from a picture starts on; with `world`, in that
+//                                       world, and `&location=<id>&in=<map id>` of a Location, in a map
 //   &measure=1                          the measure readout
 //   ?sort=maps                          the home's worlds, most maps first (replaceState by a press
 //                                       on the home's sort; read only on the home, with no `world`)
@@ -36,6 +42,14 @@ export interface Address {
   layout?: Layout | null;
   /** The home's order, most maps first: only on the home (no `world`); absent or null for A to Z. */
   sort?: 'maps' | null;
+  /** A map kept on this computer only, by its id: no `world` beside it. */
+  draft?: string | null;
+  /** With `draft`: its Save panel is open. */
+  save?: boolean;
+  /** A new map from a picture is being started; in a world, `location` and `parent` say what it is a map of and lies in. */
+  fresh?: 'picture' | null;
+  location?: string | null;
+  parent?: string | null;
 }
 
 /** The one layout the mapper makes itself (unsaved): the SDK's `by-links-3d`. */
@@ -63,6 +77,8 @@ export function parseAddress(search: string): Address {
   const element = get('element');
   const map = get('map');
   const layout: Layout | null = world && !map && !element && !type && get('layout') === 'by-links-3d' ? 'by-links-3d' : null;
+  const draft = world ? null : get('draft');
+  const fresh = !draft && !map && !element && !type && !layout && get('new') === 'picture' ? 'picture' : null;
   return {
     world,
     type,
@@ -73,13 +89,24 @@ export function parseAddress(search: string): Address {
     measure: q.get('measure') === '1',
     view: q.get('view') === 'flat' ? 'flat' : null,
     layout,
-    sort: !world && get('sort') === 'maps' ? 'maps' : null,
+    sort: !world && !draft && !fresh && get('sort') === 'maps' ? 'maps' : null,
+    ...(draft ? { draft, save: get('save') === '1' } : {}),
+    ...(fresh ? { fresh, location: world ? get('location') : null, parent: world ? get('in') : null } : {}),
   };
 }
 
 export function formatAddress(a: Address): string {
   const q = new URLSearchParams();
   if (a.world) q.set('world', a.world);
+  else if (a.draft) {
+    q.set('draft', a.draft);
+    if (a.save) q.set('save', '1');
+  }
+  if (a.fresh && !a.draft && !a.map && !a.element) {
+    q.set('new', 'picture');
+    if (a.world && a.location) q.set('location', a.location);
+    if (a.world && a.parent) q.set('in', a.parent);
+  }
   if (a.type) q.set('type', a.type);
   if (a.element) q.set('element', a.element);
   if (a.map) q.set('map', a.map);
@@ -217,6 +244,22 @@ export class AddressWriter {
     const state: EntryState = { mapper: 1, map: shows, depth: this.depth() + 1, from: this.search(), ...(back ? { back } : {}) };
     this.hist.pushState(state, '', url);
     this.log.push({ how: 'push', url });
+  }
+
+  /**
+   * This entry is another address from here on, and still the same place in the history: a page that starts
+   * a map becomes the map's, and a map saved into a world becomes that world's.
+   */
+  become(next: Address): void {
+    this.cancelPending();
+    const url = formatAddress(next);
+    const state: EntryState = { ...(entry(this.hist.state) ?? { depth: this.depth() }), mapper: 1, map: next.map };
+    try {
+      this.hist.replaceState(state, '', url);
+    } catch {
+      return; // refused by the engine: the page goes on under the old address
+    }
+    this.log.push({ how: 'replace', url });
   }
 
   /**

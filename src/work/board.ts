@@ -18,7 +18,7 @@ import { fieldLabel, OwApiError, OwPreconditionFailedError, OwProposedError } fr
 import {
   BACK_AS_YOURS_LINE, backAlreadyWords, clampDrop, holderGoneWords, madeAtHomeWords, LINK_PROPOSAL_LINE, madeGoneWords, madeMapGoneWords, madeNotPlacedWords, notMadeWords, oldGoneWords, otherGoneWords, relationMadeWords, sketchesDroppedWords, staysWords, tooManyLinksWords, type Sketch,
   elementGoneWords, elsewhereWords, goneWords, KEY_NOT_MADE_LINE, KEY_REFUSED_LINE, keyWords, leftWords, MAP_LOST_LINE, mapNeedsPinWords, mapGoneWords, NO_NAME, NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PAGE_ERROR_LINE,
-  PIN_ASK_LINE, pinCancelledWords, PIN_PERSON_ASK_LINE, PIN_REQUIRED_LINE, PIN_WRONG_LINE, pinWallWords, PROPOSAL_LINE, refusalWords, SIGN_IN_AGAIN_LINE, undoAllowed, UndoStack, type NotDone, type UndoEntry,
+  PIN_ASK_LINE, pinCancelledWords, PIN_PERSON_ASK_LINE, PIN_REQUIRED_LINE, PIN_WRONG_LINE, pinWallWords, PROPOSAL_LINE, refusalWords, SIGN_IN_AGAIN_LINE, redoWords, undoAllowed, UndoStack, undoWords, type NotDone, type UndoEntry,
 } from '../core/board';
 import { putBackBody, readsAs } from '../core/put-back';
 import { holdsLink, type Offer, type RelationPlan } from '../core/link';
@@ -971,6 +971,17 @@ export class Board {
     const list = this.undo.entries();
     for (let i = list.length - 1; i >= 0; i--) if (!this.offHidden(list[i])) return list[i];
     return null;
+  }
+
+  /** The words of the Undo press and of the Redo press, or null when there is nothing to say. */
+  get undoSaid(): string | null {
+    const e = this.undoTop;
+    return e ? undoWords(e) : null;
+  }
+
+  get redoSaid(): string | null {
+    const e = this.redoTop;
+    return e ? redoWords(e.name, e.act === 'zone' ? e.zone : undefined) : null;
   }
 
   /** Undo is pressable: an act landed since the board opened, and no write is queued. */

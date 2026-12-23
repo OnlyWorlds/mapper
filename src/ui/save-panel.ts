@@ -1,0 +1,443 @@
+// Save to my world: one panel over the map, with only the steps that are needed, in one order: sign in,
+// which world, what the sketch elements are, then the sentence of what will be written, then Save. It is a
+// dialog, so the map beneath takes no press and no key while it is open. The save itself is the board's
+// (work/draft-board.ts); here are its words while it runs, and, where it stops, why, what of the map is in
+// the world, and the press that goes on. Give up stands under it from the first stop on.
+import type { DraftWorld } from '../core/draft';
+import { canBecome, setWorld, typeSketches } from '../core/draft';
+import { PICTURE_OPEN_LINE } from '../core/draft-save';
+import {
+  CHOOSE_WORLD_LINE, FIRST_PIN_HINT, FIRST_PIN_LABEL, gaveUpWords, GIVE_UP, giveUpWords, NAME_WORLD_LINE, NO_WORLDS_LINE, NOT_YOURS, OPEN_AGAIN, SAVE_TO_WORLD, SIGN_IN_TO_SAVE, standsWords, stepWords, TYPES_HEAD, willWriteWords,
+} from '../core/draft-words';
+import { STORE_WORDS } from '../net/drafts';
+import type { WriteClient } from '../net/write';
+import type { DraftBoard } from '../work/draft-board';
+import type { NewWorld } from '../work/new-world';
+import { SAVED_ELSEWHERE_LINE, type RowName, type Saved, type SaveStep, type Stopped } from '../work/save-draft';
+import { PROMOTABLE } from './board';
+import { button, clear, h, typeName } from './dom';
+
+/** What the page knows and the panel asks. */
+export interface SaveHost {
+  board: DraftBoard;
+  /** Whether a key can be had for this world now (null: for any world at all): by the sign-in, or a key pasted here. */
+  mayWrite(world: string | null): boolean;
+  /** Someone is signed in, so a new world can be made. */
+  signedIn(): boolean;
+  /** The worlds the person here owns or builds. */
+  worlds(): Promise<DraftWorld[]>;
+  newWorld(name: string, pin: string | null): Promise<NewWorld>;
+  /** The client that writes to a world, and the check of a PIN typed for it (null: taken). Throws an Error with words for the page. */
+  wayIn(world: string): Promise<{ client: WriteClient; checkPin(typed: string): Promise<string | null> }>;
+  /** Sign in with OnlyWorlds and come back to this panel; a line saying where it works, where it does not. */
+  signIn(): HTMLElement;
+  /** The form that takes a world's key; `done` once one is held. */
+  keyForm(world: string | null, done: () => void): HTMLElement;
+  saved(got: Saved): Promise<void>;
+  /** The map is read again from the computer. */
+  openAgain(): void;
+  /** The panel is closed and this row is shown on the map. */
+  show(row: RowName): void;
+}
+
+const NEW_WORLD = 'new';
+type Road = 'save' | 'give up';
+
+export class SavePanel {
+  private readonly d: HTMLDialogElement;
+  /** The two roads' runs, and what is asked of the server before them. */
+  private busy = false;
+  private stop: { road: Road; s: Stopped } | null = null;
+  /** Said of something that is no stop: a world not chosen, a read that failed, a map given up. */
+  private said: { text: string; good: boolean } | null = null;
+  private list: DraftWorld[] | null = null;
+  private listFailed = false;
+  /** The world was chosen in this panel, so it can still be another while nothing binds the map to it. */
+  private chose = false;
+  private pinFor: { label: string; hint: string | null } | null = null;
+  /** The PIN a first world was just made with: the account's from then on, so it is not asked for again. */
+  private madeWith: string | null = null;
+
+  private readonly signBox = h('div', { class: 'save-step save-sign' });
+  private readonly worldBox: HTMLElement;
+  private readonly worldPick = h('select', { id: 'save-world' });
+  private readonly worldName = h('input', { id: 'save-world-name', type: 'text', autocomplete: 'off', maxlength: '255' });
+  private readonly nameBox: HTMLElement;
+  private readonly typesBox = h('div', { class: 'save-step save-types' });
+  private readonly will = h('p', { class: 'save-will' });
+  private readonly open_ = h('p', { class: 'note save-open' }, PICTURE_OPEN_LINE);
+  private readonly step = h('p', { class: 'save-step-words', role: 'status' });
+  private readonly bar = h('progress', { class: 'save-progress', 'aria-label': 'How far the save is' });
+  private readonly line = h('p', { class: 'save-line', role: 'alert' });
+  private readonly stands = h('p', { class: 'save-stands' });
+  private readonly pinLabel = h('label', { for: 'save-pin' });
+  private readonly pin = h('input', { id: 'save-pin', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true' });
+  private readonly pinHint = h('p', { class: 'hint' });
+  private readonly pinBox: HTMLElement;
+  private readonly acts = h('p', { class: 'save-acts' });
+  private readonly giveBox = h('div', { class: 'save-give' });
+
+  constructor(private readonly o: SaveHost) {
+    this.nameBox = h('div', { class: 'save-field' }, h('label', { for: 'save-world-name' }, 'Its name'), this.worldName);
+    this.worldBox = h('div', { class: 'save-step save-where' }, h('div', { class: 'save-field' }, h('label', { for: 'save-world' }, 'World'), this.worldPick), this.nameBox);
+    this.pinBox = h('div', { class: 'save-step save-pin' }, this.pinLabel, this.pin, this.pinHint);
+    this.d = h('dialog', { class: 'save-dialog', 'aria-labelledby': 'save-h' },
+      h('h2', { id: 'save-h' }, SAVE_TO_WORLD), this.signBox, this.worldBox, this.typesBox, this.will, this.open_, this.step, this.bar, this.line, this.stands, this.pinBox, this.acts, this.giveBox);
+    this.worldPick.addEventListener('change', () => {
+      this.said = null;
+      this.pinFor = null;
+      this.draw();
+      if (this.worldPick.value === NEW_WORLD) this.worldName.focus();
+    });
+    this.worldName.addEventListener('input', () => this.drawWill());
+    for (const i of [this.worldName, this.pin]) {
+      i.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || e.isComposing || e.repeat) return;
+        e.preventDefault();
+        void this.press(this.stop?.s.why === 'pin' ? this.stop.road : 'save');
+      });
+    }
+    // Nothing closes it while the map is on its way; else Escape is Cancel. (Asked for twice, a browser may close it all the same.)
+    this.d.addEventListener('keydown', (e) => e.key === 'Escape' && this.busy && e.preventDefault());
+    this.d.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      if (!this.busy) this.close();
+    });
+    this.d.addEventListener('close', () => this.busy && !this.gone && this.d.isConnected && this.d.showModal());
+  }
+
+  get open(): boolean {
+    return this.d.open;
+  }
+
+  show(): void {
+    if (this.d.open) return;
+    document.body.append(this.d);
+    this.d.showModal();
+    // A stop said before is said again only while its map is still half there.
+    this.said = null;
+    this.drawSign();
+    this.drawTypes();
+    this.draw();
+    void this.readWorlds();
+    this.focusFirst();
+  }
+
+  close(): void {
+    this.pin.value = '';
+    this.d.close();
+    this.d.remove();
+  }
+
+  /** The page is left: nothing is asked any more. */
+  destroy(): void {
+    this.gone = true;
+    if (this.d.isConnected) this.close();
+  }
+  private gone = false;
+
+  // ---- the steps
+
+  private get draft() {
+    return this.o.board.draft;
+  }
+
+  /** The world is still to be said: none yet, or one chosen here that nothing binds the map to. */
+  private asksWorld(): boolean {
+    const d = this.draft;
+    return !d.world || (this.chose && !d.save && !d.pins.length && !d.location && !d.parent);
+  }
+
+  private hasWay(): boolean {
+    return this.o.mayWrite(this.asksWorld() ? null : this.draft.world!.id);
+  }
+
+  private async readWorlds(): Promise<void> {
+    if (!this.asksWorld() || !this.hasWay()) return;
+    this.listFailed = false;
+    this.draw();
+    try {
+      this.list = await this.o.worlds();
+    } catch {
+      this.listFailed = true;
+    }
+    if (!this.d.open) return;
+    const was = this.worldPick.value || this.draft.world?.id || '';
+    clear(this.worldPick);
+    const list = this.list ?? [];
+    if (list.length !== 1 || this.o.signedIn()) if (list.length) this.worldPick.append(h('option', { value: '' }, 'Choose one'));
+    for (const w of list) this.worldPick.append(h('option', { value: w.id }, w.name || 'A world with no name'));
+    if (this.o.signedIn()) this.worldPick.append(h('option', { value: NEW_WORLD }, 'A new world'));
+    this.worldPick.value = [...this.worldPick.options].some((x) => x.value === was) ? was : this.worldPick.options[0]?.value ?? '';
+    this.draw();
+    if (this.d.contains(document.activeElement) && document.activeElement !== this.d) return;
+    this.focusFirst();
+  }
+
+  private chosen(): DraftWorld | null {
+    if (!this.asksWorld()) return this.draft.world;
+    const v = this.worldPick.value;
+    if (v === NEW_WORLD) return this.worldName.value.trim() ? { id: '', name: this.worldName.value.trim(), private: true } : null;
+    return this.list?.find((w) => w.id === v) ?? null;
+  }
+
+  private drawSign(): void {
+    clear(this.signBox);
+    const { world } = this.draft;
+    const key = h('details', { class: 'how save-key' }, h('summary', {}, 'Use a world key instead'), this.o.keyForm(world?.id ?? null, () => {
+      this.stop = null;
+      this.drawSign();
+      this.draw();
+      void this.readWorlds();
+      this.focusFirst();
+    }));
+    this.signBox.append(h('p', {}, world ? (this.o.signedIn() ? NOT_YOURS(world.name) : SIGN_IN_TO_SAVE) : SIGN_IN_TO_SAVE), this.o.signIn(), key);
+  }
+
+  /** What each sketch element is saved as: Location for all of them at once, and each to be changed. A choice is kept as it is made. */
+  private drawTypes(): void {
+    clear(this.typesBox);
+    const { sketches, save, left } = this.draft;
+    if (!sketches.length) return;
+    const types = ['location', ...PROMOTABLE.filter((t) => t !== 'location' && canBecome(t))];
+    const pick = (now: string, label: string, on: (t: string) => void, attrs: Record<string, string> = {}) => {
+      const s = h('select', { 'aria-label': label, ...attrs }, ...types.map((t) => h('option', { value: t }, typeName(t))));
+      s.value = now;
+      s.addEventListener('change', () => {
+        on(s.value);
+        this.drawWill();
+      });
+      return s;
+    };
+    const rows = sketches.map((s) => {
+      const p = pick(s.type ?? 'location', `What ${s.name} is`, (t) => {
+        this.o.board.typeSketch(s.id, t);
+        const kinds = new Set(rows.map((r) => r.p.value));
+        all.value = kinds.size === 1 ? [...kinds][0] : '';
+      }, { class: 'save-type', 'data-sketch': s.id });
+      // One that is in a world already stays what it is.
+      p.disabled = !!(save?.sent[s.element] ?? left?.[s.element]);
+      return { s, p };
+    });
+    const all = pick('location', 'What all of them are', (t) => {
+      for (const r of rows) {
+        if (r.p.disabled) continue;
+        r.p.value = t;
+        this.o.board.typeSketch(r.s.id, t);
+      }
+    }, { class: 'save-type-all' });
+    all.prepend(h('option', { value: '', disabled: true }, 'Different ones'));
+    const kinds = new Set(rows.map((r) => r.p.value));
+    all.value = kinds.size === 1 ? [...kinds][0] : '';
+    this.typesBox.append(h('h3', {}, TYPES_HEAD));
+    if (rows.length > 1) this.typesBox.append(h('p', { class: 'save-type-row' }, h('span', {}, 'All of them'), all));
+    this.typesBox.append(h('ul', { class: 'save-type-rows' }, ...rows.map((r) => h('li', { class: 'save-type-row' }, h('span', { class: 'row-name' }, r.s.name), r.p))));
+  }
+
+  private drawWill(): void {
+    const w = this.chosen();
+    const shown = !!w && this.hasWay();
+    this.will.hidden = this.open_.hidden = !shown;
+    if (!shown) return;
+    // As it will be sent: what has no kind chosen goes as a Location.
+    const d = this.draft;
+    this.will.textContent = willWriteWords(typeSketches(this.asksWorld() ? { ...setWorld(d, w), world: w } : d, 'location'));
+  }
+
+  /** Everything as it stands: only the steps that are needed, and the presses that go with them. */
+  private draw(): void {
+    const { stop } = this;
+    const why = stop?.s.why ?? null;
+    const way = this.hasWay() && !(why === 'key' && !this.o.signedIn());
+    this.signBox.hidden = way;
+    this.worldBox.hidden = !way || !this.asksWorld() || !this.worldPick.options.length;
+    this.nameBox.hidden = this.worldPick.value !== NEW_WORLD;
+    this.typesBox.hidden = !way || !this.typesBox.childNodes.length;
+    this.drawWill();
+    if (!way) this.will.hidden = this.open_.hidden = true;
+    this.step.hidden = this.bar.hidden = !this.busy;
+    const reading = way && this.asksWorld() && !this.list && !this.listFailed;
+    const words = this.busy ? null
+      : stop ? [stop.s.words, stop.s.notKept].filter((x, i, l) => x && l.indexOf(x) === i).join(' ')
+        : this.said?.text ?? (this.listFailed ? 'Could not read your worlds. Check your connection and try again.' : reading ? 'Reading your worlds.' : null);
+    this.line.textContent = words ?? '';
+    this.line.hidden = !words;
+    this.line.classList.toggle('failure', !!stop || this.listFailed || (!!this.said && !this.said.good));
+    this.line.setAttribute('role', stop || this.said ? 'alert' : 'status');
+    const half = !!stop || !!this.draft.save;
+    this.stands.textContent = half && !this.busy ? standsWords(this.draft) : '';
+    this.stands.hidden = !this.stands.textContent;
+    const ask = this.busy ? null : why === 'pin' ? { label: 'PIN', hint: null } : this.pinFor;
+    this.pinBox.hidden = !ask || !way;
+    this.pinLabel.textContent = ask?.label ?? '';
+    this.pinHint.textContent = ask?.hint ?? '';
+    this.pinHint.hidden = !ask?.hint;
+    for (const f of this.d.querySelectorAll<HTMLSelectElement | HTMLInputElement>('.save-where select, .save-where input, .save-types select')) {
+      if (this.busy) f.dataset.rests ??= String(f.disabled);
+      if (this.busy) f.disabled = true;
+      else if (f.dataset.rests) {
+        f.disabled = f.dataset.rests === 'true';
+        delete f.dataset.rests;
+      }
+    }
+    this.drawActs(way);
+  }
+
+  private drawActs(way: boolean): void {
+    const { stop, busy } = this;
+    clear(this.acts);
+    clear(this.giveBox);
+    if (busy) return;
+    const add = (b: HTMLElement) => this.acts.append(b, ' ');
+    const why = stop?.s.why;
+    const again = why === 'elsewhere' && (stop!.s.words === STORE_WORDS.elsewhere || stop!.s.words === SAVED_ELSEWHERE_LINE);
+    if (again) add(button(OPEN_AGAIN, () => this.o.openAgain(), { class: 'save-open-again' }));
+    else if (why === 'done') add(button('Open it in the world', () => this.o.openAgain(), { class: 'save-open-again' }));
+    else if (this.listFailed) add(button('Try again', () => void this.readWorlds(), { class: 'retry' }));
+    else if (way && why === 'unkept') add(button('Go on', () => void this.press(stop!.road, true), { class: 'save-go-on' }));
+    else if (way && why === 'pin') add(button(stop!.road === 'save' ? 'Save with this PIN' : 'Give up with this PIN', () => void this.press(stop!.road), { class: 'save-with-pin' }));
+    else if (way) {
+      const fix = why === 'row' || why === 'changed' ? this.fix(stop!.s) : null;
+      if (fix) add(fix);
+      add(button('Save', () => void this.press('save'), { class: 'save-go' }));
+    }
+    add(button(stop ? 'Close' : 'Cancel', () => this.close(), { class: 'quiet save-cancel' }));
+    if (!way || again || why === 'done' || !(stop || this.draft.save)) return;
+    this.giveBox.append(h('p', { class: 'hint', id: 'give-up-words' }, giveUpWords(this.draft)), button(GIVE_UP, () => void this.press('give up'), { class: 'danger save-give-up', 'aria-describedby': 'give-up-words' }));
+  }
+
+  /** The press that mends what a row was refused for, or shows what somebody changed. */
+  private fix(s: Stopped): HTMLElement | null {
+    const { board } = this.o;
+    const row = s.row ?? s.rows?.[0];
+    if (!row) return null;
+    const act = (text: string, fn: () => void) => button(text, () => {
+      fn();
+      this.stop = null;
+      this.said = null;
+      this.drawTypes();
+      this.draw();
+      this.acts.querySelector<HTMLElement>('.save-go')?.focus();
+    }, { class: 'save-fix' });
+    const field = s.row?.field;
+    if (field === 'location') return act('Take it off the map', () => board.letGo('location'));
+    if (field === 'parent_map') return act('Take it off this map', () => board.letGo('parent_map'));
+    if (field === 'element_id' && row.type === 'pin') return act('Take it off the map', () => (this.draft.pins.some((p) => p.id === row.id) ? board.takeOut(row.id) : board.deleteSketch('', row.id)));
+    return button('Show it on the map', () => {
+      this.close();
+      this.o.show(row);
+    }, { class: 'save-show' });
+  }
+
+  private focusFirst(): void {
+    const sel = '.save-sign:not([hidden]) button, .save-where:not([hidden]) select, .save-pin:not([hidden]) input, .save-acts button';
+    this.d.querySelector<HTMLElement>(sel)?.focus();
+  }
+
+  // ---- the presses
+
+  private say(text: string): void {
+    this.said = { text, good: false };
+  }
+
+  private readonly onStep = (s: SaveStep) => {
+    this.step.textContent = stepWords(s);
+    this.bar.max = Math.max(1, s.of);
+    // Nothing says how much of a picture has gone: the bar only moves.
+    if (s.at === 'picture' && !s.done) this.bar.removeAttribute('value');
+    else this.bar.value = s.done;
+  };
+
+  /** One press is one run, whatever is pressed meanwhile. */
+  private async press(road: Road, unkept = false): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    const before = this.stop;
+    const typed = this.pin.value.trim();
+    this.pin.value = '';
+    this.step.textContent = road === 'save' ? 'Getting ready to save.' : 'Getting ready to take the map out.';
+    this.bar.removeAttribute('value');
+    this.stop = null;
+    this.said = null;
+    this.draw();
+    let end: Saved | null = null;
+    try {
+      end = await this.go(road, unkept, typed, before);
+    } catch (e) {
+      // The way to the world failed before anything was sent, and says so itself.
+      if (!(e instanceof Error)) throw e;
+      this.stop = null;
+      this.say(e.message);
+    } finally {
+      if (end) {
+        this.step.textContent = 'Saved. Opening the map in its world.';
+        await this.o.saved(end).catch((e) => console.error(e));
+      }
+      this.busy = false;
+      if (end && this.d.isConnected) this.close();
+      else if (this.d.isConnected) {
+        this.drawSign();
+        this.drawTypes();
+        this.draw();
+        this.focusFirst();
+      }
+    }
+  }
+
+  private async go(road: Road, unkept: boolean, typed: string, before: SavePanel['stop']): Promise<Saved | null> {
+    const { board } = this.o;
+    if (road === 'save' && !(await this.settleWorld(typed))) return null;
+    if (road === 'save') board.typeSketches('location');
+    const { world } = this.draft;
+    const way = await this.o.wayIn(world!.id);
+    if (this.madeWith) await way.checkPin(this.madeWith);
+    this.madeWith = null;
+    if (before?.s.why === 'pin' && before.road === road) {
+      const wrong = await way.checkPin(typed);
+      if (wrong) {
+        this.stop = { road, s: { ...before.s, words: wrong } };
+        return null;
+      }
+    }
+    const run = { client: way.client, onStep: this.onStep, unkept };
+    if (road === 'save') {
+      const got = await board.save(run);
+      if (got?.ok) return got;
+      if (got) this.stop = { road, s: got };
+      return null;
+    }
+    const got = await board.giveUp(run);
+    if (got && !got.ok) this.stop = { road, s: got };
+    else if (got) this.said = { text: gaveUpWords(got.draft, got.words), good: true };
+    return null;
+  }
+
+  /** The world chosen, made first when it is a new one, and written on the draft before anything is sent there. */
+  private async settleWorld(typed: string): Promise<boolean> {
+    if (!this.asksWorld()) return true;
+    const v = this.worldPick.value;
+    let world = this.list?.find((w) => w.id === v) ?? null;
+    if (v === NEW_WORLD) {
+      const name = this.worldName.value.trim();
+      if (!name) return this.say(NAME_WORLD_LINE), false;
+      const got = await this.o.newWorld(name, this.pinFor ? typed : null);
+      if ('words' in got) return this.say(got.words), false;
+      if ('pin' in got) {
+        this.pinFor = { label: FIRST_PIN_LABEL, hint: FIRST_PIN_HINT };
+        if (got.pin) this.say(got.pin);
+        return false;
+      }
+      if (this.pinFor) this.madeWith = typed;
+      this.pinFor = null;
+      world = { id: got.world.id, name: got.world.name, private: !got.world.public_read };
+      // It is one of the person's worlds now: another press finds it there, and makes no second.
+      this.list = [...(this.list ?? []), world];
+      this.worldPick.append(h('option', { value: world.id }, world.name!));
+      this.worldPick.value = world.id;
+    }
+    if (!world) return this.say(this.list?.length ? CHOOSE_WORLD_LINE : NO_WORLDS_LINE), false;
+    this.o.board.chooseWorld(world);
+    this.chose = true;
+    return true;
+  }
+}

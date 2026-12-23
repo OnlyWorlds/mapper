@@ -6,13 +6,14 @@
 // page's queue; an element already on this map says "On this map" and its press selects its Pin.
 import { ELEMENT_TYPES } from '@onlyworlds/sdk';
 import {
-  clampDrop, swapWords, DELETE_SKETCH, EMPTY_BOARD_LINE, EMPTY_BOARD_TOUCH_LINE, LINK_TO, MAKE_ELEMENT, MAKE_RELATION, NEW_SKETCH, NO_NAME, ON_THIS_MAP, PINS_WAIT_LINE, PLACE_IT, placeSpot, placeWords, redoWords, SAVED_WORD, SAVES_LINE, SKETCH_NOTE, SWAP, undoWords, type Sketch,
+  clampDrop, swapWords, DELETE_SKETCH, EMPTY_BOARD_LINE, EMPTY_BOARD_TOUCH_LINE, LINK_TO, MAKE_ELEMENT, MAKE_RELATION, NEW_SKETCH, NO_NAME, ON_THIS_MAP, PINS_WAIT_LINE, PLACE_IT, placeSpot, placeWords, SAVED_WORD, SAVES_LINE, SKETCH_NOTE, SWAP, type Sketch,
 } from '../core/board';
 import { linkTargets, offerSheet, PROPOSED_WORDS, relationName, type End, type Offer } from '../core/link';
 import { str } from '../core/rows';
 import type { Row } from '../core/types';
 import type { WorldStore } from '../core/store';
-import type { Board } from '../work/board';
+import { EMPTY_ALONE_LINE, savedInWords, TYPE_AT_SAVE_LINE } from '../core/draft-words';
+import type { PanelBoard } from '../work/panel-board';
 import { button, clear, h, isPhone, typeIcon, typeName } from './dom';
 import type { BoardHooks, MapView } from './mapview';
 import { SLOP } from './modes';
@@ -35,7 +36,7 @@ export function typePlural(type: string): string {
 }
 
 export interface BoardPanelOptions {
-  board: Board;
+  board: PanelBoard;
   mapId: string;
   /** The world's counts by type, where keel served them. */
   counts: Record<string, unknown> | undefined;
@@ -50,12 +51,23 @@ export interface BoardPanelOptions {
   /** The store's row of an element now (a link's offer reads its marks from it). */
   rowOf?: (id: string) => Row | undefined;
   /** What drawing and changing regions reads: the page's store, whether this map's have all come, and one with all its points. */
-  store: WorldStore;
+  store: Pick<WorldStore, 'get' | 'onMap'>;
   zonesRead: () => boolean;
   readZone: (id: string) => Promise<{ zone: Row; markers: Row[]; links: string[] }>;
   /** What a region drawn on an account with no PIN needs of the page (ui/zones.ts). */
   tryAgain: () => void;
   letGo: () => void;
+  /** The map is a draft: what stands in the place of "changes save", and what a sketch element's card can do. */
+  draft?: {
+    state: HTMLElement;
+    /** It belongs to no world yet: there is no list of elements to place, only sketch elements. */
+    alone: boolean;
+    rename: (sketch: string, name: string) => void;
+    /** Another tab changed the map: the press that reads it again, in place of Try again. */
+    behind: () => HTMLElement | null;
+  };
+  /** The map was saved here a moment ago, into the world of this name: the bar says so. */
+  savedIn?: string | null;
 }
 
 export class BoardPanel implements BoardHooks {
@@ -160,7 +172,8 @@ export class BoardPanel implements BoardHooks {
     this.redoBtn = button('Redo', () => this.redo(), { class: 'quiet redo' });
     this.savedEl = h('span', { class: 'saved', role: 'status' });
     this.savesSeen = o.board.saves;
-    this.savesLine = h('p', { class: 'saves' }, h('span', { class: 'saves-line' }, SAVES_LINE), ' ', this.savedEl, ' ', this.undoBtn, ' ', this.redoBtn);
+    const state = o.draft?.state ?? h('span', { class: 'saves-line' }, o.savedIn !== undefined ? h('span', { class: 'saved-in', title: savedInWords(o.savedIn) }, savedInWords(o.savedIn)) : null, o.savedIn !== undefined ? '. ' : null, SAVES_LINE);
+    this.savesLine = h('p', { class: 'saves' }, state, ' ', this.savedEl, ' ', this.undoBtn, ' ', this.redoBtn);
     this.quiet = h('div', { class: 'board-bar' }, this.savesLine);
     this.emptyLine = h('p', { class: 'board-empty note' }, EMPTY_BOARD_LINE);
     this.statusWords = h('span', {});
@@ -206,6 +219,16 @@ export class BoardPanel implements BoardHooks {
   }
 
   // ---- BoardHooks
+
+  /** With no world there is nothing to list: its one press for a sketch element stands in the bar instead. */
+  get pressInstead(): HTMLElement | null {
+    return this.o.draft?.alone ? this.sketchBtn : null;
+  }
+
+  /** On a draft what was typed is kept however its field is left; on a world's board a name not entered makes nothing. */
+  get keepsTyped(): boolean {
+    return !!this.o.draft;
+  }
 
   saving(): ReadonlySet<string> {
     return this.o.board.busy;
@@ -300,6 +323,7 @@ export class BoardPanel implements BoardHooks {
   sketchCard(id: string): HTMLElement | null {
     const k = this.sketches().find((x) => x.id === id);
     if (!k) return null;
+    if (this.o.draft) return this.draftSketchCard(k);
     const b = this.o.board;
     const block = h('div', { class: 'block sketch-card' }, h('h2', {}, k.name), h('p', { class: 'type' }, 'Sketch element, not saved'));
     const filter = h('input', { type: 'search', class: 'type-filter', autocomplete: 'off', spellcheck: 'false', placeholder: 'Filter types', 'aria-label': 'Filter types', 'data-keep': 'type-filter' });
@@ -341,6 +365,53 @@ export class BoardPanel implements BoardHooks {
     return block;
   }
 
+  /** On a draft: its name to change, and Delete. What it becomes is chosen at the save. One element while it is open, so typing is never drawn over. */
+  private draftCard: { id: string; el: HTMLElement; name: HTMLInputElement; was: string } | null = null;
+  private draftSketchCard(k: Sketch): HTMLElement {
+    if (this.draftCard?.id !== k.id) {
+      const name = h('input', { type: 'text', id: 'sketch-rename', class: 'sketch-rename', autocomplete: 'off', spellcheck: 'false', 'data-keep': 'sketch-rename' });
+      const card = { id: k.id, name, was: k.name, el: h('div', { class: 'block sketch-card' }) };
+      const leave = () => {
+        const n = name.value.trim();
+        if (!n) name.value = card.was;
+        else if (n !== card.was) this.o.draft!.rename(card.id, n);
+      };
+      name.addEventListener('change', leave);
+      name.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+          e.preventDefault();
+          leave();
+        } else if (e.key === 'Escape' && name.value !== card.was) {
+          e.preventDefault();
+          e.stopPropagation();
+          name.value = card.was;
+        }
+      });
+      const del = button(DELETE_SKETCH, () => {
+        this.view?.selectSketch(null);
+        this.deleteSketch(k.id);
+      }, { class: 'danger delete-sketch' });
+      card.el.append(h('p', { class: 'type' }, TYPE_AT_SAVE_LINE), h('div', { class: 'zf' }, h('label', { for: 'sketch-rename' }, 'Name'), name), h('p', { class: 'take-off-row' }, del));
+      name.value = k.name;
+      this.draftCard = card;
+    }
+    const c = this.draftCard;
+    if (k.name !== c.was) {
+      c.was = k.name;
+      c.name.value = k.name;
+    }
+    return c.el;
+  }
+
+  /** A name typed on a sketch element's card and not left yet: whether there is one, and to keep it. */
+  typingName(keep = false): boolean {
+    const c = this.draftCard;
+    const n = c?.name.isConnected ? c.name.value.trim() : '';
+    if (!c || !n || n === c.was) return false;
+    if (keep) this.o.draft!.rename(c.id, n);
+    return true;
+  }
+
   // ---- a line between two elements
 
   pendingLinks(): readonly { holder: string; other: string }[] {
@@ -370,7 +441,7 @@ export class BoardPanel implements BoardHooks {
   /** The card's Link to… for a Pin's element, and once opened, its list and then its offer. */
   linkCard(_pinId: string, el: string): HTMLElement | null {
     const b = this.o.board;
-    const start = this.endOf(el);
+    const start = this.o.draft ? null : this.endOf(el);
     if (!start) return null;
     const box = h('div', { class: 'link-box' });
     const l = this.linking?.el === el ? this.linking : null;
@@ -711,7 +782,7 @@ export class BoardPanel implements BoardHooks {
       b.sketchNoteSaid = true;
       this.notedHere = true;
     }
-    this.sketchNote.hidden = !(this.notedHere && sketched);
+    this.sketchNote.hidden = !(this.notedHere && sketched && !this.o.draft);
     this.sketchBtn.disabled = !b.takesActs;
     // The made line says "this map": it is drawn on that Map's board only, and Place it places there.
     // Placed meanwhile by another way (the list), it is not said, and Place it is not offered: one Pin is enough.
@@ -731,20 +802,20 @@ export class BoardPanel implements BoardHooks {
       }
       if (this.view) b.madeSeen();
     }
-    const top = b.undoTop;
-    this.pressWords(this.undoBtn, 'Undo', top ? undoWords(top) : null, b.canUndo);
-    const redo = b.redoTop;
-    this.pressWords(this.redoBtn, 'Redo', redo ? redoWords(redo.name, redo.act === 'zone' ? redo.zone : undefined) : null, b.canRedo);
+    this.pressWords(this.undoBtn, 'Undo', b.undoSaid, b.canUndo);
+    this.pressWords(this.redoBtn, 'Redo', b.redoSaid, b.canRedo);
     this.sayWhenSaved();
     const s = this.view?.scene;
     const pins = s ? s.counts.pins : null;
-    this.emptyLine.hidden = pins === null || pins > 0 || !s?.complete;
+    this.emptyLine.hidden = pins === null || pins > 0 || !s?.complete || (!!this.o.draft && (sketched || s.counts.zones > 0));
     // A touch chooses a row, never drags it, and the list is a sheet opened by Elements.
-    this.emptyLine.textContent = isPhone() ? EMPTY_BOARD_TOUCH_LINE : EMPTY_BOARD_LINE;
+    this.emptyLine.textContent = this.o.draft?.alone ? EMPTY_ALONE_LINE : isPhone() ? EMPTY_BOARD_TOUCH_LINE : EMPTY_BOARD_LINE;
     // The tools went off with a region in hand: that region's own line, which says how it can still be saved.
     const said = this.zones.offLine() ?? b.status;
     this.statusWords.textContent = said ?? '';
     this.statusRetry.hidden = !b.statusRetry;
+    const again = this.o.draft?.behind() ?? null;
+    if (again && !again.isConnected) this.statusLine.append(' ', again);
     this.statusLine.hidden = !said;
     this.statusLine.classList.toggle('failure', !b.statusGood);
     this.statusLine.classList.toggle('note', b.statusGood);
@@ -754,7 +825,7 @@ export class BoardPanel implements BoardHooks {
     if (b.status && this.view) b.shown();
     const ask = b.ask;
     // It saves as you go once a write answers; while the PIN is asked, nothing does yet.
-    this.savesLine.querySelector('span')!.hidden = !!b.ask;
+    this.savesLine.querySelector<HTMLElement>('.saves-line')!.hidden = !!b.ask;
     this.ask.hidden = !ask;
     if (ask) {
       const label = this.ask.querySelector('label')!;

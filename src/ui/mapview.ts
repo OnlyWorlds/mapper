@@ -23,7 +23,7 @@ import type { Scene } from '../core/scene';
 import type { ElementInfo, Item, ItemKind, LabelItem, LineItem, PinItem, Row, ZoneItem } from '../core/types';
 import { DOUBLE_MS, DOUBLE_PX, DoublePress, type Step } from '../core/ways';
 import { countsLine, elementsLine, nameWords, outLine, partialCountsLine, plural, type ReadSoFar } from '../core/words';
-import { Picture } from '../view/picture';
+import { Picture, type HeldPicture } from '../view/picture';
 import { MARK_RING_R, PIN_R, readTheme, Renderer, SELECT_RING_R, MAP_SIGN, SKETCH_R, SKETCH_SELECTED_R, type Theme } from '../view/render';
 import type { Surface3D } from '../view/three3d';
 import { backButton, button, clear, h, isPhone, typeName } from './dom';
@@ -34,6 +34,7 @@ import { placeZoneNames, SpotCache, type ZoneName } from '../core/zone-names';
 import { NAMES_TOGGLE, shapeName } from '../core/zone-words';
 import type { XY } from '../core/outline';
 import type { Overlay } from '../view/outline-overlay';
+import { MAP_NAME_LABEL, MAP_OF_LOCATION, MADE_AT_A_COMPUTER } from '../core/draft-words';
 import { clampDrop, clampMove, ELEMENTS_TOGGLE, endsSketchHold, namesSketch, offAskWords, SKETCH_NAME_LABEL, SKETCH_ROW_WORDS, NO_UNDO_LINE, STAYS_LINE, TAKE_OFF, TAKE_OFF_YES, TOUCH_GAP_PX, visibleMiddle, type Sketch } from '../core/board';
 
 /**
@@ -110,10 +111,15 @@ export interface BoardHooks {
   pendingLinks?(): readonly { holder: string; other: string }[];
   /** Drawing and changing regions and lines. */
   zones?: MapTool;
+  /** There is no list of elements to place: this press stands in the bar in the place of its toggle. */
+  pressInstead?: HTMLElement | null;
+  /** A name typed for a new sketch element is kept when its field is left (Escape still drops it). */
+  keepsTyped?: boolean;
 }
 
 export interface MapViewHost {
-  world: { id: string; name: string };
+  /** Null for a map in no world: nothing on it can be opened elsewhere. */
+  world: { id: string; name: string } | null;
   waymarkReader: 'member' | 'guest' | 'public';
   writer: AddressWriter;
   measure: boolean;
@@ -129,6 +135,12 @@ export interface MapViewHost {
   /** Open another Map of this world: a step of the path, or a place's own map. */
   goIn(mapId: string): void;
   mapName(mapId: string): string;
+  /** A picture this page holds, by the name the scene gives it. */
+  held?(url: string): HeldPicture | null;
+  /** The map's name is changed in place, in the bar. */
+  rename?(name: string): void;
+  /** Start a new map of a Location on this one. */
+  makeMapOf?(location: string): void;
 }
 
 export interface MapStatus {
@@ -409,9 +421,9 @@ export class MapView implements ModeHost {
   constructor(
     private host: MapViewHost,
     parent: HTMLElement,
-    readonly reading: MapReading,
+    public reading: MapReading,
     readonly ground: MapReading | null,
-    opts: { at: At | null; element: string | null; flat?: boolean; unsaved?: boolean },
+    opts: { at: At | null; element: string | null; flat?: boolean; unsaved?: boolean; arrives?: boolean },
   ) {
     this.at = opts.at;
     this.unsaved = opts.unsaved === true;
@@ -424,7 +436,7 @@ export class MapView implements ModeHost {
     this.theme = readTheme(document.documentElement);
 
     const back = backButton(host.backName ?? null, () => this.host.back());
-    const title = h('h1', { class: 'map-name', title: reading.name }, reading.name);
+    const title = h('h1', { class: 'map-name', title: reading.name }, host.rename ? this.nameField(reading.name) : reading.name);
     const kind = h('span', { class: 'kind' }, reading.words);
     this.kindEl = kind;
     // The toolbar's toggles say their state (aria-pressed, and the pressed look): their words stay the same.
@@ -452,7 +464,7 @@ export class MapView implements ModeHost {
     const readout = host.measure ? h('div', { class: 'readout', 'aria-live': 'off' }) : null;
     // The 3D view's labels: text nodes over its canvas (the list view is what a screen reader reads).
     this.labelBox = h('div', { class: 'labels3d', 'aria-hidden': 'true', hidden: true });
-    this.root = h('div', { class: `mapview${this.unsaved ? ' unsaved' : ''}` }, this.canvas, this.labelBox, head, zoom, panel, tip, lost, readout);
+    this.root = h('div', { class: `mapview${this.unsaved ? ' unsaved' : ''}${opts.arrives ? ' arriving' : ''}` }, this.canvas, this.labelBox, head, zoom, panel, tip, lost, readout);
     this.els = { title, head, quiet, counts, extra, toolLine, lines, linesBtn, listBtn, panel, card, list, tip, readout, lost, tools };
     parent.append(this.root);
     this.foldPath();
@@ -750,15 +762,135 @@ export class MapView implements ModeHost {
 
   // ---- the board
 
+  // ---- the map's name, changed in place
+
+  private nameInput: HTMLInputElement | null = null;
+  private nameWas = '';
+
+  private nameField(name: string): HTMLElement {
+    const i = h('input', { type: 'text', class: 'map-name-edit', autocomplete: 'off', spellcheck: 'false', maxlength: '255', 'aria-label': MAP_NAME_LABEL });
+    this.nameInput = i;
+    this.showName(name);
+    i.addEventListener('input', () => this.fitName());
+    i.addEventListener('change', () => this.keepName());
+    i.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        this.keepName();
+        this.focusMap();
+      } else if (e.key === 'Escape') {
+        // Escape gives back the name it had.
+        e.preventDefault();
+        e.stopPropagation();
+        this.showName(this.nameWas);
+        this.focusMap();
+      }
+    });
+    return i;
+  }
+
+  /** The field is as wide as its name. */
+  private fitName(): void {
+    if (this.nameInput) this.nameInput.size = Math.max(4, Math.min(40, this.nameInput.value.length + 1));
+  }
+
+  private showName(name: string): void {
+    this.nameWas = name;
+    if (this.nameInput) this.nameInput.value = name;
+    this.fitName();
+  }
+
+  /** What was typed is the name; an empty one gives the old name back. */
+  private keepName(): void {
+    const i = this.nameInput;
+    if (!i) return;
+    const name = i.value.trim();
+    if (!name || name === this.nameWas) return this.showName(this.nameWas);
+    this.nameWas = name;
+    this.host.rename?.(name);
+  }
+
+  /** The map has another name now (it was undone). A name being typed is left alone. */
+  setName(name: string): void {
+    if (name === this.nameWas || !this.nameInput) return;
+    this.showName(name);
+  }
+
+  /** Something typed over the map is not left yet: the map's name, or a new sketch element's. */
+  typing(): boolean {
+    const n = this.nameInput?.value.trim();
+    return (!!n && n !== this.nameWas) || !!this.sketchAsk?.querySelector('input')?.value.trim();
+  }
+
+  /** Each such field is left now, and what was typed in it kept. */
+  leaveFields(): void {
+    this.keepName();
+    if (this.board?.keepsTyped) this.leaveSketchAsk?.();
+  }
+
+  /**
+   * The same map, saved: its rows are a world's from here on. The view stays as it is, camera, selection and
+   * picture; its host, its reading and the way it is named change, and its board is let go for the next.
+   */
+  becomes(host: MapViewHost, reading: MapReading): void {
+    const { picture: was } = this.reading;
+    this.host = host;
+    this.reading = reading;
+    // The picture on screen is the one that was sent: it is drawn on, under its address in the world.
+    const pic = was ? this.pictures.get(was) : undefined;
+    if (was && pic && reading.picture) {
+      this.pictures.delete(was);
+      this.pictures.set(reading.picture, pic);
+    }
+    this.listWas = this.boardOpen;
+    this.boardOpen = false;
+    this.dropBoard();
+    // Nothing fits the map anew: it stays where it is.
+    this.boardActed();
+    this.fitted = null;
+    this.nameInput = null;
+    clear(this.els.title);
+    this.els.title.append(reading.name);
+    this.els.title.title = reading.name;
+    const path = this.pathRow();
+    if (path) this.els.title.before(path);
+    this.foldPath();
+    const back = backButton(host.backName ?? null, () => this.host.back());
+    this.root.querySelector('.bar .back')?.replaceWith(back);
+    // A sketch element is an element now, and its Pin has the id it had.
+    if (this.sketchSelected) {
+      this.selection = new Set([`pin:${this.sketchSelected}`]);
+      this.sketchSelected = null;
+    }
+  }
+
+  /** Whether the list of elements was open when the board was swapped: the next one's stands as it did. */
+  private listWas: boolean | null = null;
+
+  /** The board's parts leave the bar and the panel. */
+  private dropBoard(): void {
+    const b = this.board;
+    if (!b) return;
+    this.closeSketchAsk();
+    b.zones?.leaveCard();
+    for (const el of [this.boardBtn, b.pressInstead, b.zones?.press, b.zones?.menu, b.list, b.bar, b.quiet]) el?.remove();
+    this.board = null;
+    this.boardBtn = null;
+  }
+
   /** A board on this Map: its bar under the map's bar, its list in the panel, the toggle in the tools. */
   setBoard(hooks: BoardHooks): void {
     this.board = hooks;
     this.root.classList.add('board');
     this.boardBtn = button(ELEMENTS_TOGGLE, () => this.toggleBoardList(), { class: 'toggle board-toggle', 'aria-pressed': 'false', 'aria-controls': 'board-list' });
     this.els.tools.prepend(this.boardBtn);
+    if (hooks.pressInstead) {
+      this.boardBtn.before(hooks.pressInstead);
+      this.boardBtn.hidden = true;
+    }
     // Regions are drawn at a computer: a phone's bar has no such press.
     if (hooks.zones && !isPhone()) {
-      this.boardBtn.before(hooks.zones.press);
+      (hooks.pressInstead ?? this.boardBtn).before(hooks.zones.press);
       this.root.append(hooks.zones.menu);
     }
     hooks.list.id = 'board-list';
@@ -769,7 +901,7 @@ export class MapView implements ModeHost {
     // A plan's board shows its links: there they are the drawing.
     if (!this.linesOn && linesOnOpen(this.reading.kind, true)) this.toggleLines();
     // At a desk the list stands open beside the map; on a phone it is a sheet opened by Elements.
-    if (!isPhone()) this.toggleBoardList(true);
+    if (!hooks.pressInstead && (this.listWas ?? !isPhone())) this.toggleBoardList(true);
   }
 
   // ---- the tool in hand (a region being drawn, an outline being changed)
@@ -954,15 +1086,20 @@ export class MapView implements ModeHost {
         finish(false);
       }
     });
-    input.addEventListener('blur', () => finish(false));
+    input.addEventListener('blur', () => finish(!!this.board?.keepsTyped));
+    this.leaveSketchAsk = () => finish(true);
     this.sketchAsk = box;
     this.root.append(box);
     input.focus({ preventScroll: true });
   }
 
+  /** The open name field left as Enter leaves it. */
+  private leaveSketchAsk: (() => void) | null = null;
+
   private closeSketchAsk(): void {
     const b = this.sketchAsk;
     this.sketchAsk = null;
+    this.leaveSketchAsk = null;
     b?.remove();
   }
 
@@ -1192,7 +1329,7 @@ export class MapView implements ModeHost {
     }
     for (const it of scene.items) {
       if (it.kind !== 'picture' || this.pictures.has(it.url)) continue;
-      const pic = new Picture(it.url, () => this.pictureChanged(pic), () => this.pictureWant(it.url));
+      const pic = new Picture(it.url, () => this.pictureChanged(pic), () => this.pictureWant(it.url), undefined, this.host.held?.(it.url) ?? null);
       this.pictures.set(it.url, pic);
       void pic.load();
     }
@@ -1978,6 +2115,8 @@ export class MapView implements ModeHost {
   }
 
   private pictureChanged(pic: Picture): void {
+    // The picture has its first copy: it fades in where it stays.
+    if (pic.state === 'ready' || pic.state === 'failed') this.root.classList.remove('arriving');
     if (pic.natural || pic.state === 'failed') {
       if (this.scene?.frame.from === 'points' || this.scene?.frame.from === 'none') this.host.pictureSized(pic.url, pic.natural);
     }
@@ -2023,6 +2162,8 @@ export class MapView implements ModeHost {
     for (const url of this.pictures.keys()) {
       const pic = this.pictures.get(url)!;
       const whose = this.ground?.picture === url ? "The ground's picture" : 'The picture';
+      // One held here is there in a moment, and says nothing on the way.
+      if (pic.isHeld && pic.state !== 'failed') continue;
       if (pic.state === 'reading') line(`${whose} is being read.`, 'progress');
       else if (pic.state === 'decoding') line(`${whose} is being decoded.`, 'progress');
       else if (pic.state === 'failed') {
@@ -2076,7 +2217,7 @@ export class MapView implements ModeHost {
   private retryPicture(url: string): void {
     const old = this.pictures.get(url);
     old?.close();
-    const pic = new Picture(url, () => this.pictureChanged(pic), () => this.pictureWant(url));
+    const pic = new Picture(url, () => this.pictureChanged(pic), () => this.pictureWant(url), undefined, this.host.held?.(url) ?? null);
     this.pictures.set(url, pic);
     void pic.load();
     this.renderStatus();
@@ -2439,6 +2580,7 @@ export class MapView implements ModeHost {
 
   /** The OnlyWorlds mark beside an element's name, which opens it in other OnlyWorlds tools. */
   private mountMark(name: HTMLElement, el: string, type: string, called: string): void {
+    if (!this.host.world) return;
     try {
       const dispose = mountWaymark(name, {
         world: { id: this.host.world.id, name: this.host.world.name },
@@ -2476,6 +2618,9 @@ export class MapView implements ModeHost {
     const maps = this.opensOf(el);
     if (maps.length) block.append(this.waysIn(maps));
     const board = this.board;
+    if (this.host.makeMapOf && type?.toLowerCase() === 'location' && pins.some((p) => p.source === this.reading.id)) {
+      block.append(h('p', { class: 'make-map-of' }, isPhone() ? h('span', { class: 'hint' }, MADE_AT_A_COMPUTER) : button(MAP_OF_LOCATION, () => this.host.makeMapOf!(el), { class: 'map-of-location', 'data-keep': `map-of-${el}` })));
+    }
     if (board) {
       for (const p of pins) {
         if (p.source !== this.reading.id) continue;

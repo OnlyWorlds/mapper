@@ -113,6 +113,10 @@ Object.defineProperty(window, '__mapper', {
     get board() {
       return app.boardState();
     },
+    /** The open map that is only on this computer: what is drawn on it and how it is kept. */
+    get draft() {
+      return app.draftState();
+    },
     /** Signed in or not: a yes or no, never the token. */
     get signedIn() {
       return app.signedIn;
