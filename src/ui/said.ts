@@ -1,24 +1,31 @@
-// The one line said once on this device: that a place with a map of its own opens on a double press. That
-// it was said is all this file keeps, in localStorage; where the browser keeps nothing, it is kept for
-// the life of the page.
-const KEY = 'mapper:go-in-said';
-let said = false;
+// The two lines said once on this device: that a place with a map of its own opens on a double press, and
+// that a point lands on another region's point unless Alt is held. That each was said is all this file
+// keeps, in localStorage; where the browser keeps nothing, it is kept for the life of the page.
+class Once {
+  private said = false;
+  constructor(private readonly key: string) {}
 
-export function goInSaid(): boolean {
-  if (said) return true;
-  try {
-    said = localStorage.getItem(KEY) !== null;
-  } catch {
-    /* no storage here */
+  get done(): boolean {
+    if (this.said) return true;
+    try {
+      this.said = localStorage.getItem(this.key) !== null;
+    } catch {
+      /* no storage here */
+    }
+    return this.said;
   }
-  return said;
+
+  keep(): void {
+    this.said = true;
+    try {
+      localStorage.setItem(this.key, '1');
+    } catch {
+      /* no storage here */
+    }
+  }
 }
 
-export function keepGoInSaid(): void {
-  said = true;
-  try {
-    localStorage.setItem(KEY, '1');
-  } catch {
-    /* no storage here */
-  }
-}
+const goIn = new Once('mapper:go-in-said');
+export const goInSaid = (): boolean => goIn.done;
+export const keepGoInSaid = (): void => goIn.keep();
+export const snapSaid = new Once('mapper:snap-said');

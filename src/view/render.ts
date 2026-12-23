@@ -9,7 +9,9 @@ import type { Scene } from '../core/scene';
 import type { Item, ItemKind, PinItem, ZoneItem } from '../core/types';
 import { levelFor, type Picture } from './picture';
 import { TYPE_ICON_PATHS } from './type-icons';
-import { toneLook } from '../core/tones';
+import { FILL_AS_USUAL, withAlpha, zoneInk } from '../core/zone-look';
+import { samePoints, type ZoneName } from '../core/zone-names';
+import { drawOverlay, type Overlay } from './outline-overlay';
 
 export interface Theme {
   mode: 'light' | 'dark';
@@ -70,6 +72,14 @@ export interface ViewPass {
   sketches?: readonly { id: string; name: string; x: number; y: number }[];
   /** The sketch selected, ringed as a selected Pin is. */
   sketchSelected?: string | null;
+  /** Zone items being saved on a board: drawn hollow, their edge alone, until the write answers. */
+  savingZones?: ReadonlySet<string>;
+  /** The names of regions and lines, placed when the camera last rested. */
+  names?: readonly ZoneName[];
+  /** A Zone item left out, because `overlay` draws it as it is being changed. */
+  without?: string | null;
+  /** A region or a line being drawn, named or changed: over everything else. */
+  overlay?: Overlay | null;
   /** Links being written, in the Map's frame: drawn hollow between their two Pins until they land. */
   pending?: readonly { ax: number; ay: number; bx: number; by: number }[];
 }
@@ -96,7 +106,7 @@ const NO_MOVES: ReadonlyMap<string, readonly [number, number]> = new Map();
 export class Renderer {
   readonly ctx: CanvasRenderingContext2D;
   private scene: Scene | null = null;
-  private zonePaths = new Map<string, Path2D>();
+  private zonePaths = new Map<string, { path: Path2D; points: ZoneItem['points']; shape: ZoneItem['shape'] }>();
   private polys: ZoneItem[] = [];
   private roads: ZoneItem[] = [];
   private linesPath: Path2D | null = null;
@@ -120,7 +130,7 @@ export class Renderer {
   /** A new list: the cached paths are made again from it (never when the camera moves). */
   setScene(scene: Scene): void {
     this.scene = scene;
-    const keep = new Map<string, Path2D>();
+    const keep = new Map<string, { path: Path2D; points: ZoneItem['points']; shape: ZoneItem['shape'] }>();
     this.polys = [];
     this.roads = [];
     const lines = new Path2D();
@@ -129,13 +139,15 @@ export class Renderer {
     this.places = [];
     for (const it of scene.items) {
       if (it.kind === 'zone') {
-        let p = this.zonePaths.get(it.id + '#' + it.points.length);
-        if (!p) {
-          p = new Path2D();
-          it.points.forEach(([x, y], i) => (i ? p!.lineTo(x, y) : p!.moveTo(x, y)));
-          if (it.shape === 'polygon') p.closePath();
+        let p = this.zonePaths.get(it.id);
+        // The same points and the same shape: an outline changed keeps no path, whatever its number of points.
+        if (!p || p.shape !== it.shape || !samePoints(p.points, it.points)) {
+          const path = new Path2D();
+          it.points.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
+          if (it.shape === 'polygon') path.closePath();
+          p = { path, points: it.points, shape: it.shape };
         }
-        keep.set(it.id + '#' + it.points.length, p);
+        keep.set(it.id, p);
         (it.shape === 'polygon' ? this.polys : this.roads).push(it);
       } else if (it.kind === 'line') {
         lines.moveTo(it.ax, it.ay);
@@ -160,7 +172,7 @@ export class Renderer {
   }
 
   private pathOf(z: ZoneItem): Path2D | undefined {
-    return this.zonePaths.get(z.id + '#' + z.points.length);
+    return this.zonePaths.get(z.id)?.path;
   }
 
   draw(v: ViewPass): void {
@@ -214,26 +226,28 @@ export class Renderer {
     if (!v.hidden.has('zone')) {
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
-      // Each Zone in its tone (`tones.ts`: water, road, forest, a border dashed), else today's colour:
-      // an area in the zone grey-blue, a line in the road brown.
+      // Each Zone in the colour a person gave it, else its tone (`tones.ts`: water, road, forest, a border
+      // dashed), else today's colour: an area in the zone grey-blue, a line in the road brown.
+      const savingZones = v.savingZones ?? NONE;
       for (const z of this.polys) {
         const p = this.pathOf(z);
-        if (!p) continue;
-        const look = z.tone ? toneLook(z.tone) : null;
-        ctx.fillStyle = look ? `${look.colour}1f` : theme.zoneFill;
-        ctx.strokeStyle = look ? look.colour : theme.zone;
-        ctx.lineWidth = (look ? 1.75 : 1.25) * px;
-        ctx.setLineDash(look?.dashed ? [6 * px, 4 * px] : []);
-        ctx.fill(p);
+        if (!p || z.id === v.without) continue;
+        const ink = zoneInk(z);
+        const colour = ink.colour ?? theme.zone;
+        ctx.fillStyle = ink.fill === null && !ink.colour ? theme.zoneFill : withAlpha(colour, ink.fill ?? FILL_AS_USUAL);
+        ctx.strokeStyle = colour;
+        ctx.lineWidth = (ink.told ? 1.75 : 1.25) * px;
+        ctx.setLineDash(ink.dashed ? [6 * px, 4 * px] : []);
+        if (!savingZones.has(z.id)) ctx.fill(p);
         ctx.stroke(p);
       }
       for (const z of this.roads) {
         const p = this.pathOf(z);
-        if (!p) continue;
-        const look = z.tone ? toneLook(z.tone) : null;
-        ctx.strokeStyle = look ? look.colour : theme.road;
-        ctx.lineWidth = (look ? 2 : 1.5) * px;
-        ctx.setLineDash(look?.dashed ? [6 * px, 4 * px] : []);
+        if (!p || z.id === v.without) continue;
+        const ink = zoneInk(z);
+        ctx.strokeStyle = withAlpha(ink.colour ?? theme.road, ink.stroke);
+        ctx.lineWidth = (ink.told ? 2 : 1.5) * px;
+        ctx.setLineDash(ink.dashed ? [6 * px, 4 * px] : []);
         ctx.stroke(p);
       }
       ctx.setLineDash([]);
@@ -255,12 +269,19 @@ export class Renderer {
     // The view pass's strokes over the vectors: hover and selection on zones and lines.
     const emph = (id: string, color: string, width: number) => {
       const it = scene.byId.get(id);
-      if (!it || v.hidden.has(it.kind)) return;
+      if (!it || v.hidden.has(it.kind) || id === v.without) return;
       ctx.strokeStyle = color;
       ctx.lineWidth = width * px;
       if (it.kind === 'zone') {
         const p = this.pathOf(it);
-        if (p) ctx.stroke(p);
+        if (!p) return;
+        // Its own colour stays inside the emphasis, so a colour chosen on its card is seen on the map.
+        ctx.lineWidth = (width + 2.5) * px;
+        ctx.stroke(p);
+        const ink = zoneInk(it);
+        ctx.strokeStyle = ink.colour ?? (it.shape === 'line' ? theme.road : theme.zone);
+        ctx.lineWidth = 2 * px;
+        ctx.stroke(p);
       } else if (it.kind === 'line') {
         ctx.beginPath();
         ctx.moveTo(it.ax, it.ay);
@@ -281,6 +302,22 @@ export class Renderer {
       const m = moved.get(p.id);
       return m ? screen(m[0], m[1]) : screen(p.x, p.y);
     };
+    // The names of regions and lines, under every other word: slanted, so none is read as a Pin's.
+    if (v.names?.length && !v.hidden.has('zone')) {
+      ctx.font = `italic 12px ${theme.font}`;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+      ctx.lineJoin = 'round';
+      for (const n of v.names) {
+        if (n.anchor === v.without) continue;
+        const [sx, sy] = screen(n.x, n.y);
+        ctx.strokeStyle = theme.halo;
+        ctx.lineWidth = 3;
+        ctx.strokeText(n.text, sx, sy);
+        ctx.fillStyle = v.hover === n.anchor || v.selection.has(n.anchor) ? theme.accent : theme.label;
+        ctx.fillText(n.text, sx, sy);
+      }
+    }
     // A board's lines say their first link, at the end that phrase reads from, a quarter of the way along.
     if (!v.hidden.has('line')) {
       ctx.font = `11px ${theme.font}`;
@@ -446,7 +483,15 @@ export class Renderer {
     for (const id of v.marked) ring(scene.byId.get(id), theme.accent, MARK_RING);
     for (const id of v.selection) ring(scene.byId.get(id), theme.accent, SELECT_RING);
     if (v.hover && !v.selection.has(v.hover)) ring(scene.byId.get(v.hover), theme.hover, SELECT_RING);
+    if (v.overlay) drawOverlay(ctx, v.overlay, screen, theme);
     this.lastDrawMs = performance.now() - t0;
+  }
+
+  /** The width of a region's or a line's name. */
+  measureName(text: string, theme: Theme): number {
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.ctx.font = `italic 12px ${theme.font}`;
+    return this.ctx.measureText(text).width;
   }
 
   /** The label candidates on screen, in the list's order. */

@@ -52,7 +52,7 @@ Object.defineProperty(window, '__mapper', {
       return app.map?.restored ?? 0;
     },
     get labels() {
-      return app.map?.labels.map((l) => ({ text: l.text, rect: [...l.rect] })) ?? [];
+      return app.map?.shownLabels().map((l) => ({ text: l.text, rect: [...l.rect] })) ?? [];
     },
     get writes() {
       return app.writer.log.map((w) => ({ ...w }));
@@ -86,6 +86,19 @@ Object.defineProperty(window, '__mapper', {
     zones() {
       const s = app.map?.scene;
       return s ? s.items.flatMap((i) => (i.kind === 'zone' ? [{ id: i.id, element: i.element, shape: i.shape, tone: i.tone ?? null, said: i.said ?? null, points: i.points.slice(0, 2).map((p) => [...p]) }] : [])) : [];
+    },
+    /** One region or line as it is drawn: its whole outline, its name and the look it was given. */
+    outline(element: string) {
+      const i = app.map?.scene?.items.find((x) => x.kind === 'zone' && x.element === element);
+      return i?.kind === 'zone' ? { shape: i.shape, points: i.points.map((p) => [...p]), name: i.name ?? null, colour: i.colour ?? null, opacity: i.opacity ?? null } : null;
+    },
+    /** The names of regions and lines standing on the map now. */
+    get zoneNames() {
+      return app.map?.zoneNames.map((n) => ({ anchor: n.anchor, text: n.text, x: n.x, y: n.y, rect: [...n.rect] })) ?? [];
+    },
+    /** The tool in hand: drawing, naming or shaping, its points, the one chosen, the place lit. */
+    get tool() {
+      return app.map?.tool?.walk ?? null;
     },
     /** The open Map's picture items: where each sits in the Map's frame. */
     pictures() {

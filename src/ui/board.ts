@@ -11,10 +11,12 @@ import {
 import { linkTargets, offerSheet, PROPOSED_WORDS, relationName, type End, type Offer } from '../core/link';
 import { str } from '../core/rows';
 import type { Row } from '../core/types';
+import type { WorldStore } from '../core/store';
 import type { Board } from '../work/board';
 import { button, clear, h, isPhone, typeIcon, typeName } from './dom';
 import type { BoardHooks, MapView } from './mapview';
 import { SLOP } from './modes';
+import { ZoneTools } from './zones';
 
 /** The types a board places: every element type but Pin and Marker, in the standard's order. */
 export const PLACEABLE = (ELEMENT_TYPES as readonly string[]).filter((t) => t !== 'pin' && t !== 'marker');
@@ -47,13 +49,19 @@ export interface BoardPanelOptions {
   pinsRead: () => boolean;
   /** The store's row of an element now (a link's offer reads its marks from it). */
   rowOf?: (id: string) => Row | undefined;
+  /** What drawing and changing regions reads: the page's store, whether this map's have all come, and one with all its points. */
+  store: WorldStore;
+  zonesRead: () => boolean;
+  readZone: (id: string) => Promise<{ zone: Row; markers: Row[] }>;
 }
 
 export class BoardPanel implements BoardHooks {
   readonly list: HTMLElement;
   readonly quiet: HTMLElement;
   readonly bar: HTMLElement;
+  readonly zones: ZoneTools;
   private view: MapView | null = null;
+  private savingLine: HTMLElement;
   private type: string;
   private chosen: Row | null = null;
   /** The choice was made by keyboard: the line says its way to place too. */
@@ -95,6 +103,15 @@ export class BoardPanel implements BoardHooks {
   private linking: { el: string; other: string | null; filter: string; offerFilter: string; swapped: boolean; relation: string | null } | null = null;
 
   constructor(private readonly o: BoardPanelOptions) {
+    this.zones = new ZoneTools({
+      board: o.board,
+      mapId: o.mapId,
+      store: o.store,
+      zonesRead: o.zonesRead,
+      worldZones: async () => o.held.get('zone') ?? o.read('zone'),
+      readZone: o.readZone,
+      failed: (e) => `Its points could not be counted, so nothing was deleted. ${o.failed(e, 'zone')}`,
+    });
     const counted = (t: string) => {
       const n = o.counts?.[t];
       return typeof n === 'number' ? n : null;
@@ -159,7 +176,8 @@ export class BoardPanel implements BoardHooks {
       this.askError);
     this.sketchNote = h('p', { class: 'sketch-note note' }, SKETCH_NOTE);
     this.madeBox = h('p', { class: 'board-made failure', role: 'alert' });
-    this.bar = h('div', { class: 'board-bar board-lines' }, this.sketchNote, this.emptyLine, this.ask, this.statusLine, this.madeBox);
+    this.savingLine = h('p', { class: 'board-saving note', role: 'status' });
+    this.bar = h('div', { class: 'board-bar board-lines' }, this.savingLine, this.sketchNote, this.emptyLine, this.ask, this.statusLine, this.madeBox);
     this.rowsBox.addEventListener('keydown', (e) => this.rowKeys(e));
     this.render();
   }
@@ -167,6 +185,7 @@ export class BoardPanel implements BoardHooks {
   /** The map view this panel serves, once it is built. */
   attach(view: MapView): void {
     this.view = view;
+    this.zones.attach(view);
     view.setBoard(this);
     this.render();
   }
@@ -174,6 +193,7 @@ export class BoardPanel implements BoardHooks {
   destroy(): void {
     this.destroyed = true;
     clearTimeout(this.savedTimer);
+    this.zones.destroy();
     this.endDrag();
   }
 
@@ -706,7 +726,7 @@ export class BoardPanel implements BoardHooks {
     const top = b.undoTop;
     this.pressWords(this.undoBtn, 'Undo', top ? undoWords(top) : null, b.canUndo);
     const redo = b.redoTop;
-    this.pressWords(this.redoBtn, 'Redo', redo ? redoWords(redo.name) : null, b.canRedo);
+    this.pressWords(this.redoBtn, 'Redo', redo ? redoWords(redo.name, redo.act === 'zone' ? redo.zone : undefined) : null, b.canRedo);
     this.sayWhenSaved();
     const s = this.view?.scene;
     const pins = s ? s.counts.pins : null;
@@ -716,6 +736,11 @@ export class BoardPanel implements BoardHooks {
     this.statusWords.textContent = b.status ?? '';
     this.statusRetry.hidden = !b.statusRetry;
     this.statusLine.hidden = !b.status;
+    this.statusLine.classList.toggle('failure', !b.statusGood);
+    this.statusLine.classList.toggle('note', b.statusGood);
+    const saving = b.zones.savingLine;
+    if (this.savingLine.textContent !== (saving ?? '')) this.savingLine.textContent = saving ?? '';
+    this.savingLine.hidden = !saving;
     if (b.status && this.view) b.shown();
     const ask = b.ask;
     // It saves as you go once a write answers; while the PIN is asked, nothing does yet.
@@ -730,6 +755,7 @@ export class BoardPanel implements BoardHooks {
       if (!this.ask.contains(document.activeElement)) this.askInput.focus({ preventScroll: true });
     }
     if (this.o.held.has(this.type)) this.renderRows();
+    this.zones.render();
     this.view?.boardChanged();
   }
 }

@@ -28,7 +28,11 @@ import { MARK_RING_R, PIN_R, readTheme, Renderer, SELECT_RING_R, MAP_SIGN, SKETC
 import type { Surface3D } from '../view/three3d';
 import { backButton, button, clear, h, isPhone, typeName } from './dom';
 import { goInSaid, keepGoInSaid } from './said';
-import { makeModes, SLOP, type ModeHost, type ModeName } from './modes';
+import { makeModes, SLOP, type ModeHost, type ModeName, type PointerTool } from './modes';
+import { placeZoneNames, SpotCache, type ZoneName } from '../core/zone-names';
+import { NAMES_TOGGLE, shapeName } from '../core/zone-words';
+import type { XY } from '../core/outline';
+import type { Overlay } from '../view/outline-overlay';
 import { clampDrop, clampMove, ELEMENTS_TOGGLE, endsSketchHold, namesSketch, offAskWords, SKETCH_NAME_LABEL, SKETCH_ROW_WORDS, NO_UNDO_LINE, STAYS_LINE, TAKE_OFF, TAKE_OFF_YES, TOUCH_GAP_PX, visibleMiddle, type Sketch } from '../core/board';
 
 /**
@@ -36,6 +40,31 @@ import { clampDrop, clampMove, ELEMENTS_TOGGLE, endsSketchHold, namesSketch, off
  * (work/board.ts); the view drags a Pin, offers Take off this map on its card, and hands Delete and
  * Undo to it.
  */
+/** What a board draws and changes regions with (ui/zones.ts): it takes the pointer and the keys while it is in hand. */
+export interface MapTool extends PointerTool {
+  /** The press in the bar, and the rows it opens. */
+  press: HTMLElement;
+  menu: HTMLElement;
+  /** The one line over the map while it is in hand. */
+  line: HTMLElement;
+  /** The side card's form, or null. */
+  form: HTMLElement | null;
+  /** The pointer over the map with no button down (null: it left): the cursor to show. */
+  hover(e: PointerEvent | null): string;
+  /** A key while it is in hand: whether it took it. `typing`: the focus is in a field. */
+  key(e: KeyboardEvent, typing: boolean): boolean;
+  overlay(): Overlay | null;
+  /** The Zone item it draws itself. */
+  without(): string | null;
+  /** The card of a region that can be changed here, or null; and what to say where it cannot. */
+  cardOf(id: string): HTMLElement | null;
+  cardNote(): string | null;
+  leaveCard(): void;
+  askDelete(id: string): Promise<void>;
+  /** Its state, for a walk to read. */
+  readonly walk: { k: string; shape: string; points: [number, number][]; chosen: number | null; light: [number, number] | null } | null;
+}
+
 export interface BoardHooks {
   /** Pin ids (not item ids) with a write queued or in flight: drawn hollow, and they take no act. */
   saving(): ReadonlySet<string>;
@@ -76,6 +105,8 @@ export interface BoardHooks {
   linkCard?(pinId: string, el: string): HTMLElement | null;
   /** Links being written: the two elements of each, drawn hollow between their Pins. */
   pendingLinks?(): readonly { holder: string; other: string }[];
+  /** Drawing and changing regions and lines. */
+  zones?: MapTool;
 }
 
 export interface MapViewHost {
@@ -240,6 +271,14 @@ export class MapView implements ModeHost {
   }
   private modes = makeModes();
   private mode: ModeName = 'look';
+  /** The tool in hand: it has the pointer, the keys, the line over the map and, for its form, the side card. */
+  tool: MapTool | null = null;
+  spaceHeld = false;
+  /** The names of regions and lines, placed when the map rests; off with one press. */
+  zoneNames: ZoneName[] = [];
+  private namesOn = true;
+  private namesBtn: HTMLButtonElement;
+  private spots = new SpotCache();
   private pointers = new Map<number, { x: number; y: number }>();
   private pinch: { d: number; mx: number; my: number; cam: Camera } | null = null;
   private twoFinger = false;
@@ -297,6 +336,8 @@ export class MapView implements ModeHost {
     quiet: HTMLElement;
     counts: HTMLElement;
     extra: HTMLElement;
+    /** The tool's one line, while one is in hand. */
+    toolLine: HTMLElement;
     lines: HTMLElement;
     linesBtn: HTMLButtonElement;
     listBtn: HTMLButtonElement;
@@ -386,8 +427,11 @@ export class MapView implements ModeHost {
     const quiet = h('div', { class: 'quiet-row' }, counts);
     const extra = h('div', { class: 'extra' });
     const lines = h('div', { class: 'status', 'aria-live': 'polite' });
-    const tools = h('div', { class: 'tools' }, this.viewBtn, listBtn, linesBtn);
-    const head = h('div', { class: 'top' }, h('div', { class: 'bar' }, back, h('div', { class: 'titles' }, this.pathRow(), title, kind), tools, quiet), extra, lines);
+    this.namesBtn = button(NAMES_TOGGLE, () => this.toggleNames(), { class: 'toggle names-toggle', 'aria-pressed': 'true', hidden: true });
+    const toolLine = h('div', { class: 'tool-row', hidden: true });
+    // On a phone the bar keeps to one row: the press for the names stands at the head of the List.
+    const tools = h('div', { class: 'tools' }, this.viewBtn, listBtn, linesBtn, isPhone() ? null : this.namesBtn);
+    const head = h('div', { class: 'top' }, h('div', { class: 'bar' }, back, h('div', { class: 'titles' }, this.pathRow(), title, kind), tools, quiet), toolLine, extra, lines);
     const card = h('section', { class: 'card', 'aria-label': 'Selected' });
     const list = h('section', { class: 'maplist', 'aria-label': 'What this map places', hidden: true });
     const panel = h('aside', { class: 'panel', id: 'panel', hidden: true }, card, list);
@@ -401,7 +445,7 @@ export class MapView implements ModeHost {
     // The 3D view's labels: text nodes over its canvas (the list view is what a screen reader reads).
     this.labelBox = h('div', { class: 'labels3d', 'aria-hidden': 'true', hidden: true });
     this.root = h('div', { class: `mapview${this.unsaved ? ' unsaved' : ''}` }, this.canvas, this.labelBox, head, zoom, panel, tip, lost, readout);
-    this.els = { title, head, quiet, counts, extra, lines, linesBtn, listBtn, panel, card, list, tip, readout, lost, tools };
+    this.els = { title, head, quiet, counts, extra, toolLine, lines, linesBtn, listBtn, panel, card, list, tip, readout, lost, tools };
     parent.append(this.root);
     this.foldPath();
     this.listen();
@@ -563,6 +607,7 @@ export class MapView implements ModeHost {
     const flatNext = this.state3d === 'on' || this.state3d === 'loading';
     b.textContent = flatNext ? 'Flat' : '3D';
     b.setAttribute('aria-label', flatNext ? 'Draw this map flat' : 'Draw this map in 3D');
+    this.syncNamesBtn();
     // The subtitle says how the map is drawn now: "a layout · 3D", or "a layout · flat".
     this.kindEl.textContent = kindWordsNow(this.reading.words, flatNext);
   }
@@ -703,6 +748,10 @@ export class MapView implements ModeHost {
     this.root.classList.add('board');
     this.boardBtn = button(ELEMENTS_TOGGLE, () => this.toggleBoardList(), { class: 'toggle board-toggle', 'aria-pressed': 'false', 'aria-controls': 'board-list' });
     this.els.tools.prepend(this.boardBtn);
+    if (hooks.zones) {
+      this.boardBtn.before(hooks.zones.press);
+      this.root.append(hooks.zones.menu);
+    }
     hooks.list.id = 'board-list';
     hooks.list.hidden = true;
     this.els.panel.append(hooks.list);
@@ -712,6 +761,109 @@ export class MapView implements ModeHost {
     if (!this.linesOn && linesOnOpen(this.reading.kind, true)) this.toggleLines();
     // At a desk the list stands open beside the map; on a phone it is a sheet opened by Elements.
     if (!isPhone()) this.toggleBoardList(true);
+  }
+
+  // ---- the tool in hand (a region being drawn, an outline being changed)
+
+  /** The tool was taken up, put down, or its state changed: the bar, the card and the drawing follow. */
+  toolChanged(t: MapTool | null): void {
+    const taken = t !== this.tool;
+    if (taken) {
+      this.modes[this.mode].cancel(this);
+      this.tool = t;
+      this.mode = t ? 'tool' : 'look';
+      this.spaceHeld = false;
+      this.root.classList.toggle('tooling', !!t);
+      clear(this.els.toolLine);
+      if (t) this.els.toolLine.append(t.line);
+      this.els.toolLine.hidden = !t;
+      this.hover = null;
+      this.els.tip.hidden = true;
+      this.canvas.style.cursor = '';
+      if (t) {
+        // Nothing is selected while it is in hand, and nothing chosen waits for a press.
+        this.closeSketchAsk();
+        this.board?.dropChoice?.();
+        this.sketchSelected = null;
+        this.selection.clear();
+        this.many = [];
+        this.offAsk = null;
+        this.selectOnDraw = null;
+        this.holdClear = false;
+      }
+    }
+    this.root.classList.toggle('naming', !!t?.form);
+    this.renderCard();
+    this.invalidate();
+  }
+
+  focusMap(): void {
+    this.canvas.focus({ preventScroll: true });
+  }
+
+  /** A pointer's place in the Map's frame. */
+  mapAt(e: { clientX: number; clientY: number }): XY | null {
+    if (!this.camera) return null;
+    const [sx, sy] = this.local(e);
+    const [x, y] = toMap(this.camera, this.view, sx, sy);
+    return { x, y };
+  }
+
+  /** A pointer's place on the canvas, and where a place of the Map stands on it, in CSS pixels. */
+  localAt(e: { clientX: number; clientY: number }): [number, number] {
+    return this.local(e);
+  }
+
+  screenAt(x: number, y: number): [number, number] {
+    return this.camera ? toScreen(this.camera, this.view, x, y) : [0, 0];
+  }
+
+  /** Screen pixels per Map unit. */
+  scaleNow(): number {
+    return this.camera?.s ?? 1;
+  }
+
+  /** The colour of a region or a line that says nothing of its kind. */
+  usualColour(shape: 'polygon' | 'line'): string {
+    return shape === 'line' ? this.theme.road : this.theme.zone;
+  }
+
+  selectZone(id: string): void {
+    const item = `zone:${id}@${this.reading.id}`;
+    if (this.scene?.byId.has(item)) this.select([item]);
+  }
+
+  /** How many points a region has as it is drawn now. */
+  zonePoints(id: string): number | null {
+    const it = this.scene?.byId.get(`zone:${id}@${this.reading.id}`);
+    return it?.kind === 'zone' ? it.points.length : null;
+  }
+
+  /** An outline moved out from under the side card, when it stands under it and there is room beside. */
+  keepInView(points: readonly XY[]): void {
+    if (!this.camera || this.els.panel.hidden) return;
+    const right = this.els.panel.getBoundingClientRect().left - this.root.getBoundingClientRect().left - 16;
+    const xs = points.map((p) => toScreen(this.camera!, this.view, p.x, p.y)[0]);
+    const over = Math.max(...xs) - right;
+    if (over <= 0) return;
+    const by = Math.min(over, Math.max(0, Math.min(...xs) - 16));
+    if (by <= 0) return;
+    this.camera = panBy(this.camera, -by, 0);
+    this.scheduleRest(0);
+    this.invalidate();
+  }
+
+  // ---- the names of regions and lines
+
+  private toggleNames(): void {
+    this.namesOn = !this.namesOn;
+    this.namesBtn.setAttribute('aria-pressed', String(this.namesOn));
+    this.placeLabelsNow();
+  }
+
+  /** The press is there where a name is: a map with a named region or line, drawn flat. */
+  private syncNamesBtn(): void {
+    this.namesBtn.hidden = this.is3d || !this.scene?.items.some((i) => i.kind === 'zone' && !!i.name);
   }
 
   // ---- sketches (the board's, in page memory)
@@ -757,7 +909,7 @@ export class MapView implements ModeHost {
 
   /** A double-click on empty canvas (no Pin, label or line under it; a Zone counts as empty) asks a sketch's name there. */
   private dblAt(e: MouseEvent): void {
-    if (!this.board?.makeSketch || !this.camera || !this.scene || this.is3d) return;
+    if (!this.board?.makeSketch || !this.camera || !this.scene || this.is3d || this.tool) return;
     if (this.downs < 2 || performance.now() - this.wentIn < DOUBLE_MS) return;
     const [sx, sy] = this.local(e);
     if (this.sketchAt(sx, sy, false)) return;
@@ -1037,6 +1189,7 @@ export class MapView implements ModeHost {
     this.scene = scene;
     this.places = scene.items.filter((it): it is PinItem => it.kind === 'pin' && !!it.opens);
     this.renderGoInNote();
+    this.syncNamesBtn();
     this.renderer.setScene(scene);
     if (this.surface) {
       this.surface.setScene(scene, this.frame3());
@@ -1220,7 +1373,7 @@ export class MapView implements ModeHost {
     if (!s || !this.camera) return [];
     const [x, y] = toMap(this.camera, this.view, sx, sy);
     const reach = touch ? 14 : 8;
-    const ids = pick(s.grid, { x, y, r: reach / this.camera.s, sx, sy, hidden: this.hidden, labels: this.labels, many });
+    const ids = pick(s.grid, { x, y, r: reach / this.camera.s, sx, sy, hidden: this.hidden, labels: [...this.shownLabels(), ...this.zoneNames], many });
     if (ids.length && s.byId.get(ids[0])?.kind === 'pin') return ids;
     // The sign beside a Pin is that Pin's: a press on it is a press on the Pin.
     const half = MAP_SIGN.side / 2 + (touch ? 8 : 2);
@@ -1341,7 +1494,28 @@ export class MapView implements ModeHost {
     this.cardOverChoice = false;
   }
 
+  /**
+   * The names as they are drawn now: the name of a place under the pointer that has a map of its own says
+   * how it opens, in the name's own place (beside its Pin it grows away from it; over or under it, both ways).
+   */
+  shownLabels(): Placed[] {
+    const it = this.hover && !this.is3d && !this.tool ? this.scene?.byId.get(this.hover) : undefined;
+    if (it?.kind !== 'pin' || !it.opens) return this.labels;
+    return this.labels.map((l) => {
+      if (l.anchor !== it.id) return l;
+      const text = l.text + GO_IN_TIP;
+      const more = this.renderer.measure(text, this.theme) - this.renderer.measure(l.text, this.theme);
+      const [x0, y0, x1, y1] = l.rect;
+      const [left, right] = l.side === 'right' ? [0, more] : l.side === 'left' ? [more, 0] : [more / 2, more / 2];
+      return { ...l, text, rect: [x0 - left, y0, x1 + right, y1] };
+    });
+  }
+
   private hoverAt(e: PointerEvent): void {
+    if (this.tool) {
+      this.canvas.style.cursor = this.spaceHeld ? 'grab' : this.tool.hover(e);
+      return;
+    }
     const [sx, sy] = this.local(e);
     const id = this.pickAt(sx, sy, false, false)[0] ?? null;
     const tip = this.els.tip;
@@ -1355,7 +1529,14 @@ export class MapView implements ModeHost {
       return;
     }
     const it = this.scene?.byId.get(id);
-    tip.textContent = this.itemWords(id) + (it?.kind === 'pin' && it.opens ? GO_IN_TIP : '');
+    const goes = it?.kind === 'pin' && !!it.opens;
+    // A place whose name stands on the map says it there: the name grows by the two words, and no tip lies over it.
+    if (goes && !this.is3d && this.labels.some((l) => l.anchor === id)) {
+      tip.hidden = true;
+      this.canvas.style.cursor = 'pointer';
+      return;
+    }
+    tip.textContent = this.itemWords(id) + (goes ? GO_IN_TIP : '');
     tip.hidden = false;
     const r = this.root.getBoundingClientRect();
     tip.style.left = `${Math.min(e.clientX - r.left + 14, r.width - tip.offsetWidth - 8)}px`;
@@ -1430,11 +1611,30 @@ export class MapView implements ModeHost {
     on(c, 'pointerup', end);
     on(c, 'pointercancel', end);
     on(c, 'pointerleave', (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') this.tool?.hover(null);
       if (e.pointerType === 'mouse' && this.hover) {
         this.hover = null;
         this.els.tip.hidden = true;
         this.invalidate();
       }
+    });
+    // A key while a tool is in hand is the tool's first, wherever the focus is: Enter finishes, Escape
+    // cancels, and none of the board's own (Undo, Delete) reaches the map's rows meanwhile.
+    const toolKey = (e: KeyboardEvent) => {
+      if (!this.tool) return;
+      const typing = inTextField(document.activeElement);
+      const onMap = document.activeElement === this.canvas || document.activeElement === document.body;
+      if (e.key === ' ' && onMap) {
+        this.spaceHeld = e.type === 'keydown';
+        this.canvas.style.cursor = this.spaceHeld ? 'grab' : '';
+      } else if (!this.tool.key(e, typing)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    on(window, 'keydown', toolKey, { capture: true });
+    on(window, 'keyup', toolKey, { capture: true });
+    on(window, 'blur', () => {
+      this.spaceHeld = false;
     });
     on(c, 'dblclick', (e: MouseEvent) => this.dblAt(e));
     on(c, 'wheel', (e: WheelEvent) => {
@@ -1532,7 +1732,13 @@ export class MapView implements ModeHost {
           return;
         }
         const pins = this.selectedPins();
-        if (!pins.length) return;
+        if (!pins.length) {
+          const zone = this.ownZone();
+          if (!zone || !this.els.card.querySelector('.zone-card')) return;
+          e.preventDefault();
+          void this.board.zones?.askDelete(zone);
+          return;
+        }
         e.preventDefault();
         // Delete asks as the card's press does (once: pressed again, the ask stands).
         if (this.offAsk) return this.els.card.querySelector<HTMLElement>('.take-off-yes')?.focus({ preventScroll: true });
@@ -1619,11 +1825,13 @@ export class MapView implements ModeHost {
       this.renderer.draw({ camera: { cx: 0, cy: 0, s: 1 }, view: this.view, dpr: this.dpr, selection: this.selection, hover: null, marked: this.marked, hidden: this.hidden, labels: [], pictures: this.pictures, theme: this.theme });
       return;
     }
-    const saving = this.board ? new Set([...this.board.saving()].map((id) => `pin:${id}`)) : undefined;
+    const busy = this.board ? [...this.board.saving()] : [];
+    const saving = this.board ? new Set(busy.map((id) => `pin:${id}`)) : undefined;
+    const savingZones = busy.length ? new Set(busy.map((id) => `zone:${id}@${this.reading.id}`)) : undefined;
     const g = this.sketchGrab;
     const sketches = this.sketchList().map((k) => (g?.at && g.id === k.id ? { ...k, x: g.at[0], y: g.at[1] } : k));
     const pending = this.pendingLines();
-    this.renderer.draw({ camera: this.camera, view: this.view, dpr: this.dpr, selection: this.selection, hover: this.hover, marked: this.marked, hidden: this.hidden, labels: this.labels, pictures: this.pictures, theme: this.theme, saving, moved: this.moves, sketches, sketchSelected: this.sketchSelected, pending });
+    this.renderer.draw({ camera: this.camera, view: this.view, dpr: this.dpr, selection: this.selection, hover: this.hover, marked: this.marked, hidden: this.hidden, labels: this.shownLabels(), names: this.zoneNames, pictures: this.pictures, theme: this.theme, savingZones, without: this.tool?.without() ?? null, overlay: this.tool?.overlay() ?? null, saving, moved: this.moves, sketches, sketchSelected: this.sketchSelected, pending });
     const moving = t - this.lastMove < 200 || this.pointers.size > 0;
     if (moving && this.lastFrameAt && t - this.lastFrameAt < 1000) this.stats.frames.push(t - this.lastFrameAt);
     if (moving) this.stats.draws.push(this.renderer.lastDrawMs);
@@ -1660,6 +1868,7 @@ export class MapView implements ModeHost {
     const sf = this.is3d ? this.surface : null;
     if (!s || (!this.camera && !sf) || !s.complete) {
       this.labels = [];
+      this.zoneNames = [];
       this.renderLabels3d();
       return;
     }
@@ -1717,6 +1926,11 @@ export class MapView implements ModeHost {
     // A selected Pin's name is placed first, so a pressed Pin keeps its name beside it whatever outranks it.
     if (this.selection.size) cands.sort((a, b) => Number(this.selection.has(b.anchor)) - Number(this.selection.has(a.anchor)));
     this.labels = placeLabels(cands, (t) => this.renderer.measure(t, this.theme), { w: this.view.w, h: this.view.h, max, font: 12, gap: 8, avoid: this.overBoxes(), dots, keep: this.selection });
+    // The names of regions and lines after them: where the two meet, a Pin's name wins.
+    this.zoneNames = this.namesOn && !sf && !this.hidden.has('zone') ? placeZoneNames(s.items.filter((i): i is ZoneItem => i.kind === 'zone'), {
+      scale: this.camera!.s, toScreen: (x, y) => toScreen(this.camera!, this.view, x, y), w: this.view.w, h: this.view.h,
+      measure: (t) => this.renderer.measureName(t, this.theme), height: 16, taken: [...this.labels.map((l) => l.rect), ...this.overBoxes()], dots, max,
+    }, this.spots) : [];
     this.invalidate();
   }
 
@@ -1894,7 +2108,7 @@ export class MapView implements ModeHost {
     const it = this.scene?.byId.get(id);
     if (!it) return '';
     if (it.kind === 'pin') return this.nameOf(it.element, it.pin);
-    if (it.kind === 'zone') return this.nameOf(it.element);
+    if (it.kind === 'zone') return it.name ?? this.nameOf(it.element);
     if (it.kind === 'line') {
       const fields = [...new Set(it.edges.map((e) => fieldLabel(e.field).toLowerCase()))].join(', ');
       return `${this.nameOf(it.a)}, ${this.nameOf(it.b)}: ${fields}`;
@@ -1970,7 +2184,7 @@ export class MapView implements ModeHost {
   }
 
   private showPanel(): void {
-    const open = this.selection.size > 0 || !!this.sketchSelected || this.listOpen || this.boardOpen;
+    const open = this.tool ? !!this.tool.form : this.selection.size > 0 || !!this.sketchSelected || this.listOpen || this.boardOpen;
     this.els.panel.hidden = !open;
     this.root.classList.toggle('panel-open', open);
     // The names are placed again around the card as it now stands (opened, closed, or grown).
@@ -2042,8 +2256,39 @@ export class MapView implements ModeHost {
     const card = this.els.card;
     // A field or press the board draws again keeps the keyboard (its `data-keep` names it).
     const keep = card.contains(document.activeElement) ? (document.activeElement as HTMLElement).getAttribute('data-keep') : null;
-    clear(card);
     const s = this.scene;
+    // The tool's form has the side card to itself, and is one element: nothing typed in it is drawn again.
+    // So is the card of a region that can be changed here.
+    const zone = this.tool ? null : this.ownZone();
+    const own = this.tool ? this.tool.form : zone && this.many.length < 2 && !this.peek ? this.board?.zones?.cardOf(zone) ?? null : null;
+    if (!own || own.parentElement !== card) {
+      if (!own || this.tool) this.board?.zones?.leaveCard();
+      clear(card);
+    }
+    if (this.tool) {
+      card.classList.remove('peek');
+      this.root.classList.remove('peeking');
+      card.hidden = !own;
+      if (own && own.parentElement !== card) card.append(own);
+      this.showPanel();
+      return;
+    }
+    if (own && zone && s) {
+      card.classList.remove('peek');
+      this.root.classList.remove('peeking');
+      card.hidden = false;
+      if (own.parentElement !== card) card.append(h('div', { class: 'card-bar' }, button('Close', () => this.closeCard(), { class: 'close' })), own);
+      const head = own.querySelector<HTMLElement>('h2')!;
+      this.mountMark(head, zone, 'zone', head.dataset.name ?? '');
+      card.querySelector('.zone-rest')?.remove();
+      const items = [...this.selection].map((id) => s.byId.get(id)).filter((x): x is Item => !!x);
+      const rest = this.elementBlock(zone, items, true);
+      rest.classList.add('zone-rest');
+      if (rest.childNodes.length) card.append(rest);
+      if (keep) card.querySelector<HTMLElement>(`[data-keep="${CSS.escape(keep)}"]`)?.focus({ preventScroll: true });
+      this.showPanel();
+      return;
+    }
     // An ask about Pins no longer selected and drawn here is over.
     if (this.offAsk && !this.offAsk.every((pin) => this.selection.has(`pin:${pin}`) && s?.byId.has(`pin:${pin}`))) this.offAsk = null;
     const sketchCard = this.sketchSelected ? this.board?.sketchCard?.(this.sketchSelected) ?? null : null;
@@ -2115,7 +2360,34 @@ export class MapView implements ModeHost {
     this.showPanel();
   }
 
-  private elementBlock(el: string, items: Item[]): HTMLElement {
+  /** The one region or line of this Map the selection is, by its element; else null. */
+  private ownZone(): string | null {
+    const s = this.scene;
+    if (!s || !this.selection.size) return null;
+    const items = [...this.selection].map((id) => s.byId.get(id));
+    const el = items[0]?.element ?? null;
+    if (!el || !items.every((i) => i && i.element === el && (i.kind === 'zone' || i.kind === 'pin'))) return null;
+    return items.some((i) => i!.kind === 'zone' && i!.source === this.reading.id) ? el : null;
+  }
+
+  /** The OnlyWorlds mark beside an element's name, which opens it in other OnlyWorlds tools. */
+  private mountMark(name: HTMLElement, el: string, type: string, called: string): void {
+    try {
+      const dispose = mountWaymark(name, {
+        world: { id: this.host.world.id, name: this.host.world.name },
+        element: { id: el, type: type.toLowerCase(), name: called },
+        reader: this.host.waymarkReader,
+        tool: 'mapper',
+        phone: isPhone(),
+      });
+      this.waymarks.push(dispose);
+    } catch {
+      /* an id the waymark refuses: the name stands alone */
+    }
+  }
+
+  /** An element's part of the card. `bare`: its head is drawn already (a region that can be changed here). */
+  private elementBlock(el: string, items: Item[], bare = false): HTMLElement {
     const s = this.scene!;
     if (el.startsWith('none:')) {
       const pin = items.find((i) => i.id === el.slice(5)) as PinItem | undefined;
@@ -2127,22 +2399,12 @@ export class MapView implements ModeHost {
     const zones = mine.filter((i): i is ZoneItem => i.kind === 'zone');
     const type = info.type ?? pins[0]?.elementType ?? (zones.length ? 'zone' : null);
     const name = h('h2', { class: 'el-name' }, this.called(info));
-    const block = h('div', { class: 'block' }, name, h('p', { class: 'type' }, typeName(type)));
-    // What a Zone is, by its supertype and subtype (or its Markers'), when it says: "River" (a shape word as the supertype is left out).
-    for (const said of new Set(zones.map((z) => z.said).filter((x): x is string => !!x))) block.append(h('p', { class: 'kind-said' }, said));
-    if (info.name && type) {
-      try {
-        const dispose = mountWaymark(name, {
-          world: { id: this.host.world.id, name: this.host.world.name },
-          element: { id: el, type: type.toLowerCase(), name: info.name },
-          reader: this.host.waymarkReader,
-          tool: 'mapper',
-          phone: isPhone(),
-        });
-        this.waymarks.push(dispose);
-      } catch {
-        /* an id the waymark refuses: the name stands alone */
-      }
+    const block = h('div', { class: 'block' });
+    if (!bare) {
+      block.append(name, h('p', { class: 'type' }, zones.length ? shapeName(zones[0].shape) : typeName(type)));
+      // What a Zone is, by its supertype and subtype (or its Markers'), when it says: "River" (a shape word as the supertype is left out).
+      for (const said of new Set(zones.map((z) => z.said).filter((x): x is string => !!x))) block.append(h('p', { class: 'kind-said' }, said));
+      if (info.name && type) this.mountMark(name, el, type, info.name);
     }
     const maps = this.opensOf(el);
     if (maps.length) block.append(this.waysIn(maps));
@@ -2164,7 +2426,9 @@ export class MapView implements ModeHost {
       const link = first ? board.linkCard?.(first.pin, el) : null;
       if (link) block.append(link);
     }
-    for (const z of zones) block.append(h('p', { class: 'pos' }, z.shape === 'line' ? `A line of ${plural(z.points.length, 'point')}` : `An area of ${plural(z.points.length, 'point')}`, z.source !== this.reading.id ? " on the ground's map" : ''));
+    if (!bare) for (const z of zones) block.append(h('p', { class: 'pos' }, z.shape === 'line' ? `A line of ${plural(z.points.length, 'point')}` : `A region of ${plural(z.points.length, 'point')}`, z.source !== this.reading.id ? " on the ground's map" : ''));
+    const note = !bare && zones.some((z) => z.source === this.reading.id) ? board?.zones?.cardNote() : null;
+    if (note) block.append(h('p', { class: 'note' }, note));
     if (info.hidden) block.append(h('p', { class: 'note' }, 'Marked hidden: its pin is drawn, its links are not.'));
     if (info.knownOf) block.append(h('p', { class: 'note' }, 'Known of: only its name is served to this reader, so it draws no links.'));
     // Its links on this map, from the lines that touch it.
@@ -2188,7 +2452,7 @@ export class MapView implements ModeHost {
         ul.append(h('li', {}, b));
       }
       block.append(ul);
-    } else if (this.scene?.complete && info.name && !this.hidden.has('line')) block.append(h('p', { class: 'note' }, 'No links to anything else on this map.'));
+    } else if (!bare && this.scene?.complete && info.name && !this.hidden.has('line')) block.append(h('p', { class: 'note' }, 'No links to anything else on this map.'));
     else if (this.hidden.has('line') && lines.length === 0 && s.counts.lines === 0) {
       /* nothing to say */
     }
@@ -2308,18 +2572,20 @@ export class MapView implements ModeHost {
       const first = s.byId.get(ids[0]) as PinItem | ZoneItem;
       const info = this.host.infoOf(el);
       const type = info.type ?? (first.kind === 'pin' ? first.elementType : 'zone');
-      const where = first.kind === 'pin' ? `${first.x}, ${first.y}${first.z ? `, height ${first.z}` : ''}` : first.shape === 'line' ? 'a line' : 'an area';
+      const where = first.kind === 'pin' ? `${first.x}, ${first.y}${first.z ? `, height ${first.z}` : ''}` : plural(first.points.length, 'point');
+      const said = first.kind === 'zone' ? shapeName(first.shape) : typeName(type);
       const at: [number, number] = first.kind === 'pin' ? [first.x, first.y] : [Infinity, Infinity];
-      return { el, name: this.called(info), type, where: this.unsaved ? null : where, unread: !info.name && !info.served && !complete, at };
+      return { el, name: (first.kind === 'zone' && first.name) || this.called(info), type, said, where: this.unsaved ? null : where, unread: !info.name && !info.served && !complete, at };
     });
     // Rows not read yet follow the read ones, by type then position, so the alphabet stays whole while it fills.
     rows.sort((a, b) => Number(a.unread) - Number(b.unread) || (a.unread ? byName(typeName(a.type), typeName(b.type)) || a.at[0] - b.at[0] || a.at[1] - b.at[1] : 0) || byName(a.name, b.name));
     // How the picture was made first, so it is in reach however many rows follow.
+    if (isPhone()) box.append(this.namesBtn);
     box.append(this.aboutBox, h('h2', {}, `${this.layoutWords ? 'On this layout' : 'On this map'} (${rows.length})`));
     const ul = h('ul', { class: 'rows list-rows' });
     for (const r of rows) {
       const b = button('', () => this.selectElement(r.el, true), { class: 'row' });
-      b.append(h('span', { class: 'row-name' }, r.name), h('span', { class: 'row-meta' }, r.where ? `${typeName(r.type)} · ${r.where}` : typeName(r.type)));
+      b.append(h('span', { class: 'row-name' }, r.name), h('span', { class: 'row-meta' }, r.where ? `${r.said} · ${r.where}` : r.said));
       ul.append(h('li', {}, b));
     }
     box.append(ul);

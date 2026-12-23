@@ -1,6 +1,8 @@
-// The pointer goes through one mode at a time. This version has one mode, look: a drag pans, a
-// press selects; on a board, a drag that starts on a Pin moves that Pin. The camera owns the wheel,
-// the pinch and two fingers in every mode; a mode owns only the single pointer's press and drag.
+// The pointer goes through one mode at a time. Look: a drag pans, a press selects; on a board, a drag
+// that starts on a Pin moves that Pin. Tool: the press and the drag are the tool's (a region being drawn,
+// an outline being changed), and nothing on the map is selected; a drag with the middle button, or with
+// Space held, still pans. The camera owns the wheel, the pinch and two fingers in every mode; a mode owns
+// only the single pointer's press and drag.
 export interface ModeHost {
   /** Pan the camera by screen pixels (a person's drag). */
   pan(dx: number, dy: number): void;
@@ -21,6 +23,22 @@ export interface ModeHost {
   dropPin?(id: string, cx: number, cy: number): void;
   /** The drag was cut (a second finger, a cancel): the Pin goes back and nothing is sent. */
   dragCancel?(id: string): void;
+  /** The tool in hand, in the tool mode. */
+  tool?: PointerTool | null;
+  /** Space is held: the main button pans too. */
+  spaceHeld?: boolean;
+}
+
+/** What takes the pointer in the tool mode. */
+export interface PointerTool {
+  /** The main button (or a finger) went down: whether the tool takes it; when not, a drag pans. */
+  down(e: PointerEvent): boolean;
+  move(e: PointerEvent): void;
+  up(e: PointerEvent): void;
+  /** Cut by a second finger: what this pointer began is let go. */
+  cancel(): void;
+  /** A press the tool did not take, that moved nothing. */
+  pressed(): void;
 }
 
 export interface Mode {
@@ -68,8 +86,40 @@ function lookMode(): Mode {
   };
 }
 
-export type ModeName = 'look';
+function toolMode(): Mode {
+  let start: { x: number; y: number; lx: number; ly: number; dragging: boolean; mine: boolean; main: boolean } | null = null;
+  return {
+    down(h, e) {
+      const main = e.button === 0 && !h.spaceHeld;
+      start = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, dragging: false, main, mine: main && !!h.tool?.down(e) };
+    },
+    move(h, e) {
+      if (!start) return;
+      if (start.mine) return h.tool?.move(e);
+      if (!start.dragging && Math.hypot(e.clientX - start.x, e.clientY - start.y) > SLOP) start.dragging = true;
+      if (!start.dragging) return;
+      h.pan(e.clientX - start.lx, e.clientY - start.ly);
+      start.lx = e.clientX;
+      start.ly = e.clientY;
+    },
+    up(h, e) {
+      const s = start;
+      start = null;
+      if (!s) return;
+      if (s.mine) h.tool?.up(e);
+      else if (s.dragging) h.gestureEnded();
+      else if (s.main) h.tool?.pressed();
+    },
+    cancel(h) {
+      const s = start;
+      start = null;
+      if (s?.mine) h.tool?.cancel();
+    },
+  };
+}
+
+export type ModeName = 'look' | 'tool';
 
 export function makeModes(): Record<ModeName, Mode> {
-  return { look: lookMode() };
+  return { look: lookMode(), tool: toolMode() };
 }

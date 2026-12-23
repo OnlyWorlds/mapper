@@ -139,6 +139,8 @@ label { font-weight: 600; font-size: 0.95rem; }
   .mapview.board .quiet-row { flex-wrap: nowrap; }
   .quiet-row .counts, .quiet-row .saves-line { flex: none; }
 }
+/* Where there is room, so the words of Undo and Redo are read whole beside the side card. */
+@media (min-width: 1360px) { .mapview.board .top { max-width: 61rem; } }
 .quiet-row .saves-line::before { content: '· '; }
 .quiet-row .saved { display: none; }
 .go-in-note { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 0.6rem; padding: 0.1rem 0.6rem; border-top: 1px solid var(--border); font-size: 0.85rem; }
@@ -502,3 +504,45 @@ a.back-to { color: var(--text); text-decoration: none; }
 @media (forced-colors: active) {
   .tools button.toggle[aria-pressed="true"], .seg button[aria-pressed="true"] { forced-color-adjust: none; background: ButtonFace; color: ButtonText; border-color: Highlight; box-shadow: inset 0 0 0 2px Highlight; }
 }
+
+/* Drawing and changing regions and lines. The Draw press opens two rows under itself. */
+.draw-menu { position: absolute; z-index: 7; min-width: 14rem; padding: 0.3rem; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 20px rgba(0, 0, 0, 0.16); }
+.draw-menu[hidden] { display: none; }
+.draw-row { display: flex; flex-direction: column; align-items: flex-start; width: 100%; padding: 0.35rem 0.6rem; border-color: transparent; background: none; text-align: left; }
+.draw-hint { color: var(--muted); font-size: 0.8rem; }
+@media (hover: hover) { .draw-row:hover { border-color: var(--border); background: var(--surface-2); } }
+/* Regions are drawn and changed at a computer: a phone's bar has no such press. */
+@media (max-width: 640px), (pointer: coarse) { .draw-press, .draw-menu { display: none; } }
+
+/* While a tool is in hand its one line takes the place of the bar's own presses and its quiet row. */
+.mapview.tooling .tools, .mapview.tooling .quiet-row, .mapview.tooling .go-in-note { display: none; }
+.mapview.tooling .surface-flat { cursor: crosshair; }
+.mapview.tooling .maplist, .mapview.tooling .board-list { display: none; }
+.tool-row { flex: none; border-top: 1px solid var(--border); padding: 0.3rem 0.6rem; }
+.tool-row[hidden] { display: none; }
+.tool-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.2rem 1rem; }
+.tool-line p { margin: 0; }
+.tool-words { flex: 1 1 14rem; }
+.tool-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+.tool-acts:empty { display: none; }
+.tool-acts button, .zone-acts button { min-height: 2rem; padding: 0.15rem 0.7rem; }
+.draw-press:disabled, .tool-acts button:disabled, .zone-form button:disabled, .zone-card button:disabled { opacity: 0.5; cursor: default; }
+
+/* Name, kind, colour and opacity: on the form after the last point, and on a region's card. */
+.zf { margin: 0.55rem 0; }
+.zf label, .zf-label { display: block; margin-bottom: 0.15rem; font-weight: 600; font-size: 0.85rem; }
+.zf input[type="text"] { width: 100%; padding: 0.35rem 0.55rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.zf input[type="range"] { width: 100%; margin: 0.2rem 0; accent-color: var(--accent); }
+.zf-said { color: var(--muted); font-weight: 400; }
+.swatches { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.swatch { position: relative; flex: none; width: 1.75rem; height: 1.75rem; min-height: 0; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--ink, transparent); overflow: hidden; }
+.swatch[aria-pressed="true"], .swatch.chosen { outline: 2px solid var(--text); outline-offset: 1px; }
+.swatch:focus-visible, .swatch:focus-within { outline: 2px solid var(--hover); outline-offset: 2px; }
+/* The kind's own colour is told from the eight by its round form, any colour by its wheel. */
+.swatch-own { border-radius: 50%; }
+.swatch-any:not(.chosen) { background: conic-gradient(#c93a34, #8f6f14, #4b7f2a, #1f7f7c, #3d6fd1, #8a58c4, #c03a83, #c93a34); }
+.swatch-any input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.zone-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; margin: 0.7rem 0 0.3rem; }
+.zone-ask p { margin: 0.4rem 0; }
+@media (max-width: 640px) { .maplist .names-toggle { margin: 0.2rem 0 0.4rem; } }
+.maplist .names-toggle[aria-pressed="true"] { background: var(--surface-2); border-color: var(--muted); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); }

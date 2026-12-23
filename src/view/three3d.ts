@@ -40,7 +40,7 @@ import type { View } from '../core/camera';
 import { focusOf } from '../core/focus';
 import { clipToNear, type Projector } from '../core/hit3d';
 import { drawn, ICON_AT, MARK_GAP, MARK_LINE, MARK_PX, NEAR_SCALE, OPEN_SCALE, RING_PX, SELECT_PX, type Drawn, type Lit } from '../core/look3d';
-import { toneLook } from '../core/tones';
+import { zoneInk } from '../core/zone-look';
 import type { Scene } from '../core/scene';
 import type { ItemKind, LineItem, PinItem, ZoneItem } from '../core/types';
 import { MAX_SIDE, type Picture } from './picture';
@@ -426,13 +426,13 @@ export class Surface3D implements Projector {
     box.userData.kind = 'frame';
     objects.push(box);
 
-    // Zones: their outlines on the ground's plane, each in its tone (`tones.ts`; a border's dash is the
-    // flat view's alone), else polygons in the zone colour and lines as roads.
+    // Zones: their outlines on the ground's plane, each in the colour it was given or its tone (a border's
+    // dash and an opacity are the flat view's alone), else polygons in the zone colour and lines as roads.
     const byColour = new Map<string, number[]>();
     for (const it of scene.items) {
       if (it.kind !== 'zone') continue;
       const z = it as ZoneItem;
-      const colour = z.tone ? toneLook(z.tone).colour : z.shape === 'polygon' ? theme.zone : theme.road;
+      const colour = zoneInk(z).colour ?? (z.shape === 'polygon' ? theme.zone : theme.road);
       let out = byColour.get(colour);
       if (!out) byColour.set(colour, (out = []));
       const n = z.points.length;

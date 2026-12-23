@@ -33,7 +33,8 @@ import { LostAnswer, WriteClient } from './net/write';
 import { Minter } from './work/mint';
 import { revokeAfter, revokeKeysWithoutToken, type Ending } from './work/ending';
 import { accountHeadWords, keyHeadWords, newMapWords, sketchesDroppedWords, BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, NO_PLACES_LINES, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, redoWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk, NO_MAPS_WRITER_LINE, noLayoutsWriterWords } from './core/board';
-import { Board, type CreateAttempt, type MapResult } from './work/board';
+import { withZoneDrafts } from './core/outline-part';
+import { Board, type CreateAttempt, type MapResult, type OpenDrawing } from './work/board';
 import { openHolds } from './net/holds';
 import { backButton, backWords, button, clear, h, isPhone, typeName } from './ui/dom';
 import { initial, worldCard, type WorldCardParts } from './ui/home';
@@ -106,8 +107,8 @@ interface WorldState {
 }
 
 /** A sign-out drops something: acts waiting for the PIN or to be sent, creates not yet confirmed, or sketches. */
-function dropsSomething(p: { forPin: number; queued: number; unsettled: number; sketches: number }): boolean {
-  return p.forPin > 0 || p.queued > 0 || p.unsettled > 0 || p.sketches > 0;
+function dropsSomething(p: { forPin: number; queued: number; unsettled: number; sketches: number; cut?: number; drawing?: OpenDrawing | null }): boolean {
+  return p.forPin > 0 || p.queued > 0 || p.unsettled > 0 || p.sketches > 0 || !!p.cut || !!p.drawing;
 }
 
 const HOME: Address = { world: null, type: null, element: null, map: null, at: null, measure: false };
@@ -189,8 +190,8 @@ export class App {
   /** Stops the watch on the key's end. */
   private expiry: (() => void) | null = null;
   /** What a sign-out would drop, summed over every board of the sign-in (a write in flight finishes on its own). */
-  private signOutDrops(): { inFlight: boolean; forPin: number; queued: number; unsettled: number; sketches: number } {
-    const sum = { inFlight: false, forPin: 0, queued: 0, unsettled: 0, sketches: 0 };
+  private signOutDrops(): { inFlight: boolean; forPin: number; queued: number; unsettled: number; sketches: number; cut: number; drawing: OpenDrawing | null } {
+    const sum = { inFlight: false, forPin: 0, queued: 0, unsettled: 0, sketches: 0, cut: 0, drawing: null as OpenDrawing | null };
     for (const b of this.boards) {
       const p = b.pending();
       sum.inFlight ||= p.inFlight;
@@ -198,6 +199,8 @@ export class App {
       sum.queued += p.queued;
       sum.unsettled += p.unsettled;
       sum.sketches += b.sketchCount();
+      sum.cut += p.cut ?? 0;
+      sum.drawing ??= p.drawing ?? null;
     }
     return sum;
   }
@@ -248,7 +251,7 @@ export class App {
       if (!this.leavesBoard(to)) return now();
       // Back or Forward to another world with something unconfirmed: asked first; Leave routes to
       // the address as it is then.
-      void this.askLeave().then((leave) => leave && now());
+      void this.askLeave(false, !this.leavesWorld(to)).then((leave) => leave && now());
     });
     // A write not yet answered: the page asks before it is left (the write itself is never stopped).
     window.addEventListener('beforeunload', (e) => {
@@ -266,7 +269,7 @@ export class App {
     const on = !!mv.root.classList.contains('board');
     const top = b.undoTop;
     return {
-      on, saving: [...b.busy], queued: b.unconfirmed, undo: top ? undoWords(top) : null, redo: b.redoTop ? redoWords(b.redoTop.name) : null, canUndo: b.canUndo, status: b.status, ask: b.ask?.text ?? null, askError: b.ask?.error ?? null, listOpen: mv.boardOpen,
+      on, saving: [...b.busy], queued: b.unconfirmed, undo: top ? undoWords(top) : null, redo: b.redoTop ? redoWords(b.redoTop.name, b.redoTop.act === 'zone' ? b.redoTop.zone : undefined) : null, canUndo: b.canUndo, status: b.status, ask: b.ask?.text ?? null, askError: b.ask?.error ?? null, listOpen: mv.boardOpen,
       sketches: b.sketchesOn(mv.reading.id), sketchCount: b.sketchCount(), made: b.madeLine?.words ?? null, linking: b.linkDrafts.size, unsettled: b.pending().unsettled,
     };
   }
@@ -292,11 +295,19 @@ export class App {
       void this.route();
     };
     if (!this.leavesBoard(next.world)) return now();
-    void this.askLeave().then((leave) => leave && now());
+    void this.askLeave(false, !this.leavesWorld(next.world)).then((leave) => leave && now());
   }
 
-  /** Going to this world (null: the home, which keeps the world's state) leaves a world whose board has anything unconfirmed. */
+  /**
+   * Going to this world (null: the home, which keeps the world's state) leaves a world whose board has anything
+   * unconfirmed. A drawing not yet saved is the open map's alone, so any way off that map leaves it.
+   */
   private leavesBoard(world: string | null): boolean {
+    const ws = this.world;
+    return this.leavesWorld(world) || !!ws?.board?.drawing;
+  }
+
+  private leavesWorld(world: string | null): boolean {
     const ws = this.world;
     return !!ws?.board?.holdsOnLeave && !!world && world !== ws.id;
   }
@@ -306,12 +317,15 @@ export class App {
    * Leave. Leave abandons what was not sent (the write on the wire finishes on its own). Without
    * anything unconfirmed it answers Leave at once. For Sign out (`signOut`) it says "if you sign out"
    * and its press reads Sign out; that press abandons nothing, since the sign-out's own drop says what
-   * was not saved, in its words.
+   * was not saved, in its words. `mapOnly`: the world stays, only the open map is left, and with it a
+   * drawing not yet saved; nothing else is asked about or abandoned.
    */
-  private askLeave(signOut = false): Promise<boolean> {
+  private askLeave(signOut = false, mapOnly = false): Promise<boolean> {
     const board = this.world?.board;
     // Sign out says what it drops across every board of the sign-in; Leave, what this world's board holds.
-    const what = signOut ? this.signOutDrops() : board ? { ...board.pending(), sketches: board.sketchCount() } : null;
+    const what = signOut ? this.signOutDrops()
+      : mapOnly ? (board?.drawing ? { inFlight: false, forPin: 0, queued: 0, unsettled: 0, sketches: 0, cut: 0, drawing: board.drawing } : null)
+        : board ? { ...board.pending(), sketches: board.sketchCount() } : null;
     if (!what || (signOut ? !dropsSomething(what) : !board?.holdsOnLeave)) return Promise.resolve(true);
     if (this.asking) return this.asking;
     this.asking = new Promise<boolean>((done) => {
@@ -321,8 +335,12 @@ export class App {
         d.remove();
         this.asking = null;
         if (leave) {
-          if (!signOut) board?.abandon();
-          this.leaveAnswered = true;
+          if (mapOnly) {
+            if (board) board.drawing = null;
+          } else {
+            if (!signOut) board?.abandon();
+            this.leaveAnswered = true;
+          }
         } else this.backToShown();
         done(leave);
       };
@@ -2437,6 +2455,12 @@ export class App {
         failed: (err, type) => failureWords(asFailure(err), `${typeName(type).toLowerCase()} elements`),
         rowOf: (id) => ws.store.get(id),
         pinsRead: () => steps[0].state === 'done',
+        store: ws.store,
+        zonesRead: () => steps[2].state === 'done',
+        readZone: async (id) => {
+          const zone = (await ws.api.get('zone', id, signal)) as unknown as Row;
+          return { zone, markers: await ws.api.all('marker', { zone: id }, undefined, undefined, signal) };
+        },
       });
       panel = p;
       p.attach(mv);
@@ -2536,7 +2560,7 @@ export class App {
           zonesComplete: steps[2].state === 'done',
         });
         // The Pins a board is saving are drawn where they will be, over what was read.
-        const slice = board ? withDrafts(read, ws.store, board.drafts, board.draftBodies) : read;
+        const slice = board ? withZoneDrafts(withDrafts(read, ws.store, board.drafts, board.draftBodies), board.zones.drafts) : read;
         const keeper = board ? (ws.rung === 'owner' ? 'owner' : 'co-builder') : null;
         const scene: Scene = build({ slice, reading, ground, rung: ws.rung, complete, pictureSize, versionOf: (id) => ws.store.version(id), keeper }, ws.graphs);
         openBoard(scene.frame.from);

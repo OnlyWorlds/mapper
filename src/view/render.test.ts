@@ -2,7 +2,7 @@
 // canvas context that records its calls (no browser here).
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Placed } from '../core/labels';
-import type { Scene } from '../core/scene';
+import { zoneItem, type Scene } from '../core/scene';
 import type { PinItem } from '../core/types';
 import { MAP_SIGN, PIN_R, Renderer, type Theme, type ViewPass } from './render';
 
@@ -87,5 +87,23 @@ describe('the flat surface draws every name under every Pin', () => {
     const lastText = calls.map((c) => c.startsWith('text ')).lastIndexOf(true);
     expect(calls.filter((c) => c === `arc ${PIN_R}`)).toHaveLength(2);
     expect(calls.indexOf(`arc ${PIN_R}`)).toBeGreaterThan(lastText);
+  });
+
+  it('a region whose points moved is drawn where they are now, also when their number is the same', () => {
+    const drawn: string[][] = [];
+    vi.stubGlobal('Path2D', class { at: string[] = []; constructor() { drawn.push(this.at); } moveTo(x: number, y: number) { this.at.push(`${x},${y}`); } lineTo(x: number, y: number) { this.at.push(`${x},${y}`); } closePath() {} });
+    const zone = (points: [number, number][]): Scene => {
+      const z = zoneItem({ zone: 'z', map: 'map', shape: 'polygon', points: points.map(([x, y]) => [x, y, 0]) }, [0, 0]);
+      return { ...scene([]), items: [z], byId: new Map([[z.id, z]]) };
+    };
+    const r = new Renderer(recording().canvas);
+    const made = (points: [number, number][]) => {
+      drawn.length = 0;
+      r.setScene(zone(points));
+      return drawn.filter((d) => d.length).map((d) => d.join(' '));
+    };
+    expect(made([[0, 0], [9, 0], [9, 9]])).toEqual(['0,0 9,0 9,9']);
+    expect(made([[0, 0], [9, 0], [9, 9]])).toEqual([]);
+    expect(made([[0, 0], [5, 0], [9, 9]])).toEqual(['0,0 5,0 9,9']);
   });
 });
