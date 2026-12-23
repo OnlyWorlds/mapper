@@ -538,7 +538,7 @@ a.back-to { color: var(--text); text-decoration: none; }
 .zf { margin: 0.55rem 0; }
 .zf label, .zf-label { display: block; margin-bottom: 0.15rem; font-weight: 600; font-size: 0.85rem; }
 .zf input[type="text"] { width: 100%; padding: 0.35rem 0.55rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
-.zf input[type="range"] { width: 100%; margin: 0.2rem 0; accent-color: var(--accent); }
+.zf input[type="range"] { width: 100%; margin: 0.2rem 0; accent-color: var(--muted); }
 .zf-said { color: var(--muted); font-weight: 400; }
 .swatches { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .swatch { position: relative; flex: none; width: 1.75rem; height: 1.75rem; min-height: 0; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--ink, transparent); overflow: hidden; }
@@ -559,12 +559,16 @@ a.back-to { color: var(--text); text-decoration: none; }
 
 /* The bar's three kinds of press, told apart: Draw opens rows, Elements and List open a panel, and the two
    switches change what is drawn, each with its own on and off. A gap between the groups. */
-.draw-press::after { content: '\25BE'; margin-left: 0.35rem; color: var(--muted); font-size: 0.85em; }
+/* Draw is the one filled press of the page; it rests like the others while a tool is in hand. */
+.mapview:not(.tooling) .draw-press { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+@media (hover: hover) { .mapview:not(.tooling) .draw-press:hover { border-color: var(--text); } }
+.draw-press::after { content: '\25BE'; margin-left: 0.35rem; font-size: 0.85em; }
 .switch { position: relative; padding-left: 2.6rem; background: none; border-color: transparent; }
 .switch::before { content: ''; position: absolute; left: 0.45rem; top: 50%; width: 1.7rem; height: 1rem; margin-top: -0.5rem; border: 1px solid var(--muted); border-radius: 0.5rem; background: var(--surface-2); }
 .switch::after { content: ''; position: absolute; left: calc(0.45rem + 3px); top: 50%; width: calc(1rem - 6px); height: calc(1rem - 6px); margin-top: calc(-0.5rem + 3px); border-radius: 50%; background: var(--muted); }
-.switch[aria-pressed="true"]::before { background: var(--accent); border-color: var(--accent); }
-.switch[aria-pressed="true"]::after { left: calc(1.15rem + 3px); background: var(--on-accent); }
+/* On: filled with the grey of its own rim. The knob's side says the rest. */
+.switch[aria-pressed="true"]::before { background: var(--muted); }
+.switch[aria-pressed="true"]::after { left: calc(1.15rem + 3px); background: var(--surface); }
 @media (forced-colors: active) {
   .switch::before, .switch::after { forced-color-adjust: none; border-color: ButtonText; }
   .switch::after { background: ButtonText; }
