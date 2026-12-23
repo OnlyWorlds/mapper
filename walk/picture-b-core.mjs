@@ -2,9 +2,10 @@
 // (walk/picture-b-core.page.ts, built here into .scratch) is served with the host's own headers, so under
 // the page's own policy, and drives the store, the picture made ready and the save against the played
 // server. No request leaves the machine.
-//   node walk/picture-b-core.mjs [chromium|webkit]   (both when none is named)
+// Firefox is asked one thing: that a picture it would hand back as noise is refused.
+//   node walk/picture-b-core.mjs [chromium|webkit|firefox]   (all three when none is named)
 // MAPPER_PORT another port. SHOW=1 prints every check. Exits 1 on any failed check.
-import { chromium, webkit } from '@playwright/test';
+import { chromium, firefox, webkit } from '@playwright/test';
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { build } from 'vite';
@@ -144,6 +145,8 @@ async function walk(which, site) {
     check('a picture 9000 wide comes out 8192 wide, its form kept', wide.join() === '8192,410,8192,410,true', wide.join());
     const gif = await ready(Buffer.from('GIF89a\x01\x00\x01\x00\x00\x00\x00;', 'latin1'));
     const broken = await ready(plain.subarray(0, 40));
+    const vast = await ready(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0x4e, 0x20, 0, 0, 0x4e, 0x20]), Buffer.alloc(9)]));
+    check('a small file that says it is 20,000 by 20,000 is refused by its header', vast.refused === 'large' && /100 million/.test(vast.words), JSON.stringify(vast));
     check('a file of another kind, and a damaged one, are refused in words', gif.refused === 'type' && /PNG, JPEG, WebP or AVIF/.test(gif.words) && broken.refused === 'unreadable', `${gif.words} / ${broken.words}`);
 
     // ---- the store
@@ -191,11 +194,15 @@ async function walk(which, site) {
       const second = await core.store.put(core.renameMap(a, 'Mine'));
       const now = (await core.store.read(id)).value.draft.name;
       const after = await core.store.put(core.renameMap(a, 'Mine, read again'));
-      await core.store.delete(id);
+      await other.read(id);
+      await other.put(core.renameMap(b, 'Theirs again'));
+      const kept = [await core.store.delete(id), await core.store.delete(id, true)].map((x) => x.why);
+      await core.store.list();
+      kept.push((await core.store.delete(id, true)).why, (await core.store.delete(id)).ok);
       const gone = await other.put(b);
-      return { first: first.ok, second: second.why, now, after: after.ok, gone: gone.why, left: (await core.store.list()).value.length, none: (await core.store.read(id)).value };
+      return { first: first.ok, second: second.why, now, after: after.ok, kept: kept.join(), gone: gone.why, left: (await core.store.list()).value.length, none: (await core.store.read(id)).value };
     }, made.kept.id);
-    check('a tab that is behind another never writes over it, nor brings back a map deleted there', tabs.first && tabs.second === 'elsewhere' && tabs.now === 'Theirs' && tabs.after && tabs.gone === 'elsewhere' && tabs.left === 0 && tabs.none === null, JSON.stringify(tabs));
+    check('a tab that is behind another never writes over it, nor deletes what it has not seen, nor brings back a map deleted there', tabs.kept === 'elsewhere,elsewhere,elsewhere,true' && tabs.first && tabs.second === 'elsewhere' && tabs.now === 'Theirs' && tabs.after && tabs.gone === 'elsewhere' && tabs.left === 0 && tabs.none === null, JSON.stringify(tabs));
     if (which === 'chromium') {
       // In a visit of its own: the engine remembers for a while how much room it last found.
       const small = await browser.newContext();
@@ -305,6 +312,17 @@ async function walk(which, site) {
       }
       check(`the save cut at each of its ${cutAt.length} calls (${how === 'lose' ? 'the answer lost' : 'the call lost'}), the page reloaded and pressed again, ends in one map with every row once`, bad.length === 0 && ['/media/ticket', '/v1/upload', '/bulk/', '/map/', '/pin/', '/marker/'].every((p) => cutAt.some((c) => c.includes(p.replace(/\/$/, '')))) && cutAt.filter((c) => c.includes('/bulk')).length === 2, bad.join(' | ') || cutAt.join(', '));
     }
+    // ---- the map deleted by somebody between two presses
+    fresh();
+    keel.fault({ on: (r) => r.path === '/bulk/', then: 'lose' });
+    const cutOff = await press(null);
+    keel.deleteDirect(W, 'map', cutOff.id);
+    await page.reload();
+    await page.waitForFunction(() => !!window.core);
+    const back2 = await press(cutOff.id);
+    const lost = back2.ok ? wrong(back2) : back2.words;
+    check('the map deleted between two presses comes back with everything on it', !cutOff.ok && !lost, lost);
+
     check('no error on the page, the page’s own policy included', errors.length === 0, errors.slice(0, 3).join(' | '));
   } finally {
     await browser.close();
@@ -312,13 +330,38 @@ async function walk(which, site) {
   }
 }
 
+/** A Firefox that resists fingerprinting hands a page noise for the pixels it drew: said, and never kept as a map. */
+async function colours(site) {
+  for (const resists of [false, true]) {
+    const browser = await firefox.launch({ firefoxUserPrefs: { 'privacy.resistFingerprinting': resists } });
+    try {
+      const page = await (await browser.newContext()).newPage();
+      await page.goto(`${site.url}/`);
+      await page.waitForFunction(() => !!window.core);
+      const said = await page.evaluate(async () => {
+        const c = window.canvas(300, 200);
+        c.getContext('2d').fillRect(0, 0, 300, 200);
+        const drawn = await window.picture(c, 'image/png');
+        return window.core.readyPicture(drawn).then((r) => `${r.width} × ${r.height}`, (e) => `${e.why}: ${e.message}`);
+      });
+      checks++;
+      const ok = resists ? /^colours: .*protection against fingerprinting/.test(said) : said === '300 × 200';
+      const label = resists ? 'firefox, resisting fingerprinting: the picture is refused, the reason said' : 'firefox as it comes: the picture is made ready';
+      if (process.env.SHOW || !ok) console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${label}: ${said}`);
+      if (!ok) fails.push(label);
+    } finally {
+      await browser.close();
+    }
+  }
+}
+
 const site = await serve(OUT, PORT);
 const watchdog = setTimeout(() => {
-  console.error('picture-b-core: watchdog, 220 s');
+  console.error('picture-b-core: watchdog, 420 s');
   process.exit(2);
-}, 220_000);
+}, 420_000);
 try {
-  for (const which of process.argv[2] ? [process.argv[2]] : ['chromium', 'webkit']) await walk(which, site);
+  for (const which of process.argv[2] ? [process.argv[2]] : ['chromium', 'webkit', 'firefox']) await (which === 'firefox' ? colours(site) : walk(which, site));
 } catch (e) {
   fails.push(`the walk ran to its end: ${String(e?.stack ?? e).slice(0, 600)}`);
 } finally {

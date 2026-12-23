@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { encodeUnder, fitSide, NOT_A_PICTURE_LINE, pictureKind, readyPicture, tries, type Encode } from './ready-picture';
+import { encodeUnder, fitSide, KNOWN, NOT_A_PICTURE_LINE, PICTURE_PIXELS, pictureKind, pictureSize, readyPicture, sameColours, TOO_LARGE_LINE, tries, type Encode } from './ready-picture';
 
 const bytes = (...b: (number | string)[]) => new Uint8Array(b.flatMap((x) => (typeof x === 'string' ? [...x].map((c) => c.charCodeAt(0)) : [x])));
 
@@ -16,6 +16,42 @@ describe('what a file is, by its bytes', () => {
       await expect(readyPicture(new Blob([b], { type: 'image/png' }))).rejects.toMatchObject({ why: 'type', message: NOT_A_PICTURE_LINE });
     }
   });
+});
+
+describe('its size as the file says it, before it is unfolded', () => {
+  const u32 = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  const u16 = (n: number) => [n >> 8, n & 255];
+  const PNG = (w: number, h: number) => bytes(0x89, 'PNG', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 'IHDR', ...u32(w), ...u32(h), 8, 2, 0, 0, 0);
+  const sof = (m: number, w: number, h: number) => [0xff, m, 0, 11, 8, ...u16(h), ...u16(w), 1, 1, 0x11, 0];
+  it('is read from each kind’s header', () => {
+    expect(pictureSize(PNG(30000, 20000), 'png')).toEqual({ w: 30000, h: 20000 });
+    expect(pictureSize(bytes('RIFF', 0, 0, 0, 0, 'WEBPVP8X', 10, 0, 0, 0, 0, 0, 0, 0, 0x2f, 0x75, 0, 0x1f, 0x4e, 0), 'webp')).toEqual({ w: 30000, h: 20000 });
+    expect(pictureSize(bytes('RIFF', 0, 0, 0, 0, 'WEBPVP8 ', 0, 0, 0, 0, 0, 0, 0, 0x9d, 1, 0x2a, 0x40, 1, 0xf0, 0), 'webp')).toEqual({ w: 320, h: 240 });
+    const l = 319 | (239 << 14);
+    expect(pictureSize(bytes('RIFF', 0, 0, 0, 0, 'WEBPVP8L', 0, 0, 0, 0, 0x2f, l & 255, (l >> 8) & 255, (l >> 16) & 255, l >>> 24, 0, 0, 0, 0, 0), 'webp')).toEqual({ w: 320, h: 240 });
+    // The camera's own small picture lies inside its block, and is passed over.
+    const inside = sof(0xc0, 160, 120);
+    expect(pictureSize(bytes(0xff, 0xd8, 0xff, 0xe1, ...u16(2 + inside.length), ...inside, 0xff, 0xc4, 0, 3, 0, ...sof(0xc2, 4000, 3000)), 'jpeg')).toEqual({ w: 4000, h: 3000 });
+    const ispe = (w: number, h: number) => [0, 0, 0, 20, 'ispe', 0, 0, 0, 0, ...u32(w), ...u32(h)];
+    expect(pictureSize(bytes(0, 0, 0, 28, 'ftypavif', 'iiis', ...ispe(512, 512), ...ispe(9000, 7000)), 'avif')).toEqual({ w: 9000, h: 7000 });
+    for (const k of ['png', 'webp', 'jpeg', 'avif'] as const) expect(pictureSize(bytes(1, 2, 3), k)).toBeNull();
+  });
+  it('past 100 megapixels it is refused with nothing decoded, and at 100 it goes on', async () => {
+    await expect(readyPicture(new Blob([PNG(10000, PICTURE_PIXELS / 10000 + 1)]))).rejects.toMatchObject({ why: 'large', message: TOO_LARGE_LINE });
+    // Here there is no canvas and no decoder at all: anything else is the decoder's word.
+    await expect(readyPicture(new Blob([PNG(10000, PICTURE_PIXELS / 10000)]))).rejects.not.toMatchObject({ why: 'large' });
+  });
+});
+
+it('a browser that hands back other colours than were drawn is found out; one that shifts them by a step is not', () => {
+  const px = (f: (v: number, i: number) => number) => () => Array.from({ length: 1024 }, (_, i) => (i % 4 === 3 ? 255 : f(KNOWN[i % 4], i)));
+  expect(sameColours(px((v) => v))).toBe(true);
+  expect(sameColours(px((v, i) => v + (i % 3) - 1))).toBe(true);
+  expect(sameColours(px((_v, i) => (i * 97) % 256))).toBe(false);
+  // One pixel is enough.
+  expect(sameColours(px((v, i) => (i === 500 ? 255 : v)))).toBe(false);
+  expect(sameColours(() => null)).toBe(true);
+  expect(sameColours(() => { throw new Error('no'); })).toBe(true);
 });
 
 describe('its size', () => {
@@ -49,6 +85,12 @@ describe('encoding', () => {
     const encode: Encode = async (_t, type) => (asked.push(type), blob(10, type === 'image/webp' ? 'image/png' : type));
     expect((await encodeUnder(encode, 100, 100))!.blob.type).toBe('image/jpeg');
     expect(asked).toEqual(['image/webp', 'image/jpeg']);
+  });
+  it('a size the engine makes nothing at is left at once, and the next starts at the best quality', async () => {
+    const asked: string[] = [];
+    const encode: Encode = async (t, type) => (asked.push(`${t.w}@${t.quality}`), t.w > 700 ? null : blob(Math.round(t.w * t.quality), type));
+    expect(await encodeUnder(encode, 1000, 500)).toMatchObject({ w: 640, h: 320 });
+    expect(asked).toEqual(['1000@0.9', '800@0.9', '640@0.9']);
   });
   it('none under the limit, or none made: null', async () => {
     expect(await encodeUnder(async (_t, type) => blob(100, type), 1000, 1000, 100)).toBeNull();
