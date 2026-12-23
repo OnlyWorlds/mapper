@@ -35,7 +35,21 @@ export function readMapSeconds(fn: ((e: PointerEvent, ended: boolean) => void) |
   ofMap = fn;
 }
 
+/**
+ * A key held down presses once. The question its press brought takes the focus, and the key's repeat would
+ * answer it: so a repeat of Enter or Space presses nothing, whatever it is on. Held in a field, Space still types.
+ */
+function guardHeldKeys(): void {
+  window.addEventListener('keydown', (e) => {
+    if (!e.repeat || (e.key !== 'Enter' && e.key !== ' ')) return;
+    const on = e.target instanceof Element ? e.target.closest('button, a, summary, input, select') : null;
+    const types = on instanceof HTMLInputElement && !['button', 'checkbox', 'radio', 'submit', 'color', 'file'].includes(on.type);
+    if (on && !(types && e.key === ' ')) e.preventDefault();
+  }, true);
+}
+
 export function guardSecondHalves(): void {
+  guardHeldKeys();
   const guard = new SecondHalf();
   /** A pointer went down astray: all that comes of that press is let go, however long it was held. */
   let astray = false;
