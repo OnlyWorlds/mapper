@@ -340,4 +340,30 @@ describe('the address writer', () => {
     w.push({ ...w.current(), map: M2, at: null });
     expect(h.url).toBe(`?world=${W}&map=${M2}`);
   });
+
+  it('a map on this computer and the page one starts on have addresses of their own', () => {
+    const at = (s: string) => parseAddress(s);
+    expect(at(`?draft=${M1}&save=1&sort=maps`)).toMatchObject({ world: null, draft: M1, save: true, sort: null });
+    expect(formatAddress(at(`?draft=${M1}&save=1`))).toBe(`?draft=${M1}&save=1`);
+    expect(at(`?world=${W}&draft=${M1}`).draft).toBeUndefined();
+    expect(at('?new=picture')).toMatchObject({ world: null, fresh: 'picture', location: null, parent: null });
+    const fresh = `?world=${W}&new=picture&location=${M2}&in=${M1}`;
+    expect(at(fresh)).toMatchObject({ fresh: 'picture', location: M2, parent: M1 });
+    expect(formatAddress(at(fresh))).toBe(fresh);
+    expect(at(`?world=${W}&map=${M1}&new=picture`).fresh).toBeUndefined();
+  });
+
+  it('an entry becomes another address in its place, and writes no camera while its map is on this computer', () => {
+    const { h, w } = setup(`?world=${W}`);
+    w.push({ ...w.current(), fresh: 'picture' }, null);
+    const n = h.entries.length;
+    w.become({ ...parseAddress(''), draft: M1 });
+    expect([h.url, h.entries.length, w.depth(), w.shownMap()]).toEqual([`?draft=${M1}`, n, 1, null]);
+    w.gestureEnded(M1, { x: 1, y: 2, span: 3 });
+    expect(h.url).toBe(`?draft=${M1}`);
+    w.become({ ...parseAddress(''), world: W, map: M1 });
+    expect([h.url, h.entries.length, w.depth(), w.shownMap(), fromAddress(w.state())?.world]).toEqual([`?world=${W}&map=${M1}`, n, 1, M1, W]);
+    w.gestureEnded(M1, { x: 1, y: 2, span: 3 });
+    expect(h.url).toBe(`?world=${W}&map=${M1}&at=1,2,3`);
+  });
 });

@@ -110,6 +110,11 @@ describe('the round trip', () => {
     expect(store.map.size).toBe(0);
   });
 
+  it('hands back the address of a map on this computer, with its Save panel', () => {
+    for (const good of [`/?draft=${M}`, `/?draft=${M}&save=1`]) expect(resumeOf(good)).toBe(good);
+    for (const bad of [`/?draft=${M}&save=2`, `/?draft=x`, `/?world=${W}&draft=${M}`, `/?draft=${M}&save=1&to=//evil.example`]) expect(resumeOf(bad)).toBeNull();
+  });
+
   it('hands back only the mapper’s own addresses', () => {
     for (const good of ['/', `/?world=${W}`, `/?world=${W}&map=${M}`]) expect(resumeOf(good)).toBe(good);
     for (const bad of [`?world=${W}`, `/?world=${W}&element=${M}`, `/?map=${M}`, 'https://evil.example/', '//evil.example/', `/?world=${W}&map=x`, 'javascript:alert(1)', 42, null]) expect(resumeOf(bad)).toBeNull();
