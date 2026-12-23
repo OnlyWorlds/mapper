@@ -502,6 +502,96 @@ function hurt(s: S, event: string, ben: Row[]): string {
 const rows: string[] = [];
 let left = 0;
 let unguarded = 0;
+describe('points numbered as other tools number them, one answer lost and nobody about', () => {
+  // 0, 1, 2, 3 is how Atlas numbers a new region: a point put between two of them numbers those after it afresh.
+  const NUMBERS: Record<string, number[]> = { '0, 1, 2, 3': [0, 1, 2, 3], 'hundreds': [0, 100, 200, 300], 'all 0': [0, 0, 0, 0] };
+  const at = (o: Outline, n: number) => o.points[n].id;
+  const added = (o: Outline, edge = 0) => {
+    const [p, q] = [o.points[edge], o.points[(edge + 1) % o.points.length]];
+    let n = o.points.length;
+    return insertPoint(o, { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 + 5 }, FRAME, () => id(300 + n++)).outline;
+  };
+  const EDITS: Record<string, (o: Outline) => Outline> = {
+    'a point put in': (o) => added(o),
+    'one put in, the third taken out': (o) => removePoint(added(o), at(o, 2)),
+    'one put in, the last taken out': (o) => removePoint(added(o), at(o, 3)),
+    'one put in, the next moved': (o) => movePoint(added(o), at(o, 1), { x: 340, y: 60 }, FRAME, null),
+    'two put in, one taken out': (o) => removePoint(added(added(o)), at(o, 2)),
+    'the first taken out': (o) => removePoint(o, at(o, 0)),
+  };
+  const begin = (numbers: number[]) => {
+    const s = setup();
+    SQUARE.forEach((m, i) => {
+      s.keel.patchDirect(W, 'marker', m.id, { order: numbers[i] });
+      s.store.put('marker', [s.keel.row(W, 'marker', m.id)!]);
+    });
+    return s;
+  };
+  it.each(Object.keys(NUMBERS))('%s: the outline is saved, nobody is blamed, and Undo and Redo bring back each side of it', async (named) => {
+    const bad: string[] = [];
+    let cells = 0;
+    for (const [what, edit] of Object.entries(EDITS)) for (const turn of ['done', 'undone', 'done again'] as const) for (const how of ['lose', 'drop', 'late'] as const) {
+      for (let i = 0; ; i++) {
+        const s = begin(NUMBERS[named]);
+        const was = s.there();
+        const o = s.here();
+        const next = edit(o);
+        const to = next.points.map((p) => [p.x, p.y]);
+        const go = () => void s.board.zones.outline(o, next);
+        if (turn !== 'done') { go(); await s.idle(); }
+        if (turn === 'done again') await s.undo();
+        s.keel.log.length = 0;
+        let hit = false;
+        s.keel.fault({ on: (r) => s.keel.log.length - 1 === i && (r.m !== 'GET' || how === 'drop') && (hit = true), then: how });
+        if (turn === 'done') { go(); await s.idle(); } else await (turn === 'undone' ? s.undo() : s.redo());
+        for (let k = 0; k < 4 && s.board.statusRetry; k++) { s.board.retry(); await s.idle(); }
+        const calls = s.keel.log.length;
+        s.keel.clearFaults();
+        s.keel.land();
+        if (i >= calls) break;
+        if (!hit) continue;
+        cells++;
+        const where = `${what}, ${turn}, ${how} ${i}`;
+        const [now, other] = turn === 'undone' ? [was, to] : [to, was];
+        if (s.board.status) bad.push(`${where}: ${s.board.status}`);
+        if (JSON.stringify(s.there()) !== JSON.stringify(now)) bad.push(`${where}: the world has ${JSON.stringify(s.there())}`);
+        await (turn === 'undone' ? s.redo() : s.undo());
+        if (JSON.stringify(s.there()) !== JSON.stringify(other)) bad.push(`${where}, then the other way: ${JSON.stringify(s.there())}`);
+      }
+    }
+    expect(bad).toEqual([]);
+    expect(cells).toBeGreaterThan(100);
+  }, 60_000);
+});
+
+describe('an outline changed and then not saved', () => {
+  const moved = (s: S) => movePoint(s.here(), id(20), { x: 60, y: 60 }, FRAME, null);
+  const ends = () => { const got: [ZoneEnd, boolean][] = []; return { got, on: (e: ZoneEnd, whole: boolean) => void got.push([e, whole]) }; };
+  it('is handed back whole when the key is refused, or the save is given up at the PIN', async () => {
+    const s = setup();
+    const e = ends();
+    s.keel.fault({ on: (r) => r.m === 'PATCH', then: () => fails(403, 'forbidden') });
+    s.board.zones.outline(s.here(), moved(s), e.on);
+    await s.idle();
+    expect(e.got).toEqual([['not', true]]);
+  });
+  it('is not handed back where somebody changed it, or where part of it is in the world', async () => {
+    const s = setup();
+    const e = ends();
+    s.keel.patchDirect(W, 'marker', id(21), { x: 900 });
+    s.board.zones.outline(s.here(), moved(s), e.on);
+    await s.idle();
+    expect(e.got).toEqual([['not', false]]);
+    const t = setup();
+    const f = ends();
+    let n = 0;
+    t.keel.fault({ on: (r) => r.m === 'PATCH' && ++n === 2, then: () => fails(403, 'forbidden') });
+    t.board.zones.outline(t.here(), movePoint(moved(t), id(21), { x: 340, y: 60 }, FRAME, null), f.on);
+    await t.idle();
+    expect(f.got).toEqual([['not', false]]);
+  });
+});
+
 describe('each call of each act cut, and something happening before the next step', () => {
   it.each(ACTS)('%s: never said saved while it is not, never at somebody’s cost, and Undo can be passed', async (act) => {
     const bad: string[] = [];

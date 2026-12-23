@@ -835,6 +835,44 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     check('what could be finished, three points of a region or two of a line, is asked about before Back, the path, the way back, a reload, Escape and Discard', missed.length === 0, missed.join(' | '));
   });
 
+  // handed. An outline changed and then refused, or given up at the PIN, comes back into the hand with every change.
+  await part('handed', async () => {
+    const words = (page) => page.evaluate(() => document.querySelector('.board-status')?.innerText ?? null);
+    const error = (status, code, param = null) => ({ status, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' }, body: JSON.stringify({ error: { type: 'invalid_request', code, message: 'x', param } }) });
+    for (const how of ['not now at the PIN', 'the key refused']) {
+      const { keel, ctx, page, errors } = await session(OWNER, LAPTOP);
+      await openMap(page, ISLE, 'The Low Isles');
+      await openCard(page, 440, 550);
+      await page.click('.zone-reshape');
+      await dragMap(page, [430, 540], [380, 500]);
+      const changed = (await tool(page)).points;
+      const before = world(keel, FEN);
+      let first = true;
+      keel.fault({ on: (r) => r.m === 'PATCH' && first && !(first = false), then: () => (how === 'the key refused' ? error(403, 'forbidden') : error(401, 'invalid_credentials', 'API-Pin')) });
+      await page.click('.tool-done');
+      if (how !== 'the key refused') {
+        await page.locator('.board-bar .pin-cancel').waitFor({ state: 'visible', timeout: 10_000 });
+        await page.click('.board-bar .pin-cancel');
+      }
+      const back = await until(page, () => window.__mapper.tool?.k === 'shaping');
+      const now = back ? (await tool(page)).points : null;
+      check(`an outline changed and not saved (${how}) comes back with every change, and nothing of it is in the world`, back && JSON.stringify(now) === JSON.stringify(changed) && JSON.stringify(world(keel, FEN)) === JSON.stringify(before), JSON.stringify([back, now, await words(page)]));
+      await sleep(600);
+      await page.click('.tool-done');
+      if (how !== 'the key refused') {
+        const asks = await until(page, () => window.__mapper.board?.ask);
+        await page.click('.board-bar .pin-cancel');
+        const still = await until(page, () => window.__mapper.tool?.k === 'shaping');
+        check(`and Done asks for it again, and a second "not now" keeps them too`, asks && still && JSON.stringify((await tool(page)).points) === JSON.stringify(changed) && errors.length === 0, JSON.stringify([asks, still, errors]));
+      } else {
+        const saved = await until(page, () => window.__mapper.tool === null && !window.__mapper.board?.queued);
+        await sleep(200);
+        check(`and Done again saves it (${how})`, saved && near([world(keel, FEN)[0]], [[380, 500]]) && errors.length === 0, JSON.stringify([world(keel, FEN), await words(page), errors]));
+      }
+      await ctx.close();
+    }
+  });
+
   // kept. Changes to an outline are asked about before they are dropped, what was refused after its form was closed comes back, and a field not left is not lost.
   await part('kept', async () => {
     const asked = (page) => page.evaluate(() => [...document.querySelectorAll('.discard-ask')].find((e) => e.checkVisibility())?.querySelector('p').textContent ?? null);

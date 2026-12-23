@@ -116,7 +116,10 @@ interface Job {
   opening: number;
   draft: ZoneDraft;
   act: Act;
-  onEnd?: (end: ZoneEnd) => void;
+  /** How it ended; `whole`: refused with nothing of it in the world and nobody else's change met, so it can be handed back as it was. */
+  onEnd?: (end: ZoneEnd, whole: boolean) => void;
+  /** It met somebody else's change, or a row it can never be done on. */
+  met: boolean;
 }
 
 /** Someone else's change met half way. */
@@ -220,10 +223,10 @@ export class ZoneActs {
   }
 
   /** An outline changed: from the state the change began at to the state it ended at. */
-  outline(before: Outline, after: Outline): boolean {
+  outline(before: Outline, after: Outline, onEnd?: (end: ZoneEnd, whole: boolean) => void): boolean {
     const d = difference(before, after);
     if (isEmpty(d)) return false;
-    return this.start({ id: before.zone, map: before.map, name: this.nameOf(before.zone, after.shape), shape: after.shape, what: 'outline', notDone: 'saved', check: 'outline', before, d });
+    return this.start({ id: before.zone, map: before.map, name: this.nameOf(before.zone, after.shape), shape: after.shape, what: 'outline', notDone: 'saved', check: 'outline', before, d, onEnd });
   }
 
   /** The Zone's own fields, one at a time: its name, its kind, its colour or its opacity. */
@@ -275,7 +278,7 @@ export class ZoneActs {
     const makes = !o.d.patch.length && !o.d.remove.length;
     const j: Job = {
       ...o, sends, done: [], before: o.before ?? null, checked: false, stale: false, deletes: o.d.remove.some((r) => r.type === 'marker') && makesNothing(o.d), seqs: new Map(), keys: new Map(), doubt: false, tries: 0,
-      unheard: new Set(), waited: false, stops: 0, rows: null, tombs: new Map(), links: o.links ?? null, cut: 0,
+      unheard: new Set(), waited: false, stops: 0, rows: null, tombs: new Map(), links: o.links ?? null, cut: 0, met: false,
       batches: makes ? batchesOf(o.d.create.map(({ type, ...element }) => ({ type: type as string, element: element as SaveItem['element'] }))) : null, batch: 0,
       entry: o.entry ?? { act: 'zone', pin: o.id, name: o.name || NO_NAME, zone: { what: o.what, map: o.map, shape: o.shape, d: o.d } },
       to: o.to ?? 'undo', from: o.from ?? null, opening: host.opening(), draft: { zone: o.id, map: o.map, d: o.d }, act: null as unknown as Act,
@@ -283,7 +286,7 @@ export class ZoneActs {
     j.act = {
       pin: o.id, name: o.name, notDone: o.notDone, run: () => this.run(j), drop: () => this.close(j, 'not'),
       more: () => j.done.length < j.sends.length,
-      waits: () => j.onEnd?.('waits'),
+      waits: () => j.onEnd?.('waits', false),
       mayBeIn: () => j.done.length > 0 || j.doubt || j.unheard.size > 0,
     };
     this.jobs.push(j);
@@ -300,7 +303,7 @@ export class ZoneActs {
     // What was written before it was dropped can still be taken back.
     if (end === 'not') this.keepPart(j);
     this.host.changed();
-    j.onEnd?.(end);
+    j.onEnd?.(end, end === 'not' && !j.met && !j.act.mayBeIn!());
   }
 
   private keepPart(j: Job): void {
@@ -368,6 +371,7 @@ export class ZoneActs {
     const { host } = this;
     const part = () => partWords(j.sends, j.done, j.from === 'undo');
     if (e instanceof Moved) {
+      j.met = true;
       const seq = j.seqs.get(j.id);
       const now = await this.readAgain(j);
       const gone = now === 'gone';
@@ -388,7 +392,7 @@ export class ZoneActs {
     j.waited = true;
     j.stops++;
     if (e instanceof Stop) {
-      j.stale = true;
+      j.stale = j.met = true;
       if (j.done.length) await this.readAgain(j);
       host.say(partlyWords(e.message, part()));
       return this.close(j, 'not');
@@ -401,7 +405,7 @@ export class ZoneActs {
       host.say(allIn ? words : partlyWords(words, part()), true);
       host.wait(j.act);
       host.changed();
-      return j.onEnd?.('waits');
+      return j.onEnd?.('waits', false);
     }
     const mapGone = isApi(e, 400, 'invalid_link') && e.param === 'map';
     const words = mapGone ? zoneMapGoneWords(j.name, j.notDone) : host.trouble(e, j.name, j.notDone);
@@ -528,7 +532,7 @@ export class ZoneActs {
     const { store } = this.host.world;
     const no = (words: string) => {
       this.host.say(words);
-      j.stale = true;
+      j.stale = j.met = true;
       this.close(j, 'not');
       return false;
     };
@@ -857,7 +861,11 @@ export class ZoneActs {
     const { zone, markers } = await this.read(j, !own);
     if (!zone && j.sends.some((w) => w.op === 'delete' && w.id === j.id)) return true;
     const now = new Map([...(zone ? [zone] : []), ...markers].map((r) => [r.id, r]));
-    const made = new Map(j.d.create.map((r) => [r.id, r]));
+    // One act may number a point and take it out, or make a row and then number it: a row the act also removes is
+    // not looked for, and a made row is held to the act's own later change of it.
+    const later = new Map(j.d.patch.map((p) => [p.id, p.to]));
+    const goes = new Set(j.d.remove.map((r) => r.id));
+    const made = new Map(j.d.create.map((r) => [r.id, { ...r, ...later.get(r.id) } as Row]));
     const as = (row: Row, r: Row, k: string) => !(k in r) || (linkId(row[k]) ?? row[k] ?? null) === (r[k] ?? null);
     const inPlace = (id: string) => now.has(id) && ['map', 'zone'].every((k) => as(now.get(id)!, made.get(id)!, k));
     if (j.batches) {
@@ -872,7 +880,7 @@ export class ZoneActs {
     let moved = false;
     j.done = j.sends.filter((w) => {
       const row = now.get(w.id);
-      if (w.op === 'delete') return !row;
+      if (w.op === 'delete' || (w.op === 'patch' && goes.has(w.id))) return !row;
       if (w.op === 'patch') return !!row && row.map !== null && Object.entries(w.fields).every(([k, v]) => (row[k] ?? null) === (v ?? null));
       if (!inPlace(w.id)) return false;
       if (!['x', 'y', 'order', 'shape'].every((k) => as(row!, made.get(w.id)!, k))) moved = true;
