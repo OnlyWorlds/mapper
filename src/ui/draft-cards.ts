@@ -13,6 +13,8 @@ export interface DraftCardsOptions {
   open: (id: string) => void;
   /** Maps whose save runs on in this tab: neither opened nor deleted meanwhile. */
   saving: (id: string) => boolean;
+  /** The last act on a map just left is written down: the list waits for it. */
+  written: Promise<void>;
   /** Each such save's end: the list is read again then. */
   ends: Iterable<Promise<void>>;
   /** The page was left. */
@@ -124,7 +126,7 @@ export function draftCards(o: DraftCardsOptions): HTMLElement {
     for (const s of list) grid.append(card(s));
     void covers(list);
   };
-  void fill();
+  void o.written.then(() => (o.signal.aborted ? undefined : fill()));
   for (const end of o.ends) void end.then(() => (o.signal.aborted ? undefined : fill()));
   return el;
 }

@@ -299,7 +299,7 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     await file(page, 'drop', Buffer.from('just words'), 'notes.txt', 'text/plain');
     await until(page, () => document.querySelector('.drop-why')?.textContent);
     check('a file that is no picture says why in the frame, and the frame stays', (await text(page, '.drop-frame .drop-why')) === 'This file is not a picture the mapper can use. Choose a PNG, JPEG, WebP or AVIF picture.' && (await text(page, '.drop-words'))?.startsWith('Drop a picture here'), await text(page, '.drop-frame'));
-    await file(page, 'drop', PNG.subarray(0, 900), 'torn.png');
+    await file(page, 'drop', Buffer.concat([PNG.subarray(0, 40), Buffer.alloc(400, 7)]), 'torn.png');
     await until(page, () => /damaged/.test(document.querySelector('.drop-why')?.textContent ?? ''));
     check('so does one that is damaged', /could not be opened/.test((await text(page, '.drop-why')) ?? ''), await text(page, '.drop-why'));
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('.drop-frame')]);

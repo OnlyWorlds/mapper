@@ -244,6 +244,8 @@ export class App {
   private readonly drafts = new DraftStore();
   /** The one on screen. `left`: leaving it was asked and answered. */
   private draftPage: { board: DraftBoard; panel: BoardPanel; save: SavePanel; left: boolean } | null = null;
+  /** The last act on a draft just left is written down: what is read from the store after it holds it. */
+  private written: Promise<void> = Promise.resolve();
   /** Saves that go on after their page was left, by map: it is opened again only when its save has ended. */
   private readonly runs = new Map<string, Promise<void>>();
   /** Maps saved while this page is open, and their world: an older entry of the history leads there. */
@@ -813,6 +815,7 @@ export class App {
       start: () => this.go({ ...HOME, fresh: 'picture' }),
       open: (id) => this.go({ ...HOME, draft: id }),
       saving: (id) => this.runs.has(id),
+      written: this.written,
       ends: this.runs.values(),
       signal,
     });
@@ -1637,6 +1640,7 @@ export class App {
       return this.route();
     }
     if (!isId(id)) return void (s.line(NOT_HERE_LINE, 'error'), s.box.append(home()));
+    await this.written;
     const got = await this.drafts.read(id);
     if (gen !== this.gen) return;
     if (!got.ok) return s.fail('Could not read this map from this computer.', () => void this.route());
@@ -1805,6 +1809,7 @@ export class App {
       panel.destroy();
       save.destroy();
       this.draftPage = null;
+      this.written = board.settled();
       // A save under way goes on without its page; the map opens again once it has ended.
       if (board.running) {
         this.runs.set(id, board.ended().then(() => {
