@@ -6,7 +6,8 @@
 //   - DELETE of a Pin not live (never there, or deleted) is the no-op 204; PATCH of one is 404; GET of
 //     a deleted one is 410, with its `change_seq` beside the envelope;
 //   - a create keeps a client id; a live holder of that id, of any type or world, is 409 `id_conflict`, and
-//     a deleted element's id is free again (its next delete answers by the newer seq);
+//     a deleted element's id is free again (its next delete answers by the newer seq) to the owner, a
+//     co-builder and whoever deleted it; to anyone else it is 409 `id_deleted`;
 //   - a create's `hidden: true` makes it hidden, for the owner and a co-builder (403 `hidden_not_allowed`
 //     for anyone else); `world`, `created_by` and what keel says of the last write are dropped from it; its
 //     seq, its dates, `known_of`, `x_served_trimmed` and a field the type does not have are 422; an Idempotency-Key
@@ -108,7 +109,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     let seq = w.seqStart ?? 100;
     for (const t of TYPES) rows.set(t, new Map());
     for (const [t, list] of Object.entries(w.rows ?? {})) for (const r of list) rows.get(t).set(r.id, { changed_by: null, changed_client: null, ...r, type: t, change_seq: r.change_seq ?? ++seq });
-    W.set(w.id, { id: w.id, name: w.name ?? 'Played', pin: w.pin ?? null, proposals: !!w.proposals, public: !!w.public, owner: w.owner ?? null, members: w.members ?? {}, rows, tomb: new Map(), seq, linkBar: w.linkBar ?? 5000, ticketsPerDay: w.ticketsPerDay ?? 200, imageRoom: w.imageRoom ?? 1024 ** 3 });
+    W.set(w.id, { id: w.id, name: w.name ?? 'Played', pin: w.pin ?? null, proposals: !!w.proposals, public: !!w.public, owner: w.owner ?? null, members: w.members ?? {}, rows, tomb: new Map(), tombBy: new Map(), seq, linkBar: w.linkBar ?? 5000, ticketsPerDay: w.ticketsPerDay ?? 200, imageRoom: w.imageRoom ?? 1024 ** 3 });
   }
   const acc = new Map(Object.entries(accounts).map(([k, v]) => [k, { pin: v.pin ?? null, wrong: new Set(), heldUntil: 0 }]));
   const accOf = (name) => {
@@ -190,6 +191,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       if (!r) return;
       w.rows.get(type).delete(id);
       w.tomb.set(id, ++w.seq);
+      w.tombBy.set(id, null);
       scrub(w, id);
     },
     handle,
@@ -198,6 +200,10 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
   function json(status, body, headers = {}) {
     return { status, headers: { 'content-type': 'application/json', ...cors, 'access-control-expose-headers': 'Retry-After, RateLimit-Reset, Idempotent-Replay', ...headers }, body: body === null ? '' : JSON.stringify(body) };
   }
+
+  /** A deleted id is made again by a keeper or by the member who deleted it, and by nobody else. */
+  const mayPutBack = (k, w, id) => !w.tomb.has(id) || k.kind === 'owner' || k.role === 'co_builder' || (!!k.membership && w.tombBy.get(id) === k.membership);
+  const ID_DELETED = (id) => `The element with id ${id} was deleted from this world. Only the world's owner, a co-builder, or the member who deleted it can put it back.`;
 
   /** What a write leaves on a row of who made it, and with which tool. */
   function stamp(k, req) {
@@ -596,6 +602,10 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
         x.fault = { status: 409, code: 'id_conflict', message, param: 'id' };
         continue;
       }
+      if (!holder && !mayPutBack(k, w, id)) {
+        x.fault = { status: 409, code: 'id_deleted', message: ID_DELETED(id), param: 'id' };
+        continue;
+      }
       const old = table.get(id);
       if (old && k.kind === 'person' && k.role === 'contributor' && old.created_by !== k.membership) {
         x.fault = { status: 403, code: 'not_author', message: 'Only its author may change this.' };
@@ -731,6 +741,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       if (hide && k.kind !== 'owner' && k.role !== 'co_builder') return json(403, envelope('hidden_not_allowed', 'Only the world’s owner and its co-builders can create an element hidden.'));
       const nid = body.id ?? crypto.randomUUID();
       if ([...W.values()].some((x) => TYPES.some((t) => x.rows.get(t).has(nid)))) return json(409, envelope('id_conflict', 'An element with this id exists.'));
+      if (!mayPutBack(k, w, nid)) return json(409, envelope('id_deleted', ID_DELETED(nid), { param: 'id' }));
       if (type === 'pin') {
         if (body.map && !w.rows.get('map').has(body.map)) return json(400, envelope('invalid_link', 'No such map.', { param: 'map' }));
         const et = typeof body.element_type === 'string' ? body.element_type : null;
@@ -795,6 +806,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       if (k.kind === 'agent' && w.proposals) return json(403, envelope('proposed_only', 'A seat may not delete here.'));
       table.delete(id);
       w.tomb.set(id, ++w.seq);
+      w.tombBy.set(id, k.membership ?? null);
       scrub(w, id);
       return json(204, null);
     }

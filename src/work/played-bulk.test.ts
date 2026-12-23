@@ -114,6 +114,25 @@ describe('what a write leaves of its writer', () => {
     const open = playedKeel({ worlds: [{ id: W, public: true, rows: { pin: [{ id: 'p1', changed_by: 'mem-ben' }] } } as never], keys: {} });
     expect(Object.keys((await (await keelFetch(open)(`${API}/pin/p1/?world=${W}`)).json()) as object)).not.toContain('changed_by');
   });
+  it('a deleted id is made again by a keeper or by the member who deleted it, and by nobody else', async () => {
+    const { keel, bulk } = setup();
+    keel.keys[MINE].role = 'contributor';
+    const f = keelFetch(keel);
+    const as = { 'API-Key': MINE, 'API-Pin': '2' };
+    const create = async (h: Record<string, string>) => {
+      const r = await f(`${API}/zone/`, { method: 'POST', headers: h, body: JSON.stringify({ id: 'z1', name: 'Z' }) });
+      return [r.status, ((await r.json()) as { error?: { code: string } }).error?.code];
+    };
+    const owner = { 'API-Key': KEY, 'API-Pin': '1' };
+    expect(await create(as)).toEqual([201, undefined]);
+    await f(`${API}/zone/z1/`, { method: 'DELETE', headers: as });
+    expect(await create(as)).toEqual([201, undefined]);
+    keel.deleteDirect(W, 'zone', 'z1');
+    expect(await create(as)).toEqual([409, 'id_deleted']);
+    const r = await bulk({ items: [{ type: 'zone', element: { id: 'z1', name: 'Z' } }], atomic: true, create_only: true }, as);
+    expect(r.body.items.map((i) => [i.status, i.error!.code])).toEqual([[409, 'id_deleted']]);
+    expect(await create(owner)).toEqual([201, undefined]);
+  });
   it('one half of a pin’s pair is refused, naming the other', async () => {
     const { keel, bulk } = setup();
     await bulk({ items: [pin('p1')] });
