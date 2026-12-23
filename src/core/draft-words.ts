@@ -171,7 +171,7 @@ export const LET_GO = 'Let go of this world';
 const thisWorld = (d: Draft): string => ((d.world?.name ?? '').length > 32 ? 'this world' : d.world?.name || 'this world');
 /** Over the press. */
 export const letGoHint = (d: Draft): string => `Can’t get back in? Let go of ${thisWorld(d)}, and the map can go to another world.`;
-/** The one question before it: what they keep first, then what stays behind. An element is named while the page holds its name, else by its type. */
+/** The one question before it: what they keep first, then what stays behind. An element is named while the page holds its name, else by its type; a private world's name is not written down here, so its element goes on under its type, and the question says so. */
 export function letGoAsk(d: Draft, tab = false): string {
   const lead = d.pins.find((p) => p.element.name) ?? d.pins[0];
   const more = d.pins.length - 1;
@@ -180,7 +180,7 @@ export function letGoAsk(d: Draft, tab = false): string {
     `Let go of ${d.world?.name || 'this world'}?`,
     `The map stays in this ${tab ? 'tab' : 'browser'} and can go to another world.`,
     rowsMayBeThere(d) || d.save?.picture.sent ? `What was already sent stays in ${thisWorld(d)} and can’t be taken out from here.` : null,
-    !who ? null : more ? `${who} and ${plural(more, 'other')} become sketch elements.` : `${who} becomes a sketch element.`,
+    !who ? null : more ? `${who} and ${plural(more, 'other')} become sketch elements${d.world?.private ? ', named by their types' : ''}.` : `${who} becomes a sketch element${d.world?.private && lead.element.name ? ', named by its type' : ''}.`,
   ].filter(Boolean).join(' ');
 }
 

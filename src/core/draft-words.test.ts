@@ -84,8 +84,12 @@ describe('the words of a map in this browser', () => {
     expect([letGoHint(d), letGoHint(start({ ...world, name: long }))]).toEqual(['Can’t get back in? Let go of Sikelia, and the map can go to another world.', 'Can’t get back in? Let go of this world, and the map can go to another world.']);
   });
 
-  it('name an element while the page holds its name, and else say its type; the rest are counted', () => {
-    const said = (...on: [type: string, name: string | null][]) => letGoAsk(on.reduce((d, [type, name], i) => addPin(d, { id: ADA.slice(0, -1) + i, type, name }, 1, 1).draft, start({ ...world, private: true }))).split('another world. ')[1];
+  it('name an element while the page holds its name, and else say its type; the rest are counted; of a private world, that the name goes', () => {
+    const saidOf = (hidden: boolean, on: [type: string, name: string | null][]) => letGoAsk(on.reduce((d, [type, name], i) => addPin(d, { id: ADA.slice(0, -1) + i, type, name }, 1, 1).draft, start({ ...world, private: hidden }))).split('another world. ')[1];
+    const said = (...on: [type: string, name: string | null][]) => saidOf(false, on);
+    expect(saidOf(true, [['character', 'Ada']])).toBe('Ada becomes a sketch element, named by its type.');
+    expect(saidOf(true, [['character', null]])).toBe('The Character becomes a sketch element.');
+    expect(saidOf(true, [['character', 'Ada'], ['location', 'Coast']])).toBe('Ada and 1 other become sketch elements, named by their types.');
     expect(said(['character', 'Ada'])).toBe('Ada becomes a sketch element.');
     expect(said(['character', 'Ada'], ['location', 'Coast'])).toBe('Ada and 1 other become sketch elements.');
     expect(said(['character', 'Ada'], ['location', 'Coast'], ['event', null])).toBe('Ada and 2 others become sketch elements.');
