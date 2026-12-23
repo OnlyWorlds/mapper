@@ -1944,16 +1944,19 @@ export class MapView implements ModeHost {
     // The names of regions and lines after them: where the two meet, a Pin's name wins.
     this.zoneNames = this.namesOn && !sf && !this.hidden.has('zone') ? placeZoneNames(s.items.filter((i): i is ZoneItem => i.kind === 'zone'), {
       scale: this.camera!.s, toScreen: (x, y) => toScreen(this.camera!, this.view, x, y), w: this.view.w, h: this.view.h,
-      measure: (t) => this.renderer.measureName(t, this.theme), height: 16, taken: [...this.labels.map((l) => l.rect), ...this.overBoxes()], dots, max,
+      measure: (t) => this.renderer.measureName(t, this.theme), height: 16, taken: [...this.labels.map((l) => l.rect), ...this.overBoxes(true)], dots, max,
+      // On a phone a region is small: the selected one is still named, just outside it where its name has no room inside.
+      outside: isPhone() ? this.selection : undefined,
     }, this.spots) : [];
     this.invalidate();
   }
 
   /**
    * The page's boxes over the map that a name must not run under: the open card, sheet or List, and
-   * the zoom column. A pressed Pin is kept clear of them by the camera; its name, by its side.
+   * the zoom column. A pressed Pin is kept clear of them by the camera; its name, by its side. `bar`: the
+   * bar at the head too, for a name that can stand on the other side of what it names.
    */
-  private overBoxes(): number[][] {
+  private overBoxes(bar = false): number[][] {
     const root = this.root.getBoundingClientRect();
     const out: number[][] = [];
     const add = (el: HTMLElement | null) => {
@@ -1963,6 +1966,7 @@ export class MapView implements ModeHost {
     };
     add(this.els.panel);
     add(this.root.querySelector<HTMLElement>('.zoom'));
+    if (bar) add(this.els.head);
     return out;
   }
 

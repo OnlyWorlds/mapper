@@ -1190,6 +1190,77 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     }
   });
 
+  // quiet. The look's last touches: quiet switches, Draw the one filled press, a line's name off its line, a small region named on a phone.
+  await part('quiet', async () => {
+    for (const colorScheme of ['light', 'dark']) {
+      const { ctx, page } = await session(OWNER, { ...LAPTOP, colorScheme });
+      await openMap(page, ISLE, 'The Low Isles');
+      await page.mouse.move(4, 400);
+      const look = await page.evaluate(() => {
+        const probe = document.createElement('i');
+        document.body.append(probe);
+        const token = (n) => { probe.style.color = `var(${n})`; return getComputedStyle(probe).color; };
+        const t = { accent: token('--accent'), muted: token('--muted'), on: token('--on-accent') };
+        probe.remove();
+        const part_ = (q, p) => { const c = getComputedStyle(document.querySelector(q), p); return { fill: c.backgroundColor, rim: c.borderTopColor, left: parseFloat(c.left) }; };
+        const filled = [...document.querySelectorAll('button')].filter((b) => b.offsetParent && getComputedStyle(b).backgroundColor === t.accent).map((b) => b.textContent);
+        const accented = [...document.querySelectorAll('.switch')].filter((b) => ['::before', '::after'].some((p) => getComputedStyle(b, p).backgroundColor === t.accent)).length;
+        return { t, filled, accented, ink: getComputedStyle(document.querySelector('.draw-press')).color, on: part_('.names-toggle', '::before'), onKnob: part_('.names-toggle', '::after'), off: part_('.lines-toggle', '::before'), offKnob: part_('.lines-toggle', '::after') };
+      });
+      check(`${colorScheme}: Draw is the one filled press of the page`, look.filled.join() === 'Draw' && look.ink === look.t.on, JSON.stringify(look));
+      check(`${colorScheme}: a switch that is on is filled with the grey of its rim when off, its knob on the other side`, look.accented === 0 && look.on.fill === look.off.rim && look.on.fill === look.t.muted && look.onKnob.left > look.offKnob.left + 8 && look.onKnob.fill !== look.on.fill, JSON.stringify(look));
+      await openCard(page, 440, 550);
+      const slider = await page.evaluate(() => getComputedStyle(document.querySelector('.zf-opacity')).accentColor);
+      check(`${colorScheme}: the Opacity slider wears the same grey`, slider === look.t.muted, slider);
+      await ctx.close();
+    }
+    const { ctx, page } = await session(OWNER, LAPTOP);
+    await openMap(page, ISLE, 'The Low Isles');
+    /** The name's box, and how near its line comes to it, in pixels; and whether the ring's dark rim is drawn in it. */
+    const named = (name, points) => page.evaluate(([n, pts]) => {
+      const z = window.__mapper.zoneNames.find((q) => q.text === n);
+      if (!z) return null;
+      const c = document.querySelector('canvas.surface-flat').getBoundingClientRect();
+      const p = pts.map(([x, y]) => { const q = window.__mapper.pointOf(x, y, 0); return [q.x - c.left, q.y - c.top]; });
+      const [x0, y0, x1, y1] = z.rect;
+      let least = Infinity;
+      for (let i = 1; i < p.length; i++) for (let t = 0; t <= 1; t += 1 / 500) {
+        const [x, y] = [p[i - 1][0] + t * (p[i][0] - p[i - 1][0]), p[i - 1][1] + t * (p[i][1] - p[i - 1][1])];
+        least = Math.min(least, Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1)));
+      }
+      return { rect: z.rect.map(Math.round), least: Math.round(least * 10) / 10, line: p.map((q) => q.map(Math.round)) };
+    }, [name, points]);
+    const road = [[420, 300], [700, 330], [900, 290], [1150, 340]];
+    await add(page, 'Salt Road', road, 'line');
+    await sleep(300);
+    const level = await named('Salt Road', road);
+    check('a selected line’s name stands just above it, clear of the ring', level && level.least >= 5 && level.least <= 9 && level.rect[3] < Math.min(level.line[1][1], level.line[2][1]) + 6, JSON.stringify(level));
+    await page.click('.card .close');
+    const wall = [[1240, 260], [1200, 760]];
+    await add(page, 'North Wall', wall, 'line');
+    await sleep(300);
+    const steep = await named('North Wall', wall);
+    check('on a steep stretch it stands beside the line', steep && steep.least >= 5 && steep.least <= 9 && steep.rect[0] > Math.min(steep.line[0][0], steep.line[1][0]), JSON.stringify(steep));
+    await ctx.close();
+    const p = await session(OWNER, PHONE);
+    await openMap(p.page, ISLE, 'The Low Isles');
+    const names = () => p.page.evaluate(() => window.__mapper.zoneNames.map((n) => ({ text: n.text, rect: n.rect })));
+    const before = await names();
+    const fen = await at(p.page, 500, 600);
+    await p.page.touchscreen.tap(fen.x, fen.y);
+    await sleep(600);
+    const now = await names();
+    const [top, low] = [await at(p.page, 430, 660), await at(p.page, 570, 540)];
+    const c = await p.page.locator('canvas.surface-flat').boundingBox();
+    const r = now.find((n) => n.text === 'The Fen')?.rect;
+    const clear = r && (r[3] <= top.y - c.y - 4 || r[1] >= low.y - c.y + 4);
+    check('on a phone a selected region too small for its name has it just outside, and only while it is selected', before.length === 0 && !!clear && Math.min(Math.abs(r[3] - (top.y - c.y)), Math.abs(r[1] - (low.y - c.y))) <= 9, JSON.stringify([before, now, top, low]));
+    await p.page.click('.card .close');
+    await sleep(400);
+    check('and its name goes with the selection', (await names()).length === 0, JSON.stringify(await names()));
+    await p.ctx.close();
+  });
+
   if (shots) {
     // The states a reader looks at, each on a page opened for it, so the map stands the same in all.
     for (const [size, opts] of [['1366', LAPTOP], ['1689', DESK]]) {
