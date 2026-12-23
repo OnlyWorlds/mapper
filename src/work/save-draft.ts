@@ -127,10 +127,10 @@ export type GaveUp = { ok: true; draft: Draft; stays: Stays[]; words: string | n
 export const LOST_SAVE_LINE = 'The save was cut off before OnlyWorlds answered. Press Save again: nothing is saved twice.';
 export const LOST_GIVE_UP_LINE = 'OnlyWorlds did not answer. Press it again to finish taking out what was saved.';
 export const UNREAD_LINE = 'The answer that came was not from OnlyWorlds. If this network asks you to sign in, do that first, then press again.';
-export const UNKEPT_LINE = 'This computer cannot keep a note of what is sent to your world. Go on anyway, and leave this page open until it is finished?';
-export const UNKEPT_GIVE_UP_LINE = 'This computer cannot keep a note of what is taken out of your world. Go on anyway, and leave this page open until it is finished?';
+export const UNKEPT_LINE = 'This browser cannot keep a note of what is sent to your world. Go on anyway, and leave this page open until it is finished?';
+export const UNKEPT_GIVE_UP_LINE = 'This browser cannot keep a note of what is taken out of your world. Go on anyway, and leave this page open until it is finished?';
 export const OTHER_WORLD_LINE = 'This key is for another world. Nothing was changed. Use the key of the world this map belongs to.';
-export const SAVED_KEPT_LINE = 'The map is saved. Its copy on this computer could not be deleted: delete it from your list.';
+export const SAVED_KEPT_LINE = 'The map is saved. Its copy in this browser could not be deleted: delete it from your list.';
 export const SAVED_ELSEWHERE_LINE = 'The map is saved as it was here, and it was changed in another tab meanwhile. Open it again and press Save there for the rest.';
 
 /** How long a batch with no answer may still be written: the server can hold one for minutes behind another write. */
@@ -203,8 +203,8 @@ const GIVING_UP: Road = {
   wait: 'OnlyWorlds asks to wait a minute. Then press Give up again.',
   not: 'OnlyWorlds refused to take the map out',
   broke: 'Something went wrong on this page before the map was all taken out. Press Give up again.',
-  full: 'This computer has no room left for the map. The last change is not kept: free some space.',
-  refused: 'This browser did not let the mapper keep the map on this computer. It is lost when you leave this page.',
+  full: 'This browser has no room left for the map. The last change is not kept: free some space.',
+  refused: 'This browser did not let the mapper keep the map. It is lost when you leave this page.',
 };
 
 /** What a failed call says. */
@@ -351,7 +351,7 @@ async function sendPicture(run: Run, picture: Blob, o: SaveOptions): Promise<str
   o.onStep?.({ at: 'picture', done: 0, of: 1 });
   // Read whole before anything is asked for: a picture this computer can no longer read spends no ticket.
   const bytes = await picture.arrayBuffer().catch((error) => {
-    throw new Stop('refused', 'The picture could not be read on this computer. Nothing was sent.', { error });
+    throw new Stop('refused', 'The picture could not be read in this browser. Nothing was sent.', { error });
   });
   const ticket = await o.client.ticket();
   if (ticket.prefix !== `u/${world}/`) throw new Stop('key', OTHER_WORLD_LINE);
@@ -404,11 +404,13 @@ async function sendRows(run: Run, items: readonly SaveItem[], o: SaveOptions): P
       const mine: LostBatch = { at: Date.now(), row: left[0].element.id };
       await run.keep({ ...run.save, sent, ...(alone ? { lost: [...(run.save.lost ?? []), mine] } : {}) });
       const answered = (rest: (l: LostBatch) => LostBatch = (l) => l) => run.note({ ...run.save, lost: run.save.lost?.filter((l) => l !== mine).map(rest) });
+      /** Nothing of this batch was written: what was known of its rows before it is what is known now. */
+      const nothing = () => (answered(), run.note({ ...run.save, sent: before }));
       const got = readBatch(
         left,
         await o.client.createAll(left).catch((e) => {
           // Refused, or never sent: nothing of it is on its way.
-          if ((e instanceof OwApiError && e.status < 500) || e instanceof KeyEnded || e instanceof MintFailed) answered();
+          if ((e instanceof OwApiError && e.status < 500) || e instanceof KeyEnded || e instanceof MintFailed) nothing();
           throw e;
         }),
       );
@@ -419,6 +421,7 @@ async function sendRows(run: Run, items: readonly SaveItem[], o: SaveOptions): P
         break;
       }
       answered();
+      if (got.is === 'refused') nothing();
       if (got.is === 'refused') throw refusal(got.item, got.error, run.draft, own);
       const here = await present(o.client, got.held.map(nameOf));
       if (got.held.some((i) => !here.has(i.element.id))) throw new Stop('elsewhere', 'Part of this map is held in another world already, so it cannot be saved in this one.');
@@ -697,7 +700,7 @@ async function takeOut(run: Run, o: SaveOptions, hand: Hand): Promise<void> {
   const world = run.draft.world?.name ?? 'the world';
   // The draft knows what it draws without any note: what is there of that and was never noted is not taken for nothing.
   const unnoted = [...(await present(client, drawn(run.draft).filter((r) => !sent[r.id]))).values()].map((r) => ({ id: r.id, type: String(r.type) }));
-  if (unnoted.length) throw new Stop('elsewhere', `Part of this map is in ${world}, and this computer has no note of sending it, so nothing was taken out. You can delete it there yourself.`, { rows: unnoted });
+  if (unnoted.length) throw new Stop('elsewhere', `Part of this map is in ${world}, and this browser has no note of sending it, so nothing was taken out. You can delete it there yourself.`, { rows: unnoted });
   if (!ids.length) return;
   const here = await readMap(client, map.id, ids);
   const now = landed(run.save, here);

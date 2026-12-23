@@ -74,6 +74,11 @@ export interface BatchSlot {
   error?: { code?: string; message?: string; param?: string | null };
 }
 
+/** Whether a row of the map may be in its world: one was sent, or a batch went out that was never answered. */
+export function rowsMayBeThere(d: Pick<Draft, 'save'>): boolean {
+  return Object.values(d.save?.sent ?? {}).some((s) => isMapRow(s.type)) || !!d.save?.lost?.length;
+}
+
 /** The rows a map is made of. Any other row a save makes is an element of the world, and stays in it. */
 export function isMapRow(type: string): boolean {
   return type === 'map' || type === 'zone' || type === 'pin' || type === 'marker';

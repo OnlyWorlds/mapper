@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addPin, addSketch, addZone, newDraft, removeSketch, typeSketches, type Draft } from './draft';
-import { BATCH_BYTES, batchesOf, outOrder, pictureKey, readBatch, readRow, saveCounts, saveItems, saveNeeds, sending, sentForm, staysWords, takenOff, touched, written, type SaveItem } from './draft-save';
+import { BATCH_BYTES, batchesOf, outOrder, pictureKey, readBatch, readRow, rowsMayBeThere, saveCounts, saveItems, saveNeeds, sending, sentForm, staysWords, takenOff, touched, written, type SaveItem } from './draft-save';
 
 const W = { id: '0195e000-0000-7000-8000-000000000001', name: 'Sikelia', private: false };
 const ADA = { id: '0195e000-0000-7000-8000-000000000003', type: 'character', name: 'Ada' };
@@ -143,6 +143,13 @@ describe('a save pressed again', () => {
     expect(takenOff(sent, saveItems(removeSketch(d, s.id), URL_))).toEqual([{ id: s.id, type: 'pin' }, { id: s.element, type: 'location' }]);
     expect(outOrder(items.map((i) => ({ id: i.element.id, type: i.type }))).map((r) => r.type)).toEqual([...Array(5).fill('marker'), 'pin', 'pin', 'zone', 'zone', 'location', 'map']);
   });
+});
+
+it('a row of the map may be there once one was sent, or while a batch is out with no answer; a picture, or an element it made, is none', () => {
+  const save = (types: string[], lost: { at: number; row: string }[] = []) => ({ save: { world: W.id, picture: { sent: true, url: null }, sent: Object.fromEntries(types.map((type, i) => [String(i), { type, body: {} }])), lost } });
+  expect(rowsMayBeThere({ save: null })).toBe(false);
+  expect([[], ['location'], ['map'], ['pin'], ['zone'], ['marker']].map((t) => rowsMayBeThere(save(t)))).toEqual([false, false, true, true, true, true]);
+  expect(rowsMayBeThere(save([], [{ at: 1, row: 'x' }]))).toBe(true);
 });
 
 it('the picture’s name on the media host is the Map’s id, with the ending its bytes have', () => {

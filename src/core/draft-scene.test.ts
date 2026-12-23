@@ -27,7 +27,9 @@ describe('a draft drawn as a map', () => {
     const s = sceneOf(d);
     expect(s.frame).toEqual({ w: 800, h: 600, from: 'written' });
     expect(s.items.find((i) => i.kind === 'picture')).toMatchObject({ url: heldUrl(d.id), rect: [0, 0, 800, 600] });
-    expect(Object.values(s.out ?? {}).every((n) => !n)).toBe(true);
+    expect(s.complete).toBe(true);
+    // Said, and empty: null would be a scene that does not know.
+    expect(s.out).toEqual({});
     expect(s.counts).toMatchObject({ pins: 2, zones: 2, regions: 1 });
   });
 

@@ -16,8 +16,8 @@ export type StoreWhy = 'full' | 'refused' | 'elsewhere';
 export type Answer<T> = { ok: true; value: T } | { ok: false; why: StoreWhy; words: string };
 
 export const STORE_WORDS: Record<StoreWhy, string> = {
-  full: 'This computer has no room left for the map. The last change is not kept: free some space, or save the map to a world.',
-  refused: 'This browser did not let the mapper keep the map on this computer. It is lost when you leave this page, unless you save it to a world.',
+  full: 'This browser has no room left for the map. The last change is not kept: free some space, or save the map to a world.',
+  refused: 'This browser did not let the mapper keep the map. It is lost when you leave this page, unless you save it to a world.',
   elsewhere: 'This map was changed, saved or deleted in another tab. Open it again to go on.',
 };
 
@@ -38,11 +38,14 @@ function done<T>(req: IDBRequest<T>): Promise<T> {
 }
 
 function finished(tx: IDBTransaction): Promise<void> {
-  return new Promise((ok, no) => {
+  const end = new Promise<void>((ok, no) => {
     tx.oncomplete = () => ok();
     tx.onabort = () => no(tx.error ?? new Error('storage'));
     tx.onerror = () => no(tx.error ?? new Error('storage'));
   });
+  // A write that throws at once is told by its throw, and nobody waits for this end any more.
+  end.catch(() => undefined);
+  return end;
 }
 
 function whyOf(e: unknown): StoreWhy {
@@ -178,13 +181,16 @@ export class DraftStore {
     });
   }
 
-  /** One map with its picture, or null when it is not here (or its picture is not). */
-  read(id: string): Promise<Answer<{ draft: Draft; picture: Blob } | null>> {
+  /**
+   * One map with its picture, or null when it is not here (or its picture is not). `look`: only to show it. That
+   * is not having it open: a save of this tab's may not write over what another tab has made of it since.
+   */
+  read(id: string, look = false): Promise<Answer<{ draft: Draft; picture: Blob } | null>> {
     return this.answer(async (d) => {
       const tx = d.transaction([DRAFTS, PICTURES], 'readonly');
       const [k, picture] = await Promise.all([done(tx.objectStore(DRAFTS).get(id)) as Promise<Kept | undefined>, done(tx.objectStore(PICTURES).get(id)) as Promise<KeptPicture | undefined>]);
       if (!k || !picture) return null;
-      this.mine.add(k.mark);
+      (look ? this.listed : this.mine).add(k.mark);
       return { draft: k.draft, picture: picture instanceof Blob ? picture : new Blob([picture.bytes], { type: picture.type }) };
     });
   }

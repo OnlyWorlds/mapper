@@ -7,6 +7,7 @@
 // Points are whole numbers counted from the picture's bottom left, kept inside its frame.
 import { ELEMENT_TYPES } from '@onlyworlds/sdk';
 import { clampDrop } from './board';
+import { rowsMayBeThere } from './draft-save';
 import { isId } from './rows';
 
 /** The gap between two Markers' `order`, so a point put between them later finds a whole number free. */
@@ -460,12 +461,14 @@ export interface DraftSummary {
   pins: number;
   zones: number;
   changed: number;
-  /** A save was begun and has not finished. */
+  /** A save was begun and has not finished, and a row of the map may be in its world. */
   halfSaved: boolean;
+  /** A save was begun, and nothing but the picture was sent. */
+  begun: boolean;
   /** The map is in its world, whole, and only this copy of it is left to delete. */
   saved: boolean;
 }
 
 export function summaryOf(d: Draft): DraftSummary {
-  return { id: d.id, name: d.name, world: d.world, width: d.width, height: d.height, pins: d.pins.length + d.sketches.length, zones: d.zones.length, changed: d.changed, halfSaved: d.save !== null && !d.save.done, saved: !!d.save?.done };
+  return { id: d.id, name: d.name, world: d.world, width: d.width, height: d.height, pins: d.pins.length + d.sketches.length, zones: d.zones.length, changed: d.changed, halfSaved: rowsMayBeThere(d) && !d.save?.done, begun: d.save !== null && !d.save.done && !rowsMayBeThere(d), saved: !!d.save?.done };
 }
