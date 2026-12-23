@@ -68,6 +68,16 @@ describe('the second half of a double press that began on the map', () => {
     expect(s.astray('map', 101, 100, 150)).toBe(false);
     expect(s.astray('discard', 101, 100, DOUBLE_MS + 1)).toBe(false);
   });
+
+  it('has none after a drag: the next press, on another page’s map even, is a press of its own', () => {
+    const s = new SecondHalf();
+    s.pressed('map', 100, 100, 0, new Set());
+    s.ended(103, 99, 80);
+    expect(s.astray('card', 103, 99, 200)).toBe(true);
+    s.pressed('map', 100, 100, 1000, new Set());
+    s.ended(180, 60, 1200);
+    expect(s.astray('the next map', 180, 60, 1300)).toBe(false);
+  });
 });
 
 describe('a double press', () => {

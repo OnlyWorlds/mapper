@@ -72,9 +72,11 @@ export class SecondHalf {
     this.was = on === null ? null : { on, x, y, t, there };
   }
 
-  /** That press ended here, and did what it does. */
+  /** That press ended here, and did what it does. One that went farther than a double press may slip was a drag, and has no second half. */
   ended(x: number, y: number, t: number): void {
-    if (this.was) Object.assign(this.was, { x, y, t });
+    if (!this.was) return;
+    if (Math.hypot(x - this.was.x, y - this.was.y) > DOUBLE_PX) this.was = null;
+    else Object.assign(this.was, { x, y, t });
   }
 
   /** Whether a press here is the second half of that one, come to lie on something else. */
