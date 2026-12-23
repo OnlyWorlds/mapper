@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { putBackBody, readsAs } from './put-back';
+import { putBackBody, readsAs, withoutUnknown } from './put-back';
 
 const pin = {
   id: 'p1', type: 'pin', name: 'Ben', description: 'By the well', supertype: null, map: 'm1', element_type: 'character', element_id: 'c1', x: 500, y: 600, z: 3,
@@ -18,6 +18,13 @@ describe('a Pin put back as it was', () => {
 
   it('sends the map as an id when it was served whole, and a name always', () => {
     expect(putBackBody({ id: 'p1', map: { id: 'm1', name: 'Isle' } })).toEqual({ id: 'p1', name: '', map: 'm1' });
+  });
+
+  it('keeps a field this page does not know, and can be asked again without it', () => {
+    const body = putBackBody({ ...pin, mood: 'calm' })!;
+    expect(body.mood).toBe('calm');
+    expect(withoutUnknown(body, 'mood')).toEqual(putBackBody(pin));
+    for (const known of ['x', 'x_note', 'id', 'elsewhere', null]) expect(withoutUnknown(body, known)).toBeNull();
   });
 
   it('gives nothing for a Pin not served whole', () => {

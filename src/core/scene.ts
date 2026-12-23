@@ -11,6 +11,7 @@ import { cp, byName, str } from './rows';
 import type { Slice } from './slice';
 import { kindWords, toneOf, type Tone } from './tones';
 import { placedOn } from './unplaced';
+import { zoneColour, zoneOpacity } from './zone-look';
 import { mapsOfPlaces } from './ways';
 import type { Item, LabelItem, LineEdge, LineItem, PictureItem, PinItem, Row, ZoneItem } from './types';
 
@@ -283,10 +284,16 @@ export function build(input: BuildInput, cache: GraphCache): Scene {
 
   const zones: ZoneItem[] = [];
   const zoneRows = new Map(slice.zones.map((z) => [z.id, z]));
-  const wordsOf = (o: OwMapSpace['zones'][number]) => zoneWords(zoneRows.get(o.zone));
   for (const o of ms.zones) {
-    if (o.map === slice.mapId) zones.push(zoneItem(o, [0, 0], wordsOf(o)));
-    else if (slice.groundId && o.map === slice.groundId) zones.push(zoneItem(o, reading.groundOffset, wordsOf(o)));
+    const ground = !!slice.groundId && o.map === slice.groundId;
+    if (o.map !== slice.mapId && !ground) continue;
+    const row = zoneRows.get(o.zone);
+    const z = zoneItem(o, ground ? reading.groundOffset : [0, 0], zoneWords(row));
+    // Its name, and the look a person gave it: for every reader, not only one who may change it.
+    z.name = str(row, 'name');
+    z.colour = zoneColour(row?.atlas_color);
+    z.opacity = zoneOpacity(row?.atlas_opacity);
+    zones.push(z);
   }
   items.push(...zones);
 

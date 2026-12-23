@@ -39,5 +39,7 @@ export function playedKeel(o: {
   worlds?: { id: string; name?: string; pin?: string | null; proposals?: boolean; seqStart?: number; linkBar?: number; ticketsPerDay?: number; imageRoom?: number; owner?: string; members?: Record<string, { role: string; membership?: string }>; rows?: Record<string, Record<string, unknown>[]> }[];
   keys?: Record<string, { world: string; scope: string; kind: string; role: string; account: string; membership?: string | null }>;
   accounts?: Record<string, { pin?: string | null }>;
+  /** Fields a type has that the page's SDK does not know, by type. */
+  extraFields?: Record<string, string[]>;
 }): PlayedKeel;
 export function keelFetch(keel: PlayedKeel): typeof fetch;

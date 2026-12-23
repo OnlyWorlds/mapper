@@ -5,11 +5,14 @@ import type { Frame } from './scene';
 import type { Slice } from './slice';
 import type { WorldStore } from './store';
 import type { Row } from './types';
+import type { Shape } from './outline';
+import type { Difference } from './outline-diff';
+import { unsavedDrawingWords, zoneUndoWords, type ZoneWhat } from './zone-words';
 
 /** The size a Map made here is given, the size Atlas gives a Map with no picture. */
 export const BOARD_SIZE = 2000;
-/** At most this many acts are kept for Undo. */
-export const UNDO_MAX = 50;
+/** At most this many acts are kept for Undo: more than a sitting makes. */
+export const UNDO_MAX = 500;
 
 /** What `/me` says of a world key, as far as the board reads it. */
 export interface KeyWho {
@@ -144,10 +147,11 @@ export function placeSpot(centre: { x: number; y: number }, taken: readonly { x:
 
 /** One act that landed, for Undo. */
 export interface UndoEntry {
-  act: 'place' | 'move' | 'promote' | 'link' | 'take off';
+  act: 'place' | 'move' | 'promote' | 'link' | 'take off' | 'zone';
   /**
    * The id of the row the act wrote, and its undo writes: a Pin's for a place, a move or a promote
-   * (whose undo takes back the Pin only) or a take off, the holding element's for a link.
+   * (whose undo takes back the Pin only) or a take off, the holding element's for a link, a Zone's for
+   * an act on a region or a line.
    */
   pin: string;
   /** The element's name when the act landed, for the press's words. */
@@ -156,6 +160,10 @@ export interface UndoEntry {
   from?: { x: number; y: number };
   /** A take off: the create that puts the same Pin back (core/put-back.ts). */
   body?: Record<string, unknown>;
+  /** A take off: who had made the Pin (`created_by` as served; undefined when it was not). */
+  by?: unknown;
+  /** A region or a line drawn, changed or deleted: what the act wrote (core/outline-diff.ts), on which Map. */
+  zone?: { what: ZoneWhat; map: string; shape: Shape; d: Difference };
   /** A link: the holder's type, the field, its kind, the element it named, and a single link's value before. */
   link?: { type: string; field: string; kind: 'single_link' | 'multi_link'; other: string; otherName: string; old: string | null };
 }
@@ -185,9 +193,12 @@ export class UndoStack {
     return true;
   }
 
-  /** Every entry for this Pin leaves the stack (taken out, refused, or changed elsewhere). */
+  /**
+   * Every entry for this Pin leaves the stack (taken out, refused, or changed elsewhere). A Zone's own acts
+   * stay: each is held to the rows as they are when its turn comes.
+   */
   dropPin(pin: string): void {
-    this.list = this.list.filter((e) => e.pin !== pin);
+    this.list = this.list.filter((e) => e.pin !== pin || e.act === 'zone');
   }
 
   /** Every link entry that names this element, at either end (its Pin taken off the map). */
@@ -360,12 +371,15 @@ export function droppedWords(n: number, why: 'signed-out' | 'ended'): string {
 }
 
 /** What leaving would do, as the board stands: one sentence per kind of change still unconfirmed. */
-export function leaveWords(p: { inFlight: boolean; forPin: number; queued: number; unsettled: number; sketches?: number }, act: 'leave' | 'sign out' = 'leave'): string {
+export function leaveWords(p: { inFlight: boolean; forPin: number; queued: number; unsettled: number; sketches?: number; cut?: number; drawing?: { shape: Shape; what: 'drawing' | 'outline' } | null }, act: 'leave' | 'sign out' = 'leave'): string {
   const some = (n: number) => (n === 1 ? 'A change' : `${n} changes`);
   const out: string[] = [];
+  if (p.drawing) out.push(unsavedDrawingWords(p.drawing, act));
   if (p.sketches) out.push(sketchesLeaveWords(p.sketches, act));
   // Sign out says only what it drops: a write in flight finishes on its own and is not its to say.
   if (p.inFlight && act === 'leave') out.push('A change is still saving: it finishes on its own.');
+  // Leaving lets a long save go on to its end; a sign-out ends its key, so what is not sent by then is not.
+  if (p.cut && act === 'sign out') out.push('An outline is still saving: only part of it is saved if you sign out now.');
   if (p.forPin) out.push(`${some(p.forPin)} waiting for the PIN ${p.forPin === 1 ? 'is' : 'are'} not saved if you ${act}.`);
   if (p.queued) out.push(`${some(p.queued)} waiting to be sent ${p.queued === 1 ? 'is' : 'are'} not saved if you ${act}.`);
   if (p.unsettled) out.push(`${some(p.unsettled)} could not be confirmed: if ${p.unsettled === 1 ? 'it was' : 'they were'} saved, the map shows ${p.unsettled === 1 ? 'it' : 'them'} when you open it again.`);
@@ -396,11 +410,11 @@ export function stayDelta(shownDepth: number, nowDepth: number): number | null {
 }
 
 /** What an act did not do, in the words of its refusal: a move or a place "was not saved", a take out "was not taken off". */
-export type NotDone = 'saved' | 'taken off' | 'put back' | 'undone' | 'made' | 'linked';
+export type NotDone = 'saved' | 'taken off' | 'put back' | 'undone' | 'made' | 'linked' | 'deleted';
 
 /** A Pin changed elsewhere since this page read it (a 412, or refused unsent): nothing was written. */
 export function elsewhereWords(name: string, notDone: NotDone = 'saved'): string {
-  const tail = notDone === 'taken off' ? 'it was not taken off.' : notDone === 'undone' ? 'it was not undone.' : 'your change was not saved.';
+  const tail = notDone === 'taken off' ? 'it was not taken off.' : notDone === 'deleted' ? 'it was not deleted.' : notDone === 'undone' ? 'it was not undone.' : 'your change was not saved.';
   return `${name} was changed somewhere else since this page read it (another tab, Atlas or someone else). It is shown as it is now; ${tail}`;
 }
 
@@ -423,17 +437,21 @@ export function elementGoneWords(name: string): string {
  * The Undo press: "Undo placing Ada"; a move says where it goes back to, "Undo moving Ada back to
  * 1000, 2000", so two elements of one name are told apart; a link names both ends.
  */
-export function undoWords(e: Pick<UndoEntry, 'act' | 'name' | 'from' | 'link'>): string {
+export function undoWords(e: Pick<UndoEntry, 'act' | 'name' | 'from' | 'link' | 'zone'>): string {
+  if (e.zone) return zoneUndoWords(e.zone.what, e.name, 'Undo');
   if (e.act === 'take off') return `Undo taking ${e.name} off`;
   if (e.act === 'link') return `Undo linking ${e.name} and ${e.link?.otherName ?? NO_NAME}`;
   if (e.act === 'move' && e.from) return `Undo moving ${e.name} back to ${Math.round(e.from.x)}, ${Math.round(e.from.y)}`;
   return `Undo ${e.act === 'move' ? 'moving' : 'placing'} ${e.name}`;
 }
 
-/** The Redo press: a take off that was undone, taken off again. */
-export function redoWords(name: string): string {
-  return `Redo taking ${name} off`;
+/** The Redo press: a take off that was undone, taken off again; or an act on a region or a line, done again. */
+export function redoWords(name: string, zone?: UndoEntry['zone']): string {
+  return zone ? zoneUndoWords(zone.what, name, 'Redo') : `Redo taking ${name} off`;
 }
+
+/** Undo of a take off of a Pin somebody else had made: the world now has it as this person's. */
+export const BACK_AS_YOURS_LINE = 'Back on the map, as yours now.';
 
 /** Undo of a take off found the Pin on its map already: someone put it back first, and it is shown as they have it. */
 export function backAlreadyWords(name: string): string {

@@ -16,15 +16,17 @@
 // again. New map is never held: its 401 wrote nothing, so its form asks for the PIN in place.
 import { fieldLabel, OwApiError, OwPreconditionFailedError, OwProposedError } from '@onlyworlds/sdk';
 import {
-  backAlreadyWords, clampDrop, holderGoneWords, madeAtHomeWords, LINK_PROPOSAL_LINE, madeGoneWords, madeMapGoneWords, madeNotPlacedWords, notMadeWords, oldGoneWords, otherGoneWords, relationMadeWords, sketchesDroppedWords, staysWords, tooManyLinksWords, type Sketch,
+  BACK_AS_YOURS_LINE, backAlreadyWords, clampDrop, holderGoneWords, madeAtHomeWords, LINK_PROPOSAL_LINE, madeGoneWords, madeMapGoneWords, madeNotPlacedWords, notMadeWords, oldGoneWords, otherGoneWords, relationMadeWords, sketchesDroppedWords, staysWords, tooManyLinksWords, type Sketch,
   elementGoneWords, elsewhereWords, goneWords, KEY_NOT_MADE_LINE, KEY_REFUSED_LINE, keyWords, leftWords, MAP_LOST_LINE, mapNeedsPinWords, mapGoneWords, NO_NAME, NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PAGE_ERROR_LINE,
   PIN_ASK_LINE, pinCancelledWords, PIN_PERSON_ASK_LINE, PIN_REQUIRED_LINE, PIN_WRONG_LINE, pinWallWords, PROPOSAL_LINE, refusalWords, SIGN_IN_AGAIN_LINE, undoAllowed, UndoStack, type NotDone, type UndoEntry,
 } from '../core/board';
-import { putBackBody, readsAs } from '../core/put-back';
+import { putBackBody, readsAs, withoutUnknown } from '../core/put-back';
 import { holdsLink, type Offer, type RelationPlan } from '../core/link';
 import { linkId, str } from '../core/rows';
 import { seqOf, type WorldStore } from '../core/store';
 import type { Row } from '../core/types';
+import type { Shape } from '../core/outline';
+import { ZoneActs } from './zones';
 import { KeyEnded, LostAnswer, MintFailed, type WriteClient } from '../net/write';
 
 /** The parts of a world's state the board's writes keep true. */
@@ -72,8 +74,8 @@ export interface BoardOptions {
 /** Why an act left the queue unsent. */
 type DropWhy = 'pin' | 'error' | 'key';
 
-/** One write, queued. */
-interface Act {
+/** One act, queued: one write, or an outline's many. */
+export interface Act {
   /** The Pin it writes, or null (a Map). */
   pin: string | null;
   /** Whose act it is, and what it would not do, for the words when no key could be made for it. */
@@ -84,6 +86,10 @@ interface Act {
   drop(why: DropWhy, words?: string): void;
   /** An unsettled create's settling: never dropped, only put back to wait (it may have landed). */
   unsettled?: boolean;
+  /** Whether it still has something to send after the write on the wire. */
+  more?(): boolean;
+  /** No key could be made for it now: it waits for Try again in place of being dropped, and is told. */
+  waits?(): void;
 }
 
 /** The act met the PIN wall's "A PIN is required" (or a PIN refused): it is held, and the PIN asked. */
@@ -143,7 +149,20 @@ export interface Pending {
   queued: number;
   /** Creates whose answer and read were both lost. */
   unsettled: number;
+  /** Acts on the wire now with more to send: leaving lets them go on, a sign-out cuts them short. */
+  cut?: number;
+  /** A drawing or a changed outline on the map, not sent yet. */
+  drawing?: OpenDrawing | null;
 }
+
+/** What is being drawn or changed on the open map, held by the view until it is saved. */
+export interface OpenDrawing {
+  shape: Shape;
+  what: 'drawing' | 'outline';
+}
+
+/** An act Undo took back, to be done again: a take off, or an act on a region or a line. */
+export type RedoEntry = { act: 'take off'; pin: string; name: string } | (UndoEntry & { act: 'zone' });
 
 export class Board {
   /** Pins being saved, drawn over the store as they will be (a place, a move), by id. */
@@ -153,14 +172,20 @@ export class Board {
   /** The seq of the board's own last landed write on each Pin. */
   readonly ownSeq = new Map<string, number>();
   readonly undo = new UndoStack();
-  /** Take offs undone here, newest last: each can be taken off again until the next act. */
-  private redo: { pin: string; name: string }[] = [];
+  /** Take offs, and acts on regions and lines, undone here, newest last: each can be done again until the next act. */
+  private redo: RedoEntry[] = [];
+  /** Regions and lines: drawn, changed, deleted, through this queue. */
+  readonly zones: ZoneActs;
+  /** A drawing or a changed outline on the open map, not sent yet: the page asks before it is left. */
+  drawing: OpenDrawing | null = null;
   /** How many writes have landed: the view says Saved when it rises. */
   saves = 0;
   /** The board's last word (a refusal, a lost answer), said in the map's status. */
   status: string | null = null;
   /** The last word offers Try again (a create not yet settled). */
   statusRetry = false;
+  /** The last word says what was done, not what went wrong. */
+  statusGood = false;
   /** The last word has been on screen: the next opening of the board need not say it again. */
   private statusShown = false;
   /** The PIN asked for a held act. */
@@ -225,6 +250,36 @@ export class Board {
     this.refused = o.refused ?? new Set();
     this.pin = o.pin ?? null;
     this.off = o.off ?? null;
+    this.zones = new ZoneActs({
+      client,
+      world: w,
+      busy: this.busy,
+      ownSeq: this.ownSeq,
+      open: () => this.open_,
+      opening: () => this.opening,
+      began: () => {
+        this.redo = [];
+      },
+      enqueue: (a) => this.enqueue(a),
+      wait: (a) => this.wait(a),
+      say: (text, retry) => this.say(text, retry),
+      trouble: (e, name, notDone) => this.trouble(e, name, notDone),
+      changed: () => this.changed(),
+      saved: () => {
+        this.saves++;
+      },
+      onUndo: (e) => this.undo.push(e),
+      onRedo: (e) => {
+        this.redo.push(e as RedoEntry);
+      },
+      rereadPins: () => this.rereadPins?.(),
+    });
+  }
+
+  /** An act that could not go now waits for Try again, or for the next act. */
+  private wait(a: Act): void {
+    a.unsettled = true;
+    this.unsettled.push(a);
   }
 
   /** The view's redraw, called after every change; answers its own removal. */
@@ -243,8 +298,9 @@ export class Board {
     }
   }
 
-  private say(text: string | null, retry = false): void {
+  private say(text: string | null, retry = false, good = false): void {
     this.status = text;
+    this.statusGood = good;
     this.statusRetry = !!text && retry;
     this.statusShown = false;
   }
@@ -261,7 +317,7 @@ export class Board {
 
   /** Leaving the world would lose something: a write not confirmed, or a sketch (kept in page memory only). */
   get holdsOnLeave(): boolean {
-    return this.unconfirmed || this.sketchCount() > 0;
+    return this.unconfirmed || this.sketchCount() > 0 || this.drawing !== null;
   }
 
   /** What is unconfirmed now, by kind: the leave dialog says each. */
@@ -272,6 +328,8 @@ export class Board {
       forPin: held,
       queued: this.held ? 0 : this.queue.filter((a) => !a.unsettled).length,
       unsettled: this.unsettled.length + this.queue.filter((a) => a.unsettled).length,
+      ...(this.current?.more?.() ? { cut: 1 } : {}),
+      ...(this.drawing ? { drawing: this.drawing } : {}),
     };
   }
 
@@ -575,8 +633,14 @@ export class Board {
       if (!this.endedLine) this.say(SIGN_IN_AGAIN_LINE);
     } else {
       const words = keyWords(act.name, act.notDone, why === 'lost' ? 'lost' : 'refused');
-      act.drop('key', words);
-      this.say(words);
+      if (act.waits) {
+        this.wait(act);
+        act.waits();
+        this.say(words, true);
+      } else {
+        act.drop('key', words);
+        this.say(words);
+      }
     }
     this.changed();
   }
@@ -613,12 +677,13 @@ export class Board {
     this.ask = null;
     let dropped = 0;
     for (const a of acts) {
-      if (!a.unsettled) dropped++;
+      if (!a.unsettled || a.more?.()) dropped++;
       a.drop('key', line);
     }
     // The act whose key is being made is never sent now (the client ends below): it counts too, and is
     // dropped when its mint answers.
-    if (this.preparing && this.current && !this.current.unsettled) dropped++;
+    // So does an outline with writes still to send: its next one finds no key.
+    if (this.current && ((this.preparing && !this.current.unsettled) || (!this.preparing && this.current.more?.()))) dropped++;
     this.client.end();
     this.say(line);
     this.changed();
@@ -842,7 +907,7 @@ export class Board {
           await this.deletePin(pinId, was, name, 'taken off', () => undefined, () => (took = true));
           if (this.w.store.has(pinId)) return;
           this.tookOff(pinId, el);
-          if (body && took && opening === this.opening) this.undo.push({ act: 'take off', pin: pinId, name, body });
+          if (body && took && opening === this.opening) this.undo.push({ act: 'take off', pin: pinId, name, body, by: row.created_by });
         } catch (e) {
           held = e instanceof PinNeeded;
           throw e;
@@ -904,8 +969,10 @@ export class Board {
     // The entry the label names, never another: the label and the act cannot part.
     const e = this.undoTop!;
     this.undo.remove(e);
+    if (e.act === 'zone') return this.zones.undo(e), true;
     if (e.act === 'take off') return this.putBack(e), true;
-    this.redo = [];
+    // What was undone on a region or a line can still be done again: it is held to the rows as they are then.
+    this.redo = this.redo.filter((r) => r.act === 'zone');
     const pinId = e.pin;
     const own = this.ownSeq.get(pinId);
     const now = this.w.store.get(pinId);
@@ -972,7 +1039,9 @@ export class Board {
         this.count(mapId, 1);
         if (readsAs(got.row, a.body)) {
           this.landed(pinId, got.row, null, opening);
-          if (opening === this.opening) this.redo.push({ pin: pinId, name });
+          if (opening === this.opening) this.redo.push({ act: 'take off', pin: pinId, name });
+          // The one who undoes it is written down as its maker: said, where that was somebody else.
+          if (e.by !== undefined && (got.row.created_by ?? null) !== (e.by ?? null)) this.say(BACK_AS_YOURS_LINE, false, true);
         } else {
           this.w.store.put('pin', [got.row]);
           this.say(backAlreadyWords(name));
@@ -1002,10 +1071,16 @@ export class Board {
         if (opening === this.opening) this.undo.push(e);
       },
       run: async () => {
-        try {
-          settle({ row: await this.client.create('pin', a.body, a.key) });
-        } catch (err) {
-          settle(this.settles(err) ? await this.settlePutBack(a) : { refused: err });
+        for (;;) {
+          try {
+            return settle({ row: await this.client.create('pin', a.body, a.key) });
+          } catch (err) {
+            // A key this page does not know and keel keeps by itself: the Pin goes without it (nothing was written).
+            const rest = isApi(err, 422) ? withoutUnknown(a.body, err.param) : null;
+            if (!rest) return settle(this.settles(err) ? await this.settlePutBack(a) : { refused: err });
+            a.body = rest;
+            a.key = crypto.randomUUID();
+          }
         }
       },
     });
@@ -1034,8 +1109,8 @@ export class Board {
     return { lost: true };
   }
 
-  /** The take off Redo would do again, or null: only while nothing else wrote that Pin. */
-  get redoTop(): { pin: string; name: string } | null {
+  /** What Redo would do again, or null: only while nothing else wrote it since. */
+  get redoTop(): RedoEntry | null {
     return this.redo[this.redo.length - 1] ?? null;
   }
 
@@ -1043,10 +1118,12 @@ export class Board {
     return this.redoTop !== null && !this.unconfirmed && this.open_;
   }
 
-  /** Take off again what Undo put back, on the seq that put it back: a Pin changed since stays. */
+  /** Take off again what Undo put back, on the seq that put it back: a Pin changed since stays. Or do an act on a region again. */
   redoLast(): boolean {
     if (!this.canRedo) return false;
-    const { pin, name } = this.redo.pop()!;
+    const top = this.redo.pop()!;
+    if (top.act === 'zone') return this.zones.redo(top), true;
+    const { pin, name } = top;
     const now = this.w.store.get(pin);
     if (now && undoAllowed(seqOf(now), this.ownSeq.get(pin))) return this.takeOff(pin);
     this.say(now ? elsewhereWords(name, 'taken off') : goneWords(name));

@@ -94,8 +94,9 @@ const envelope = (code, message, extra = {}) => ({ error: { code, message, type:
  * worlds: [{ id, name, pin, proposals, owner, members: { account: { role, membership } }, rows: { type: [row] } }]
  * keys:   { key: { world, scope, kind, role, account, membership } }
  * accounts: { account: { pin } }  (a person's own PIN; an owner's account holds the wall's count)
+ * extraFields: { type: [field] }  (fields the standard gained after the SDK the page is built on)
  */
-export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'access-control-allow-origin': '*' } } = {}) {
+export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'access-control-allow-origin': '*' }, extraFields = {} } = {}) {
   const W = new Map();
   for (const w of worlds) {
     const rows = new Map();
@@ -647,6 +648,8 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       if (ids) list = list.filter((r) => ids.split(',').includes(r.id));
       const mapF = u.searchParams.get('map');
       if (mapF) list = list.filter((r) => r.map === mapF);
+      const zoneF = u.searchParams.get('zone');
+      if (zoneF && type === 'marker') list = list.filter((r) => r.zone === zoneF);
       const el = u.searchParams.get('element');
       if (el) list = list.filter((r) => r.element_id === el);
       if (u.searchParams.get('expand') === 'map') list = list.map((r) => ({ ...r, map: r.map ? { id: r.map, name: w.rows.get('map').get(r.map)?.name ?? null } : null }));
@@ -680,7 +683,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       }
       for (const f of Object.keys(body)) {
         if (DROPPED.has(f)) delete body[f];
-        else if (REFUSED.has(f) || !(f === 'id' || f === 'hidden' || /^(x|atlas|shadow)_/.test(f) || f in FIELD_SCHEMA[type])) return json(422, envelope('invalid_request', REFUSED.has(f) ? `${f} is read-only.` : `Unknown field: ${f}`, { param: f }));
+        else if (REFUSED.has(f) || !(f === 'id' || f === 'hidden' || /^(x|atlas|shadow)_/.test(f) || f in FIELD_SCHEMA[type] || extraFields[type]?.includes(f))) return json(422, envelope('invalid_request', REFUSED.has(f) ? `${f} is read-only.` : `Unknown field: ${f}`, { param: f }));
       }
       if (!('name' in body)) return json(422, envelope('invalid_request', 'name is required.', { param: 'name' }));
       const hide = body.hidden ?? false;

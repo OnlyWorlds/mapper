@@ -1,7 +1,7 @@
 // Undo of a take off, and its redo, against the played keel (walk/keel.mjs).
 import { describe, expect, it } from 'vitest';
 import { keelFetch, playedKeel } from '../../walk/keel.mjs';
-import { backAlreadyWords, elementGoneWords, elsewhereWords, redoWords, undoWords } from '../core/board';
+import { BACK_AS_YOURS_LINE, backAlreadyWords, elementGoneWords, elsewhereWords, redoWords, undoWords } from '../core/board';
 import { WorldStore } from '../core/store';
 import { ReadQueue } from '../net/api';
 import { WriteClient } from '../net/write';
@@ -15,9 +15,10 @@ const PIN = id(5);
 const OWNER = 'ow_w_owner000000000000000000000000';
 const WAS = { id: PIN, name: 'Ben, asleep', description: 'By the well', map: MAP, element_type: 'character', element_id: BEN, x: 500, y: 600, z: 3, hidden: true, x_note: { by: 'hand' }, atlas_color: '#aa3300' };
 
-function setup({ worldPin = null as string | null } = {}) {
+function setup({ worldPin = null as string | null, more = {} as object, extraFields = {} as Record<string, string[]> } = {}) {
   const keel = playedKeel({
-    worlds: [{ id: W, name: 'World', pin: worldPin, rows: { map: [{ id: MAP, name: 'Isle', width: 2000, height: 2000 }], character: [{ id: BEN, name: 'Ben' }], pin: [{ ...WAS, created_at: '2026-01-01T00:00:00Z' }] } }],
+    extraFields,
+    worlds: [{ id: W, name: 'World', pin: worldPin, rows: { map: [{ id: MAP, name: 'Isle', width: 2000, height: 2000 }], character: [{ id: BEN, name: 'Ben' }], pin: [{ ...WAS, created_at: '2026-01-01T00:00:00Z', ...more }] } }],
     keys: { [OWNER]: { world: W, scope: 'write', kind: 'owner', role: 'owner', account: 'acc' } },
   });
   const store = new WorldStore();
@@ -146,6 +147,38 @@ describe('undo of a take off', () => {
     board.undoLast();
     await idle();
     expect(kept()).toEqual(WAS);
+  });
+
+  it('says a Pin somebody else had made is this person’s now, and says nothing of one that already was', async () => {
+    for (const [by, said] of [['mem-bea', BACK_AS_YOURS_LINE], [null, null]] as const) {
+      const { board, idle, kept } = setup({ more: { created_by: by } });
+      board.takeOut(PIN);
+      await idle();
+      board.undoLast();
+      await idle();
+      expect(kept()).toEqual(WAS);
+      expect(board.status).toBe(said);
+      expect(board.statusGood).toBe(said !== null);
+    }
+  });
+
+  it('brings back a field this page does not know, as it was; one the server keeps to itself is left out, and the Pin comes back all the same', async () => {
+    const { board, keel, idle, kept, creates } = setup({ more: { mood: { calm: 3 } }, extraFields: { pin: ['mood'] } });
+    board.takeOut(PIN);
+    await idle();
+    board.undoLast();
+    await idle();
+    expect(kept()).toEqual(WAS);
+    expect(keel.row(W, 'pin', PIN)!.mood).toEqual({ calm: 3 });
+    expect(creates()).toHaveLength(1);
+    const s = setup({ more: { seen_count: 12 } });
+    s.board.takeOut(PIN);
+    await s.idle();
+    s.board.undoLast();
+    await s.idle();
+    expect(s.kept()).toEqual(WAS);
+    expect(s.keel.row(W, 'pin', PIN)).not.toHaveProperty('seen_count');
+    expect([s.board.status, s.creates().length, s.board.redoTop?.name]).toEqual([null, 2, 'Ben']);
   });
 
   it('a take off refused leaves nothing to undo; a new act ends redo', async () => {
