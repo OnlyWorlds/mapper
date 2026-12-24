@@ -1400,9 +1400,12 @@ export class MapView implements ModeHost {
     return this.calendar && Number.isInteger(date) ? formatStep(this.calendar, date) : null;
   }
 
-  /** Asked once, when the first date is on the map. Nothing waits for it: until it comes a date is its number. */
+  /**
+   * Asked once, when a date is on the map and the map itself is read: the page reads one thing at a time, and
+   * this one never goes before the map's own. Nothing waits for it: until it comes a date is its number.
+   */
   private askCalendar(): void {
-    if (this.calendarAsked || this.time.el.hidden) return;
+    if (this.calendarAsked || this.time.el.hidden || !this.whole?.complete) return;
     const { host } = this;
     const asked = host.calendar?.();
     if (!asked) return;

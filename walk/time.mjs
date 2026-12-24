@@ -59,7 +59,11 @@ export async function timeWalk({ browser, which, check: count, base, only = null
       check(`part ${name} ran to its end`, false, String(e?.stack ?? e).split('\n').slice(0, 12).join(' ').slice(0, 1200));
     }
   };
-  const shot = async (page, name) => shots && (await page.screenshot({ path: `${shots}/${which}-${name}.png` }));
+  const shot = async (page, name) => {
+    if (!shots) return;
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.screenshot({ path: `${shots}/${which}-${name}.png` });
+  };
   const time = (page) => page.evaluate(() => window.__mapper.time);
   const date = async (page) => (await time(page)).date;
   const pinsNow = (page) => page.evaluate(() => window.__mapper.pins().map((p) => p.element).sort().join());
@@ -689,9 +693,10 @@ export async function timeWalk({ browser, which, check: count, base, only = null
     let let_go;
     const slow = await open((rows) => { rows.construct = [cal(ONE, 'The Count', 'AF')]; }, { wait: false, fault: { on: (r) => r.path.startsWith('/construct'), until: new Promise((r) => (let_go = r)) } });
     const before = await words(slow);
+    const whole = [await slow.page.evaluate(() => window.__mapper.scene.complete), (await pinsNow(slow.page)) === there(PINS, 320)];
     let_go();
     const came = await until(slow.page, (d) => document.querySelector('.time-now').textContent === d, DAY);
-    check('the line does not wait for it: numbers first, its words when it comes', before === '320' && came, before);
+    check('neither the map nor its line waits for it: numbers first, its words when it comes', before === '320' && whole.join() === 'true,true' && came, JSON.stringify([before, whole]));
     await shot(slow.page, 'calendar-1366');
     await slow.ctx.close();
     const own = await session(OWNER, LAPTOP, { mod: dated(-40, (rows) => { rows.construct = [cal(ONE, 'The Count', 'AF')]; }) });
