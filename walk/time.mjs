@@ -17,7 +17,7 @@ const E = { ford: id(360), muddle: id(361), song: id(362), unseen: id(999) };
 const MARKS = [-40, 100, 200, 210, 250, 260, 280, 320];
 
 /** `far`: the first date of all, for a long empty stretch before the rest. */
-const dated = (far = -40, more = null) => (rows, world) => {
+export const dated = (far = -40, more = null) => (rows, world) => {
   const square = (zone, n, points) => points.map(([x, y], i) => ({ id: id(n + i), name: '', map: ISLE, zone, x, y, order: i }));
   const land = (x) => [[x, 250], [x + 300, 250], [x + 300, 600], [x, 600]];
   rows.zone.push(

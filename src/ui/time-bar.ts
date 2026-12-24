@@ -3,6 +3,7 @@
 // and is told each date chosen. Nothing here is written anywhere: a date is a way of looking.
 //
 // One state: `date`, null for all dates. Then the line has no handle, and the words stand where the date would.
+import { ownDrags } from './own-drags';
 import { marksOf, spanDateRange, type Span } from '../core/dates';
 import { dateAt, markNear, playFrom, rowsOf, stepFrom, stopMs, timeLine, wordAt, xOf, type TimeLine } from '../core/time-line';
 import { ALL_DATES, PAUSE, PLAY, type Say } from '../core/time-words';
@@ -224,6 +225,7 @@ export class TimeBar {
       // With less motion asked for the marks are steps, for a pointer too.
       this.go(this.still.matches ? markNear(l, x) : dateAt(l, x));
     };
+    ownDrags(t);
     t.addEventListener('pointerdown', (e) => {
       if (!e.isPrimary || e.button !== 0 || !this.marks.length) return;
       e.preventDefault();

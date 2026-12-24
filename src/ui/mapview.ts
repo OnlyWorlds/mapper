@@ -30,6 +30,7 @@ import { countsLine, elementsLine, nameWords, outLine, partialCountsLine, plural
 import { Picture, type HeldPicture } from '../view/picture';
 import { LIT_R, MARK_RING_R, PIN_R, readTheme, Renderer, SELECT_RING_R, MAP_SIGN, SKETCH_R, SKETCH_SELECTED_R, type Theme } from '../view/render';
 import type { Surface3D } from '../view/three3d';
+import { ownDrags } from './own-drags';
 import { backButton, button, clear, h, isPhone, typeName } from './dom';
 import { goInSaid, keepGoInSaid } from './said';
 import { readMapSeconds } from './second-half';
@@ -722,6 +723,7 @@ export class MapView implements ModeHost {
 
   private listen3d(surface: Surface3D): void {
     const c = surface.canvas;
+    ownDrags(c);
     const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void) => c.addEventListener(type, fn);
     on('pointerdown', (e) => {
       this.els.tip.hidden = true;
@@ -1876,6 +1878,7 @@ export class MapView implements ModeHost {
 
   private listen(): void {
     const c = this.canvas;
+    ownDrags(c);
     const on = <K extends keyof HTMLElementEventMap>(t: EventTarget, type: K | string, fn: (e: never) => void, o?: AddEventListenerOptions) => {
       t.addEventListener(type, fn as EventListener, o);
       this.disposers.push(() => t.removeEventListener(type, fn as EventListener, o));
