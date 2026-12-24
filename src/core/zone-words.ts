@@ -4,7 +4,7 @@ import type { Shape } from './outline';
 import { plural } from './words';
 
 /** What an act did to a region or a line. */
-export type ZoneWhat = 'drawing' | 'outline' | 'name' | 'kind' | 'colour' | 'opacity' | 'deleting';
+export type ZoneWhat = 'drawing' | 'outline' | 'name' | 'kind' | 'colour' | 'opacity' | 'dates' | 'deleting';
 
 export const DRAW = 'Draw';
 export const DRAW_ROWS: readonly { shape: Shape; name: string; hint: string | null }[] = [
@@ -97,6 +97,7 @@ const DOING: Record<ZoneWhat, (name: string) => string> = {
   kind: (n) => `changing the kind of ${n}`,
   colour: (n) => `changing the colour of ${n}`,
   opacity: (n) => `changing the opacity of ${n}`,
+  dates: (n) => `changing the dates of ${n}`,
   deleting: (n) => `deleting ${n}`,
 };
 

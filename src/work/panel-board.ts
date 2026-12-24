@@ -38,6 +38,8 @@ export interface ZoneBoard {
   readonly takesActs: boolean;
   on(fn: () => void): () => void;
   retry(): void;
+  /** Something the person should know that no act of the board's says. */
+  tell(words: string): void;
   readonly zones: ZoneSide;
 }
 

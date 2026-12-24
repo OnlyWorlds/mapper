@@ -27,6 +27,9 @@ describe('what a save writes', () => {
     expect(items[0].element).not.toHaveProperty('parent_map');
     expect(items[1].element).toMatchObject({ shape: 'polygon', supertype: 'Territory', atlas_color: '#aa3300', atlas_opacity: 0.5 });
     expect(items[2].element).toEqual({ id: expect.any(String), name: '', shape: 'line' });
+    const d = draft();
+    const at = { ...d, zones: d.zones.map((z, i) => ({ ...z, start: i ? null : 0, end: 320 })) };
+    expect(saveItems(at, URL_).slice(1, 3).map((i) => ['start_date' in i.element, i.element.start_date, i.element.end_date])).toEqual([[true, 0, 320], [false, undefined, 320]]);
   });
 
   it('says what is still to be chosen', () => {

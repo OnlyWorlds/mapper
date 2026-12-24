@@ -13,6 +13,7 @@ import {
   addPin, addSketch, addZone, changeZone, keptForm, movePin, moveSketch, removePin, removeSketch, removeZone, renameMap, renameSketch, setLocation, setOutline, setParent, setSketchType, setWorld, typeSketches, undoTo, withNames,
   type Draft, type DraftWorld, type DraftZone, type PlacedElement,
 } from '../core/draft';
+import { dateOf } from '../core/dates';
 import { markerRow, pinRow, zoneRow } from '../core/draft-scene';
 import { applied, difference, isEmpty } from '../core/outline-diff';
 import { whole } from '../core/rows';
@@ -108,7 +109,13 @@ export class DraftBoard implements PanelBoard {
   }
 
   get status(): string | null {
-    return this.behind && this.lost.length ? `${this.notKept} ${LAST_CHANGE_LINE}` : this.notKept;
+    return this.behind && this.lost.length ? `${this.notKept} ${LAST_CHANGE_LINE}` : this.notKept ?? this.told;
+  }
+  /** Said over the map until the next act. */
+  private told: string | null = null;
+  tell(words: string): void {
+    this.told = words;
+    this.changed();
   }
   /** Behind another tab: what was done here that it does not have. Empty while this tab can still write. */
   get lost(): readonly string[] {
@@ -142,6 +149,7 @@ export class DraftBoard implements PanelBoard {
   }
 
   private set(next: Draft): void {
+    this.told = null;
     this.#now = withNames(next, this.names);
     this.keep();
     this.changed();
@@ -475,6 +483,8 @@ function lookOf(fields: Record<string, unknown>): Partial<Omit<DraftZone, 'id' |
     ...('name' in fields ? { name: String(fields.name ?? '') } : {}),
     ...('supertype' in fields ? { supertype: text(fields.supertype) } : {}),
     ...('atlas_color' in fields ? { color: text(fields.atlas_color) } : {}),
+    ...('start_date' in fields ? { start: dateOf(fields.start_date) } : {}),
+    ...('end_date' in fields ? { end: dateOf(fields.end_date) } : {}),
     ...('atlas_opacity' in fields ? { opacity: typeof fields.atlas_opacity === 'number' ? fields.atlas_opacity : null } : {}),
   };
 }

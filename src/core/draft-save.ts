@@ -31,12 +31,15 @@ export function saveNeeds(d: Draft): { world: boolean; types: number } {
   return { world: d.world === null, types: d.sketches.filter((s) => s.type === null).length };
 }
 
+/** A region's dates, those it has: part of the row it is made with. */
+const dates = (z: Draft['zones'][number]) => ({ ...(typeof z.start === 'number' ? { start_date: z.start } : {}), ...(typeof z.end === 'number' ? { end_date: z.end } : {}) });
+
 /** Every row of the map, in the order they are written. */
 export function saveItems(d: Draft, imageUrl: string): SaveItem[] {
   const out: SaveItem[] = [];
   out.push({ type: 'map', element: { id: d.id, name: d.name, image_url: imageUrl, width: d.width, height: d.height, ...(d.location ? { location: d.location } : {}), ...(d.parent ? { parent_map: d.parent } : {}) } });
   for (const z of d.zones) {
-    out.push({ type: 'zone', element: { id: z.id, name: z.name, shape: z.shape, ...(z.supertype ? { supertype: z.supertype } : {}), ...(z.color ? { atlas_color: z.color } : {}), ...(z.opacity !== null ? { atlas_opacity: z.opacity } : {}) } });
+    out.push({ type: 'zone', element: { id: z.id, name: z.name, shape: z.shape, ...(z.supertype ? { supertype: z.supertype } : {}), ...(z.color ? { atlas_color: z.color } : {}), ...(z.opacity !== null ? { atlas_opacity: z.opacity } : {}), ...dates(z) } });
   }
   for (const s of d.sketches) if (s.type) out.push({ type: s.type, element: { id: s.element, name: s.name } });
   for (const p of d.pins) out.push({ type: 'pin', element: { id: p.id, name: p.element.name ?? '', map: d.id, element_type: p.element.type, element_id: p.element.id, x: p.x, y: p.y } });

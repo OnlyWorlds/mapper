@@ -29,7 +29,7 @@ import { OwApiError, OwPreconditionFailedError } from '@onlyworlds/sdk';
 import { elsewhereWords, NO_NAME, refusalWords, type NotDone, type UndoEntry } from '../core/board';
 import { batchesOf, readBatch, type SaveItem } from '../core/draft-save';
 import { readOutline, sameOutline, type Outline, type Shape } from '../core/outline';
-import { difference, inverse, isEmpty, stands, unmoved, writes, zoneChanged, zoneMade, zoneRemoved, type Difference, type Write } from '../core/outline-diff';
+import { difference, inverse, isEmpty, stands, unmoved, writes, zoneChanged, zoneMade, zoneRemoved, ZONE_DATES, type Difference, type Write } from '../core/outline-diff';
 import { goneWords, partOf, partWords, restOf, type ZoneDraft } from '../core/outline-part';
 import { readsAs } from '../core/put-back';
 import { linkId, str, withoutUnknown } from '../core/rows';
@@ -241,11 +241,11 @@ export class ZoneActs {
     return this.start({ id: before.zone, map: before.map, name: this.nameOf(before.zone, after.shape), shape: after.shape, what: 'outline', notDone: 'saved', check: 'outline', before, d, onEnd });
   }
 
-  /** The Zone's own fields, one at a time: its name, its kind, its colour or its opacity. */
+  /** The Zone's own fields, one at a time: its name, its kind, its colour, its opacity, or its two dates. */
   fields(id: string, map: string, fields: Record<string, unknown>, what: ZoneWhat): boolean {
     const row = this.rowNow(id);
     if (!row || this.held(id)) return false;
-    const d = zoneChanged(row, fields);
+    const d = zoneChanged(row, fields, what === 'dates' ? ZONE_DATES : []);
     if (isEmpty(d)) return false;
     const shape: Shape = row.shape === 'line' ? 'line' : 'polygon';
     return this.start({ id, map, name: str(row, 'name') ?? NO_ZONE_NAME[shape], shape, what, notDone: 'saved', check: 'seq', d });
@@ -793,7 +793,9 @@ export class ZoneActs {
   private landed(j: Job, w: Write, row: Row | null): 'landed' | 'not' | 'moved' {
     if (w.op === 'create') return !row ? 'not' : readsAs(row, w.body) ? 'landed' : 'moved';
     if (!row) return w.op === 'delete' ? 'landed' : 'moved';
-    if (w.op === 'patch' && Object.entries(w.fields).every(([k, v]) => (row[k] ?? null) === (v ?? null))) return 'landed';
+    // What it changes says whether it is in: a field written along as it was (the other of two dates) may be somebody's since.
+    const was = j.d.patch.find((p) => p.id === w.id)?.from ?? {};
+    if (w.op === 'patch' && Object.entries(w.fields).every(([k, v]) => (row[k] ?? null) === (v ?? null) || (k in was && (was[k] ?? null) === (v ?? null)))) return 'landed';
     return seqOf(row) === j.seqs.get(w.id) ? 'not' : 'moved';
   }
 

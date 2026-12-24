@@ -319,6 +319,12 @@ export class Board {
     this.statusShown = false;
   }
 
+  /** Something said over the map that is no act's own word. */
+  tell(words: string): void {
+    this.say(words);
+    this.changed();
+  }
+
   /** The last word was drawn on a board page. */
   shown(): void {
     if (this.status) this.statusShown = true;

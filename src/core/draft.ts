@@ -57,6 +57,9 @@ export interface DraftZone {
   supertype: string | null;
   color: string | null;
   opacity: number | null;
+  /** When it is there. A map kept before regions had dates has neither. */
+  start?: number | null;
+  end?: number | null;
 }
 
 export interface DraftMarker {
@@ -342,7 +345,7 @@ export function outlineOf(d: Draft, zone: string): DraftMarker[] {
 /** A region or a road, with its points in order: nothing is made of too few points. */
 export function addZone(d: Draft, shape: 'polygon' | 'line', points: readonly (readonly [number, number])[], look: Partial<Omit<DraftZone, 'id' | 'shape'>> = {}, at = Date.now()): Made {
   if (points.length < MIN_POINTS[shape]) return { draft: d, id: null };
-  const zone: DraftZone = { id: newId(), name: look.name?.trim() ?? '', shape, supertype: look.supertype ?? null, color: look.color ?? null, opacity: look.opacity ?? null };
+  const zone: DraftZone = { id: newId(), name: look.name?.trim() ?? '', shape, supertype: look.supertype ?? null, color: look.color ?? null, opacity: look.opacity ?? null, start: look.start ?? null, end: look.end ?? null };
   const markers = points.map(([x, y], i) => {
     const [mx, my] = clampDrop(x, y, frameOf(d));
     return { id: newId(), zone: zone.id, x: mx, y: my, order: i * ORDER_STEP };
@@ -356,6 +359,8 @@ export function changeZone(d: Draft, id: string, look: Partial<Omit<DraftZone, '
   if (look.supertype !== undefined) part.supertype = look.supertype;
   if (look.color !== undefined) part.color = look.color;
   if (look.opacity !== undefined) part.opacity = look.opacity;
+  if (look.start !== undefined) part.start = look.start;
+  if (look.end !== undefined) part.end = look.end;
   return edit(d, 'zones', id, part, at);
 }
 
@@ -422,7 +427,7 @@ export function keptForm(d: Draft): Draft {
     parent: d.parent,
     pins: d.pins.map((p) => ({ id: p.id, element: { id: p.element.id, type: p.element.type, name: secret ? null : p.element.name }, x: p.x, y: p.y })),
     sketches: d.sketches.map((s) => ({ id: s.id, element: s.element, name: s.name, type: s.type, x: s.x, y: s.y })),
-    zones: d.zones.map((z) => ({ id: z.id, name: z.name, shape: z.shape, supertype: z.supertype, color: z.color, opacity: z.opacity })),
+    zones: d.zones.map((z) => ({ id: z.id, name: z.name, shape: z.shape, supertype: z.supertype, color: z.color, opacity: z.opacity, start: z.start ?? null, end: z.end ?? null })),
     markers: d.markers.map((k) => ({ id: k.id, zone: k.zone, x: k.x, y: k.y, order: k.order })),
     made: d.made,
     changed: d.changed,

@@ -9,7 +9,7 @@ import type { Row } from './types';
 export const heldUrl = (id: string): string => `draft:${id}`;
 
 export function zoneRow(z: DraftZone): Row {
-  return { id: z.id, type: 'zone', name: z.name, shape: z.shape, supertype: z.supertype, atlas_color: z.color, atlas_opacity: z.opacity };
+  return { id: z.id, type: 'zone', name: z.name, shape: z.shape, supertype: z.supertype, atlas_color: z.color, atlas_opacity: z.opacity, start_date: z.start ?? null, end_date: z.end ?? null };
 }
 
 export function markerRow(d: Pick<Draft, 'id'>, k: DraftMarker): Row {

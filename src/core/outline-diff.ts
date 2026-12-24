@@ -203,8 +203,15 @@ export function zoneMade(fields: Fields, o: Outline): Difference {
   return make([{ name: '', ...fields, type: 'zone', id: o.zone, shape: o.shape }, ...markerRows({ ...o, points: o.points.map((p, i) => ({ ...p, order: orders[i] })) })], [], []);
 }
 
-/** Fields of the Zone itself (its name, kind, colour, opacity), those that change. A field it had no value for goes back to null. */
-export function zoneChanged(zone: Row, fields: Fields): Difference {
+/** A Zone's two dates: one thing, so a change to one is written with the other as it was. */
+export const ZONE_DATES = ['start_date', 'end_date'] as const;
+
+/**
+ * Fields of the Zone itself (its name, kind, colour, opacity, dates), those that change. A field it had no value
+ * for goes back to null. `whole`: fields that go together, all of them written when one changes, so that an undo
+ * still stands only while none of them is anybody else's.
+ */
+export function zoneChanged(zone: Row, fields: Fields, whole: readonly string[] = []): Difference {
   const from: Fields = {};
   const to: Fields = {};
   for (const [k, v] of Object.entries(fields)) {
@@ -212,6 +219,7 @@ export function zoneChanged(zone: Row, fields: Fields): Difference {
     from[k] = zone[k] ?? null;
     to[k] = v ?? null;
   }
+  if (Object.keys(to).length) for (const k of whole) if (!(k in to)) from[k] = to[k] = zone[k] ?? null;
   return make([], Object.keys(to).length ? [{ type: 'zone', id: zone.id, from, to }] : [], []);
 }
 

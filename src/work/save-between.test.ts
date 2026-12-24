@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { playedIdb } from '../../walk/idb.mjs';
 import { keelFetch, playedKeel } from '../../walk/keel.mjs';
-import { addPin, addSketch, addZone, movePin, newDraft, removePin, removeSketch, removeZone, renameSketch, setLocation, setWorld, typeSketches, undoTo, type Draft } from '../core/draft';
+import { addPin, addSketch, addZone, changeZone, movePin, newDraft, removePin, removeSketch, removeZone, renameSketch, setLocation, setWorld, typeSketches, undoTo, type Draft } from '../core/draft';
 import { saveItems } from '../core/draft-save';
 import { ReadQueue } from '../net/api';
 import { DraftStore, STORE_WORDS } from '../net/drafts';
@@ -27,7 +27,7 @@ function draft(pins = 3, o: { location?: string } = {}): Draft {
   let d = newDraft({ name: 'Coast', picture: { width: 800, height: 600, type: 'image/webp', bytes: PICTURE.size }, world: SIKELIA, ...o });
   for (let i = 0; i < pins; i++) d = addPin(d, ada, 10 + i, 7).draft;
   d = typeSketches(addSketch(d, 'Old mill', 9, 9).draft, 'location');
-  return addZone(d, 'polygon', [[1, 1], [90, 1], [90, 90]], { name: 'Reach' }).draft;
+  return addZone(d, 'polygon', [[1, 1], [90, 1], [90, 90]], { name: 'Reach', start: 0, end: 320 }).draft;
 }
 
 async function setup(d: Draft) {
@@ -93,6 +93,46 @@ async function half(d = draft(), then: 'lose' | 'drop' | 'late' = 'lose') {
 const cramped = (s: Setup) => ({ put: async (x: Draft) => (Object.keys(x.save?.sent ?? {}).length ? { ok: false as const, why: 'full' as const, words: STORE_WORDS.full } : s.store.put(x)), delete: s.store.delete.bind(s.store) });
 
 const drop = (s: Setup, d: Draft, id: string) => s.put('pin', { id, map: d.id, element_type: 'character', element_id: ADA, x: 1, y: 1 });
+
+describe('the dates of a region on a map only in this browser', () => {
+  const span = (s: Setup, d: Draft) => { const z = s.keel.row(W, 'zone', d.zones[0].id); return [z?.start_date, z?.end_date]; };
+  it('go with the Zone’s own create: no call of their own', async () => {
+    const d = draft();
+    const s = await setup(d);
+    expect((await s.save(d)).ok).toBe(true);
+    expect([span(s, d), s.keel.log.filter((r) => r.m === 'PATCH')]).toEqual([[0, 320], []]);
+  });
+  it('a save cut after the Zones, and pressed again, keeps them; one changed between the presses goes in', async () => {
+    for (const how of ['lose', 'drop', 'late'] as const) for (const change of [false, true]) {
+      const d = draft();
+      const s = await setup(d);
+      let n = 0;
+      s.keel.fault({ on: (r) => isBulk(r) && ++n === 2, then: how });
+      stopped(await s.save(d, { batchRows: 2 }));
+      expect(span(s, d), how).toEqual([0, 320]);
+      let now = (await s.read())!;
+      expect([now.zones[0].start, now.zones[0].end]).toEqual([0, 320]);
+      if (change) now = changeZone(now, now.zones[0].id, { start: null, end: 400 });
+      const again = await s.save(now, { batchRows: 2 });
+      expect(again.ok, `${how} ${change}`).toBe(true);
+      expect(span(s, d).map((v) => v ?? null), `${how} ${change}`).toEqual(change ? [null, 400] : [0, 320]);
+      expect(s.keel.rows(W, 'zone')).toHaveLength(1);
+      expect(s.lacks(now)).toBe('');
+    }
+  });
+  it('a map kept before regions had dates opens and saves as it was', async () => {
+    const d = draft();
+    const old = { ...d, zones: d.zones.map(({ start: _s, end: _e, ...z }) => z) } as Draft;
+    const s = await setup(old);
+    // What the browser holds is put back to what the version before wrote: no such keys at all.
+    const read = (await s.read())!;
+    const before = { ...read, zones: read.zones.map(({ start: _s, end: _e, ...z }) => z) } as Draft;
+    expect(Object.keys(before.zones[0])).toEqual(['id', 'name', 'shape', 'supertype', 'color', 'opacity']);
+    expect((await s.save(before)).ok).toBe(true);
+    const row = s.keel.row(W, 'zone', d.zones[0].id)!;
+    expect(['start_date' in row, 'end_date' in row, s.lacks(before)]).toEqual([false, false, '']);
+  });
+});
 
 describe('the map is read back whole before it leaves the computer', () => {
   it('the played server’s delete empties every link to what is gone, as the real one does', async () => {

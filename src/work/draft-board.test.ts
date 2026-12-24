@@ -76,7 +76,7 @@ async function every(b: DraftBoard): Promise<string[]> {
   now = { ...now, points: [now.points[0], { id: 'more', x: 60, y: 5, order: null, row: null }, ...now.points.slice(1)] };
   await did(b.zones.outline(outline(), now));
   expect(outline().points.map((p) => [p.x, p.y])).toEqual([[20, 20], [60, 5], [90, 1], [1, 90]]);
-  for (const [f, what] of [[{ name: 'Fen' }, 'name'], [{ supertype: 'Marsh' }, 'kind'], [{ atlas_color: '#c93a34' }, 'colour'], [{ atlas_opacity: 0.4 }, 'opacity'], [{ atlas_color: null }, 'colour']] as const) await did(b.zones.fields(zone, '', f, what));
+  for (const [f, what] of [[{ name: 'Fen' }, 'name'], [{ supertype: 'Marsh' }, 'kind'], [{ atlas_color: '#c93a34' }, 'colour'], [{ atlas_opacity: 0.4 }, 'opacity'], [{ atlas_color: null }, 'colour'], [{ start_date: -5, end_date: 320 }, 'dates']] as const) await did(b.zones.fields(zone, '', f, what));
   await did(b.zones.remove(zone, '', { create: [], patch: [], remove: [], back: false }));
   await did(b.takeOut(pin));
   b.deleteSketch('', s.id);
@@ -88,7 +88,7 @@ describe('a draft’s board', () => {
   it('takes every act, writes each down, and undoes and does each again', async () => {
     const { board, kept } = await setup();
     const states = await every(board);
-    expect(states).toHaveLength(18);
+    expect(states).toHaveLength(19);
     expect(drawing((await kept())!)).toBe(states.at(-1));
     for (let i = states.length - 2; i >= 0; i--) {
       expect(board.undoLast()).toBe(true);

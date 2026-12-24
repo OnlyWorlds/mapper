@@ -10,6 +10,8 @@ import { canRemove, insertPoint, landing, movePoint, moveShape, reach, readOutli
 import { cancel, canFinish, drawn, finish, startDrawing, stroke, undoLast, wouldClose, type Aim, type Drawing } from '../core/outline-draw';
 import { zoneRemoved, type Difference } from '../core/outline-diff';
 import { nameSpot } from '../core/outline-name';
+import { elementSpan, type Span } from '../core/dates';
+import { datesLeftWords } from '../core/time-words';
 import { linkId, str } from '../core/rows';
 import { toneOf } from '../core/tones';
 import type { Row, ZoneItem } from '../core/types';
@@ -27,6 +29,7 @@ import type { ZoneBoard } from '../work/panel-board';
 import { button, clear, h, isPhone } from './dom';
 import type { MapTool, MapView } from './mapview';
 import { snapSaid } from './said';
+import { DateFields } from './zone-dates';
 
 /** How near another region's point a point lands on it, and how near the first point a press finishes (screen pixels). */
 const SNAP_PX = 10;
@@ -144,7 +147,7 @@ export class ZoneTools implements MapTool {
   private acts = new Map<string, HTMLButtonElement>();
   private others: [number, number][] = [];
   private othersOf: unknown = null;
-  private card: { id: string; el: HTMLElement; head: HTMLElement; type: HTMLElement; said: HTMLElement; fields: Fields; acts: HTMLElement; shown: string } | null = null;
+  private card: { id: string; shape: Shape; el: HTMLElement; head: HTMLElement; type: HTMLElement; said: HTMLElement; fields: Fields; dates: DateFields; acts: HTMLElement; shown: string } | null = null;
   private asking: { id: string; is: 'counting' } | { id: string; is: 'asked'; d: Difference; points: number; maps: number; links: string[] } | { id: string; is: 'failed' } | null = null;
   private kinds: string[] = kindsOffered([]);
   private kindsRead = false;
@@ -194,12 +197,24 @@ export class ZoneTools implements MapTool {
 
   /** A field of the open card says something new and has not been left, so it is not saved yet. */
   typing(): boolean {
-    return !!this.card?.fields.unsaved();
+    return !!this.card && (this.card.fields.unsaved() || this.card.dates.unsaved());
   }
 
   /** The fields of the open card are left now, and what was typed in them kept. */
   leaveFields(): void {
-    this.card?.fields.leave();
+    this.leaveTyped();
+  }
+
+  /** Every field of the card saved as if it had been left. Dates that could not be are said over the map: their card may be gone. */
+  private leaveTyped(): void {
+    const c = this.card;
+    if (!c) return;
+    c.fields.leave();
+    const row = this.o.board.zones.rowNow(c.id);
+    const name = str(row, 'name') ?? NO_ZONE_NAME[c.shape];
+    const why = c.dates.leave();
+    // (One that is gone has no dates to write again.)
+    if (why && row) queueMicrotask(() => this.o.board.tell(datesLeftWords(name, why)));
   }
 
   /** What the page says of it while the tools are off for want of a PIN, or null. */
@@ -1027,10 +1042,11 @@ export class ZoneTools implements MapTool {
       this.asking = null;
       const shape: Shape = row.shape === 'line' ? 'line' : 'polygon';
       const fields = new Fields(shape, this.view!.usualColour(shape), { commit: (what, look) => this.save(id, what, look) });
+      const dates = new DateFields({ save: (d) => this.saveDates(id, d), called: (n) => this.view?.dateCalled(n) ?? null });
       const [head, type, said, acts] = [h('h2', { class: 'el-name' }), h('p', { class: 'type' }), h('p', { class: 'kind-said' }), h('div', { class: 'zone-card-acts' })];
       this.readKinds();
       fields.offer(this.kinds);
-      this.card = { id, head, type, said, fields, acts, shown: '', el: h('div', { class: 'block zone-card' }, head, type, said, fields.el, acts) };
+      this.card = { id, shape, head, type, said, fields, dates, acts, shown: '', el: h('div', { class: 'block zone-card' }, head, type, said, fields.el, dates.el, acts) };
     }
     this.renderCard(row);
     return this.card!.el;
@@ -1038,7 +1054,7 @@ export class ZoneTools implements MapTool {
 
   /** The card is closed or another opens: what was typed in it and not yet saved is saved. */
   leaveCard(): void {
-    this.card?.fields.leave();
+    this.leaveTyped();
     this.card = null;
   }
 
@@ -1059,6 +1075,8 @@ export class ZoneTools implements MapTool {
     c.fields.set(this.lookOf(c.id));
     const rest = board.zones.held(c.id) || !board.takesActs;
     c.fields.rest(rest);
+    c.dates.set(elementSpan(row, 'zone'));
+    c.dates.rest(rest);
     // The presses stay the same ones while what they say does: a name saved as one of them is pressed loses no press.
     const key = JSON.stringify([rest, this.asking && { ...this.asking, d: null }]);
     const q = c.acts.querySelector('#zone-delete-q');
@@ -1102,7 +1120,7 @@ export class ZoneTools implements MapTool {
   /** Delete asks once, and says what goes: every point it has on every map, and what links to it, is read first. */
   async askDelete(id: string): Promise<void> {
     if (this.asking?.id === id && this.asking.is === 'counting') return;
-    this.card?.fields.leave();
+    this.leaveTyped();
     this.ask(id, { id, is: 'counting' });
     try {
       const { zone, markers, links } = await this.o.readZone(id);
@@ -1133,6 +1151,16 @@ export class ZoneTools implements MapTool {
     } else if (what === 'colour') {
       if (look.colour !== was.colour) one({ atlas_color: look.colour }, 'colour');
     } else if (look.opacity !== was.opacity) one({ atlas_opacity: look.opacity }, 'opacity');
+    const row = zones.rowNow(id);
+    if (row && this.card?.id === id) this.renderCard(row);
+  }
+
+  /** One date left, or both where one waited for the other: written as one act, with one Undo. */
+  private saveDates(id: string, d: Partial<Span>): void {
+    const { zones } = this.o.board;
+    const fields = { ...('start' in d ? { start_date: d.start } : {}), ...('end' in d ? { end_date: d.end } : {}) };
+    this.view?.boardActed();
+    zones.fields(id, this.o.mapId, fields, 'dates');
     const row = zones.rowNow(id);
     if (row && this.card?.id === id) this.renderCard(row);
   }

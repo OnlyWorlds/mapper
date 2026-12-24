@@ -663,6 +663,7 @@ const DO: Record<string, (s: S) => unknown> = {
   draw: (s) => thorn(s),
   outline: (s) => s.board.zones.outline(s.here(), outlined(s.here())),
   field: (s) => s.board.zones.fields(FEN, MAP, { name: 'Fenmere' }, 'name'),
+  dates: (s) => s.board.zones.fields(FEN, MAP, { start_date: 100, end_date: 200 }, 'dates'),
   delete: (s) => s.board.zones.remove(FEN, MAP, s.ask()),
 };
 const ACTS = Object.keys(DO).flatMap((a) => [a, `undo ${a}`, `redo ${a}`]);
@@ -903,5 +904,121 @@ describe('each call of each act cut, and something happening before the next ste
     expect(rows.length).toBeGreaterThan(700);
     expect(unguarded).toBe(6);
     if ((globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.TABLE) console.log(`TABLE ${rows.length}, and ${left} left out\n${rows.join('\n')}`);
+  });
+});
+
+describe('From and Until: each call cut, and something done before the next press', () => {
+  const span = (s: S): [unknown, unknown] | null => {
+    const z = s.keel.row(W, 'zone', FEN);
+    return z && [z.start_date ?? null, z.end_date ?? null];
+  };
+  const page = (s: S): [unknown, unknown] | null => {
+    const z = s.store.get(FEN);
+    return z ? [z.start_date ?? null, z.end_date ?? null] : null;
+  };
+  /** There from 100 until 200, read by the page. */
+  const begin = () => {
+    const s = setup();
+    s.keel.patchDirect(W, 'zone', FEN, { start_date: 100, end_date: 200 });
+    s.store.put('zone', [s.keel.row(W, 'zone', FEN)!]);
+    return s;
+  };
+  const set = (s: S, d: object) => s.board.zones.fields(FEN, MAP, d as Record<string, unknown>, 'dates');
+  const WRITES: Record<string, { go: (s: S) => unknown; ready?: (s: S) => Promise<unknown>; to: [number | null, number | null]; back: [number | null, number | null] }> = {
+    'From 150': { go: (s) => set(s, { start_date: 150 }), to: [150, 200], back: [100, 200] },
+    'Until 180': { go: (s) => set(s, { end_date: 180 }), to: [100, 180], back: [100, 200] },
+    'From emptied': { go: (s) => set(s, { start_date: null }), to: [null, 200], back: [100, 200] },
+    'both, 300 to 400': { go: (s) => set(s, { start_date: 300, end_date: 400 }), to: [300, 400], back: [100, 200] },
+    'undo of From 150': { ready: async (s) => (set(s, { start_date: 150 }), s.idle()), go: (s) => s.board.undoLast(), to: [100, 200], back: [150, 200] },
+    'redo of From 150': { ready: async (s) => (set(s, { start_date: 150 }), await s.idle(), await s.undo()), go: (s) => s.board.redoLast(), to: [150, 200], back: [100, 200] },
+  };
+  /** What somebody else does, and what of theirs must then stand; or what the person does next. */
+  const NEXT: Record<string, { do: (s: S) => unknown; theirs?: Record<string, unknown>; gone?: true; own?: true }> = {
+    'nothing': { do: () => null },
+    'their Until moved to 120': { do: (s) => s.keel.patchDirect(W, 'zone', FEN, { end_date: 120 }), theirs: { end_date: 120 } },
+    'their From moved to 190': { do: (s) => s.keel.patchDirect(W, 'zone', FEN, { start_date: 190 }), theirs: { start_date: 190 } },
+    'their name for it': { do: (s) => s.keel.patchDirect(W, 'zone', FEN, { name: 'Mire' }), theirs: { name: 'Mire' } },
+    'a point of theirs moved': { do: (s) => s.keel.patchDirect(W, 'marker', id(21), { x: 999 }) },
+    'the region deleted': { do: (s) => s.keel.deleteDirect(W, 'zone', FEN), gone: true },
+    'the map deleted': { do: (s) => s.keel.deleteDirect(W, 'map', MAP) },
+    'a second press: From 110': { do: (s) => set(s, { start_date: 110 }), own: true },
+    'Undo pressed': { do: (s) => s.board.undoLast(), own: true },
+  };
+  const lines: string[] = [];
+  const at = (v: [unknown, unknown] | null) => (v ? `${v[0] ?? 'open'} to ${v[1] ?? 'open'}` : 'no region');
+  it.each(Object.keys(WRITES))('%s: never an end before its start, never over somebody else, and Undo takes back what the page says was done', async (what) => {
+    const bad: string[] = [];
+    const w = WRITES[what];
+    for (const how of ['lose', 'drop', 'late'] as const) for (const [event, n] of Object.entries(NEXT)) for (const cut of ['the write', 'its look', 'the read after'] as const) {
+      if (cut !== 'the write' && how !== 'drop') continue;
+      const s = begin();
+      await w.ready?.(s);
+      const where = `${what}, ${cut} ${how}, ${event}`;
+      let hit = false;
+      if (cut === 'the write') s.keel.fault({ on: (r) => r.m === 'PATCH' && (hit = true), then: how });
+      else {
+        // The write is lost on its way back, and then the look for it, or what is read after that look, is cut.
+        s.keel.fault({ on: (r) => r.m === 'PATCH', then: 'lose' });
+        let reads = 0;
+        s.keel.fault({ on: (r) => s.keel.log.some((x) => x.m === 'PATCH') && r.m === 'GET' && ++reads === (cut === 'its look' ? 1 : 2) && (hit = true), then: 'drop' });
+      }
+      // What happens, happens before anything else of the page's gets through.
+      let done = false;
+      if (!n.own) s.keel.fault({ on: () => hit && !done, then: () => ((done = true), n.do(s), null) });
+      w.go(s);
+      await s.idle();
+      if (n.own || !done) n.do(s);
+      await s.idle();
+      for (let k = 0; k < 4 && s.board.statusRetry; k++) {
+        s.board.retry();
+        await s.idle();
+      }
+      s.keel.clearFaults();
+      s.keel.land();
+      const world = span(s);
+      const said = s.board.status;
+      const top = s.board.undoTop;
+      const wrong: string[] = [];
+      if (s.board.unconfirmed) wrong.push('it still waits');
+      if (n.gone ? world : !world) wrong.push('the region is not as they left it');
+      if (world && world[0] !== null && world[1] !== null && Number(world[1]) < Number(world[0]) && !n.theirs) wrong.push(`an end before its start: ${at(world)}`);
+      for (const [k, v] of Object.entries(n.theirs ?? {})) if (s.keel.row(W, 'zone', FEN)![k] !== v) wrong.push(`theirs is written over: ${k}`);
+      if (event === 'nothing' && (said || JSON.stringify(world) !== JSON.stringify(w.to))) wrong.push(`with nobody about: ${at(world)}, ${said}`);
+      if (!said && !n.own && !n.theirs?.start_date && !n.theirs?.end_date && !n.gone && JSON.stringify(world) !== JSON.stringify(w.to)) wrong.push(`nothing said, and the world has ${at(world)}`);
+      const shows = page(s);
+      if (how !== 'late' && !said && JSON.stringify(shows) !== JSON.stringify(world) && !(n.theirs && !done)) wrong.push(`the page has ${at(shows)}, the world ${at(world)}`);
+      // Undo, once: it takes back its own act, or says that somebody changed the region.
+      const undoes = top?.act === 'zone' ? 'Undo' : 'nothing to undo';
+      if (top) await s.undo();
+      const after = span(s);
+      if (after && after[0] !== null && after[1] !== null && Number(after[1]) < Number(after[0]) && JSON.stringify(after) !== JSON.stringify(world)) wrong.push(`after Undo an end before its start: ${at(after)}`);
+      for (const [k, v] of Object.entries(n.theirs ?? {})) if (s.keel.row(W, 'zone', FEN)![k] !== v) wrong.push(`Undo wrote over theirs: ${k}`);
+      if (event === 'nothing' && what.startsWith('undo') === false && top && JSON.stringify(after) !== JSON.stringify(w.back)) wrong.push(`Undo gives ${at(after)}`);
+      if (wrong.length) bad.push(`${where}: ${wrong.join('; ')}`);
+      lines.push(`| ${what} | ${cut}, ${how} | ${event} | ${at(world)} | ${said ?? 'nothing'} | ${undoes === 'Undo' ? `${at(after)}${s.board.status ? `: ${s.board.status}` : ''}` : undoes} |`);
+    }
+    expect(bad).toEqual([]);
+  }, 60_000);
+  it('an undo of one date is refused once somebody has changed the other: together they could end before they start', async () => {
+    const s = begin();
+    set(s, { start_date: 50 });
+    await s.idle();
+    s.keel.patchDirect(W, 'zone', FEN, { end_date: 70 });
+    s.store.put('zone', [s.keel.row(W, 'zone', FEN)!]);
+    await s.undo();
+    expect([span(s), s.board.status]).toEqual([[50, 70], elsewhereWords('The Fen', 'undone')]);
+  });
+  it('one act writes the two dates and nothing else, tied to what was read', async () => {
+    const s = begin();
+    const seq = s.keel.row(W, 'zone', FEN)!.change_seq;
+    set(s, { start_date: -5 });
+    await s.idle();
+    const [w] = s.keel.log.filter((r) => r.m !== 'GET');
+    expect([w.m, w.path, JSON.parse(w.body!), w.ifMatch]).toEqual(['PATCH', `/zone/${FEN}/`, { start_date: -5, end_date: 200 }, `"${seq}"`]);
+    expect(s.board.undoSaid).toBe('Undo changing the dates of The Fen');
+  });
+  it('the table, when it is asked for', () => {
+    expect(lines.length).toBe(Object.keys(WRITES).length * Object.keys(NEXT).length * 5);
+    if ((globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.TABLE) console.log(`DATES ${lines.length}\n${lines.join('\n')}`);
   });
 });
