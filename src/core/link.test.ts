@@ -1,4 +1,4 @@
-import { linkFields } from '@onlyworlds/sdk';
+import { ELEMENT_TYPES, linkFields } from '@onlyworlds/sdk';
 import { describe, expect, it } from 'vitest';
 import { busyWords, holdsLink, linePhrase, linkTargets, linkWords, noneFor, offerSheet, offerText, relationListFor, relationPlan, type End, type SheetInput } from './link';
 import type { Row } from './types';
@@ -56,6 +56,20 @@ describe('the offer is linkFields exactly', () => {
     const texts = s.groups[0].offers.map((o) => o.text);
     expect(texts).toEqual(['part of', 'rival of', 'partner of', 'sends extracted goods to', 'sends industry goods to']);
     expect(texts.every((t) => t === t.toLowerCase())).toBe(true);
+  });
+  it('two fields of one holder that read alike each say their field; a card and a line keep the words alone', () => {
+    const cat: End = { id: 'c-cat', type: 'creature', name: 'the Cat' };
+    const leap: End = { id: 'l-leap', type: 'ability', name: 'Leap' };
+    const texts = offerSheet(input(cat, leap)).groups.flatMap((g) => g.offers.map((o) => `${o.field}: ${o.text}`));
+    expect(texts).toContain('abilities: can use (abilities)');
+    expect(texts).toContain('actions: can use (actions)');
+    expect(linkWords('the Cat', 'creature', 'actions', 'Leap')).toBe('the Cat: can use Leap');
+    expect(linePhrase(cat, leap, [{ source: cat.id, field: 'actions', target: leap.id }])?.text).toBe('can use');
+  });
+  it('no list has two offers of one holder with the same words, whatever the two types', () => {
+    for (const a of ELEMENT_TYPES) for (const b of ELEMENT_TYPES) {
+      for (const g of offerSheet(input({ id: 'a', type: a, name: 'A' }, { id: 'b', type: b, name: 'B' })).groups) expect(new Set(g.offers.map((o) => o.text)).size, `${a} ${b}`).toBe(g.offers.length);
+    }
   });
 });
 

@@ -152,6 +152,15 @@ function offerOf(holder: End, other: End, field: string, kind: Offer['kind'], i:
   };
 }
 
+/**
+ * Two fields of one holder can read alike (a Creature's `abilities` and `actions`, "can use" both): each of
+ * those says its field's label after its words. A card and a drawn line keep the words alone.
+ */
+function toldApart(offers: Offer[]): Offer[] {
+  const alike = (o: Offer) => offers.some((x) => x !== o && x.text === o.text);
+  return offers.map((o) => (alike(o) ? { ...o, text: `${o.text} (${fieldLabel(o.field).toLowerCase()})` } : o));
+}
+
 /** An offer whose holder has a write queued or in flight is off, with these words. */
 export function busyWords(name: string): string {
   return `A change to ${name} is still saving. Link it when it is saved.`;
@@ -172,12 +181,12 @@ export function offerSheet(i: SheetInput): OfferSheet {
   const groups: OfferGroup[] = [];
   if (start.type === other.type) {
     const [holder, named] = i.swapped ? [other, start] : [start, other];
-    groups.push({ head: `On ${holder.name}`, holder: holder.id, offers: fields.map((f) => offerOf(holder, named, f.field, f.kind, i)) });
+    groups.push({ head: `On ${holder.name}`, holder: holder.id, offers: toldApart(fields.map((f) => offerOf(holder, named, f.field, f.kind, i))) });
     return { groups, filter: fields.length > FILTER_PAST, swap: true, none: null };
   }
   for (const [holder, named] of [[start, other], [other, start]] as const) {
     const mine = fields.filter((f) => f.on === holder.type);
-    if (mine.length) groups.push({ head: `On ${holder.name}`, holder: holder.id, offers: mine.map((f) => offerOf(holder, named, f.field, f.kind, i)) });
+    if (mine.length) groups.push({ head: `On ${holder.name}`, holder: holder.id, offers: toldApart(mine.map((f) => offerOf(holder, named, f.field, f.kind, i))) });
   }
   return { groups, filter: fields.length > FILTER_PAST, swap: false, none: null };
 }
