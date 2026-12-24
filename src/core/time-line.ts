@@ -43,6 +43,38 @@ export function timeLine(marks: readonly number[], range: { min: number; max: nu
   return { length, knots, dots, gap: broken ? { from: knots[at - 1].x, to: knots[at].x } : null };
 }
 
+/** A word that stands on the line's row of words, from its left edge to its right. */
+type Box = readonly [number, number];
+const apart = (a: Box, b: Box, gap: number) => a[1] + gap <= b[0] || b[1] + gap <= a[0];
+
+/**
+ * Where a word stands under its place on the line: its middle there, held between the row's ends. Null where it
+ * would come nearer than `gap` to a word already there.
+ */
+export function wordAt(x: number, width: number, row: number, taken: readonly Box[], gap = 6): Box | null {
+  const left = Math.max(0, Math.min(row - width, x - width / 2));
+  const box: Box = [left, left + width];
+  return width <= row && taken.every((t) => apart(box, t, gap)) ? box : null;
+}
+
+/** How many rows a text takes in a width, broken between its words as a page breaks it, and inside one that is longer than a row. */
+export function rowsOf(text: string, width: number, measure: (t: string) => number): number {
+  let rows = 1;
+  let now = '';
+  for (const word of text.split(' ')) {
+    const next = now ? `${now} ${word}` : word;
+    if (measure(next) <= width) {
+      now = next;
+      continue;
+    }
+    if (now) rows++;
+    const w = measure(word);
+    rows += Math.max(0, Math.ceil(w / width) - 1);
+    now = word;
+  }
+  return rows;
+}
+
 /** Where a date stands on the line. */
 export function xOf(l: TimeLine, date: number): number {
   const { knots } = l;

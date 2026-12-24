@@ -685,7 +685,7 @@ a.back-to { color: var(--text); text-decoration: none; }
 
 /* The line of time, at the map's foot, there while something on the map has a date: the line with its dots, the
    date under its handle, then All dates and Play. */
-.mapview { --time-h: 3.5rem; }
+.mapview { --time-base: 3.5rem; --time-h: calc(var(--time-base) + (var(--time-rows, 1) - 1) * 1.1rem); }
 .time { position: absolute; left: 8px; right: 4.4rem; bottom: 8px; height: var(--time-h); display: flex; align-items: center; gap: 0.35rem; padding: 0 0.6rem; background: var(--overlay); border: 1px solid var(--border); border-radius: 8px; }
 .time[hidden] { display: none; }
 .mapview.panel-open .time { right: calc(min(22rem, 40vw) + 4.4rem + 8px); }
@@ -707,14 +707,27 @@ a.back-to { color: var(--text); text-decoration: none; }
 .time-handle[hidden] { display: none; }
 .time-handle::before { content: ''; position: absolute; left: 50%; top: 50%; box-sizing: border-box; width: 17px; height: 17px; margin: -8.5px 0 0 -8.5px; border: 2px solid var(--surface); border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .time-words { position: relative; display: flex; justify-content: space-between; height: 1.1rem; margin-top: -0.2rem; color: var(--muted); font-size: 0.8rem; line-height: 1.1rem; white-space: nowrap; }
-.time-first, .time-last { max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
 .time-words .gone { visibility: hidden; }
-.time-now { position: absolute; top: 0; left: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 600; }
+.time-now, .time-after { position: absolute; top: 0; left: 0; }
+.time-now { max-width: 100%; color: var(--text); font-weight: 600; }
+/* (Longer than the row, it is not shown: it only must not widen it.) */
+.time-after { max-width: 100%; overflow: hidden; }
+/* Where a map's longest date does not fit under the line, its words have the whole of the bar, on the rows they need. */
+.time.tall { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-content: center; }
+.time.tall .time-line { display: contents; }
+.time.tall .time-words { grid-area: 2 / 1 / 3 / 4; height: calc(var(--time-rows, 1) * 1.1rem); }
+.time.tall .time-now { width: max-content; white-space: normal; overflow-wrap: anywhere; text-align: center; }
+.time.tall .time-first, .time.tall .time-last { position: absolute; top: 1.1rem; max-width: calc(50% - 6px); white-space: normal; overflow-wrap: anywhere; }
+.time.tall .time-first { left: 0; }
+.time.tall .time-last { right: 0; text-align: right; }
 .time.at-all .time-now { color: var(--muted); font-weight: 400; }
 .time button { flex: none; min-height: 2rem; padding: 0.1rem 0.6rem; font-size: 0.85rem; }
 .time button[hidden] { display: none; }
 .time-play { min-width: 3.9rem; }
 .time.at-all .time-all { visibility: hidden; }
+/* Once a date is chosen it is a press, and looks as every link does. */
+.time button.time-all { color: var(--hover); text-decoration: underline; text-underline-offset: 3px; }
+@media (hover: hover) { .time button.time-all:hover { color: var(--link-hover); } }
 /* On the card of what is not there at the date chosen. */
 .when { margin: 0.1rem 0 0.5rem; padding: 0.3rem 0.5rem; border-left: 3px solid var(--accent); background: var(--surface-2); color: var(--text); overflow-wrap: anywhere; }
 /* From and Until, side by side on a region's card. */
@@ -726,7 +739,7 @@ a.back-to { color: var(--text); text-decoration: none; }
 .zf-fault[hidden] { display: none; }
 .zf input[aria-invalid="true"] { border-color: var(--error); }
 @media (max-width: 640px), (pointer: coarse) {
-  .mapview { --time-h: 4.4rem; }
+  .mapview { --time-base: 4.4rem; }
   .time-track { height: 44px; }
   .time button { min-height: 44px; }
 }

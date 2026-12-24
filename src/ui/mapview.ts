@@ -22,12 +22,13 @@ import { byName } from '../core/rows';
 import { sceneAt, type Scene } from '../core/scene';
 import { formatStep, type CalendarConfig } from '@onlyworlds/sdk/calendar';
 import { isDated, placeAmong, spanShownAt, type Span } from '../core/dates';
+import { datesToMeasure } from '../core/time-longest';
 import { notThereWords, thereWords } from '../core/time-words';
 import type { ElementInfo, Item, ItemKind, LabelItem, LineItem, PinItem, Row, ZoneItem } from '../core/types';
 import { DOUBLE_MS, DOUBLE_PX, DoublePress, type Step } from '../core/ways';
 import { countsLine, elementsLine, nameWords, outLine, partialCountsLine, plural, type ReadSoFar } from '../core/words';
 import { Picture, type HeldPicture } from '../view/picture';
-import { MARK_RING_R, PIN_R, readTheme, Renderer, SELECT_RING_R, MAP_SIGN, SKETCH_R, SKETCH_SELECTED_R, type Theme } from '../view/render';
+import { LIT_R, MARK_RING_R, PIN_R, readTheme, Renderer, SELECT_RING_R, MAP_SIGN, SKETCH_R, SKETCH_SELECTED_R, type Theme } from '../view/render';
 import type { Surface3D } from '../view/three3d';
 import { backButton, button, clear, h, isPhone, typeName } from './dom';
 import { goInSaid, keepGoInSaid } from './said';
@@ -491,7 +492,7 @@ export class MapView implements ModeHost {
     const readout = host.measure ? h('div', { class: 'readout', 'aria-live': 'off' }) : null;
     // The 3D view's labels: text nodes over its canvas (the list view is what a screen reader reads).
     this.labelBox = h('div', { class: 'labels3d', 'aria-hidden': 'true', hidden: true });
-    this.time = new TimeBar({ moved: (_, playing) => this.dateMoved(playing), say: (d) => this.sayDate(d) });
+    this.time = new TimeBar({ moved: (_, playing) => this.dateMoved(playing), say: (d) => this.sayDate(d), dates: (marks, range) => datesToMeasure(this.calendar, marks, range), sized: (rows) => this.root.style.setProperty('--time-rows', String(rows)) });
     this.root = h('div', { class: `mapview${this.unsaved ? ' unsaved' : ''}${opts.arrives ? ' arriving' : ''}` }, this.canvas, this.labelBox, head, zoom, this.time.el, panel, tip, lost, readout);
     this.els = { title, head, quiet, counts, extra, toolLine, lines, linesBtn, listBtn, panel, card, list, tip, readout, lost, tools };
     parent.append(this.root);
@@ -1413,7 +1414,10 @@ export class MapView implements ModeHost {
     void asked.then((c) => {
       if (this.destroyed || this.host !== host || c === this.calendar) return;
       this.calendar = c;
+      const was = this.timeInset();
       this.time.words();
+      // Its words may take more room than the numbers did: a map nobody has moved is fitted to what is left.
+      if (this.timeInset() !== was && !this.personMoved) this.refitUntouched();
       this.renderCard();
     });
   }
@@ -2227,9 +2231,9 @@ export class MapView implements ModeHost {
         const marked = this.marked.has(it.id);
         const selected = this.selection.has(it.id);
         const r = sf ? reach3d(sf.iconsOn, sf.iconsOn ? sf.drawnOf(it).r : 0, marked, selected)
-          : marked ? MARK_RING_R : selected ? SELECT_RING_R : PIN_R;
+          : marked ? MARK_RING_R : this.lit.has(it.id) ? LIT_R : selected ? SELECT_RING_R : PIN_R;
         if (off(p, r + 1)) continue;
-        dots.push({ anchor: it.id, sx: p[0], sy: p[1], r, firm: marked || selected });
+        dots.push({ anchor: it.id, sx: p[0], sy: p[1], r, firm: marked || selected || (!sf && this.lit.has(it.id)) });
         // A place's sign is a point of its own to names, its own name's place above it included.
         if (!sf && it.opens) dots.push({ anchor: `${it.id}#map`, sx: p[0] + MAP_SIGN.x, sy: p[1] + MAP_SIGN.y, r: 4 });
       }
@@ -2253,7 +2257,10 @@ export class MapView implements ModeHost {
         [sx, sy] = p;
         // A near point is drawn wider than a dot: its name stands clear of it.
         if (sf.iconsOn) gap = Math.max(8, sf.drawnOf(a).r + 4);
-      } else [sx, sy] = toScreen(this.camera!, this.view, a.x, a.y);
+      } else {
+        [sx, sy] = toScreen(this.camera!, this.view, a.x, a.y);
+        if (this.lit.has(a.id)) gap = LIT_R + 4;
+      }
       cands.push({ anchor: a.id, text: (it as LabelItem).text, sx, sy, gap, location: a.elementType?.toLowerCase() === 'location' });
     }
     const max = Math.min(40, Math.max(8, Math.floor((this.view.w * this.view.h) / 24000)));

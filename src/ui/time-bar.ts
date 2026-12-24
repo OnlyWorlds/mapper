@@ -4,7 +4,7 @@
 //
 // One state: `date`, null for all dates. Then the line has no handle, and the words stand where the date would.
 import { marksOf, spanDateRange, type Span } from '../core/dates';
-import { dateAt, markNear, playFrom, stepFrom, stopMs, timeLine, xOf, type TimeLine } from '../core/time-line';
+import { dateAt, markNear, playFrom, rowsOf, stepFrom, stopMs, timeLine, wordAt, xOf, type TimeLine } from '../core/time-line';
 import { ALL_DATES, PAUSE, PLAY, type Say } from '../core/time-words';
 import { DOUBLE_MS } from '../core/ways';
 import { button, clear, h } from './dom';
@@ -21,7 +21,14 @@ export interface TimeBarOptions {
   /** Another date, or all dates; `playing`: what begins there is shown as begun. */
   moved: (date: number | null, playing: boolean) => void;
   say: Say;
+  /** The dates whose words are measured for their room: the longest any date of this line can have is among them. */
+  dates: (marks: readonly number[], range: { min: number; max: number }) => readonly number[];
+  /** The words take this many rows from here on, at every date alike. */
+  sized: (rows: number) => void;
 }
+
+/** Between two words of one row. */
+const WORD_GAP = 6;
 
 export class TimeBar {
   readonly el: HTMLElement;
@@ -37,6 +44,8 @@ export class TimeBar {
   private readonly first: HTMLElement;
   private readonly last: HTMLElement;
   private readonly now: HTMLElement;
+  /** Behind the stretch drawn short: where the line goes on. */
+  private readonly after: HTMLElement;
   private readonly allBtn: HTMLButtonElement;
   private readonly playBtn: HTMLButtonElement;
   private readonly said: HTMLElement;
@@ -55,6 +64,7 @@ export class TimeBar {
     this.first = h('span', { class: 'time-first' });
     this.last = h('span', { class: 'time-last' });
     this.now = h('span', { class: 'time-now' });
+    this.after = h('span', { class: 'time-after' });
     this.allBtn = button(ALL_DATES, () => {
       this.all();
       this.track.focus({ preventScroll: true });
@@ -62,7 +72,7 @@ export class TimeBar {
     this.playBtn = button(PLAY, (e) => this.toggle(e), { class: 'time-play' });
     this.said = h('p', { class: 'sr-only', role: 'status' });
     this.el = h('div', { class: 'time', role: 'group', 'aria-label': 'The dates of this map', hidden: true },
-      h('div', { class: 'time-line' }, this.track, h('div', { class: 'time-words', 'aria-hidden': 'true' }, this.first, this.now, this.last)),
+      h('div', { class: 'time-line' }, this.track, h('div', { class: 'time-words', 'aria-hidden': 'true' }, this.first, this.after, this.now, this.last)),
       this.allBtn, this.playBtn, this.said);
     this.listen();
   }
@@ -83,7 +93,49 @@ export class TimeBar {
     }
     this.reach();
     this.el.hidden = !this.marks.length;
+    this.makeRoom();
     this.draw();
+  }
+
+  /** The words stand under the whole bar, on as many rows as the longest date of the map needs. */
+  private tall = false;
+  /** On those rows the ends stay under a date chosen: no date of this map takes more than the first. */
+  private endsStay = true;
+  /** What the room was made for: the same again makes it no other. */
+  private roomFor = '';
+  private readonly ink = document.createElement('canvas').getContext('2d')!;
+
+  /**
+   * One row under the line where every date of the map fits there whole, else all of the bar's width and the rows
+   * its longest date takes. Decided for the map, by what any of its dates can say, so the bar never changes its
+   * size as the date does.
+   */
+  private makeRoom(again = false): void {
+    if (this.el.hidden) return;
+    const { min, max } = this.range;
+    const row = this.track.clientWidth;
+    const cs = getComputedStyle(this.el);
+    const whole = this.el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const key = `${this.marks.join()}|${min}|${max}|${row}|${whole}`;
+    if (!again && key === this.roomFor) return;
+    this.roomFor = key;
+    const { fontSize, fontFamily } = getComputedStyle(this.now);
+    const as = (weight: number) => (t: string) => {
+      this.ink.font = `${weight} ${fontSize} ${fontFamily}`;
+      return this.ink.measureText(t).width;
+    };
+    const [chosen, quiet] = [as(600), as(400)];
+    const said = [...new Set(this.o.dates(this.marks, this.range).map(this.o.say))].map((t) => ({ t, w: chosen(t) })).sort((a, b) => b.w - a.w);
+    const ends = max > min ? [this.o.say(min), this.o.say(max)] : [this.o.say(min)];
+    // A pixel or two aside, since a page rounds what a canvas does not.
+    this.tall = said[0].w + 2 > row || ends.reduce((n, t) => n + quiet(t), 0) + 2 * WORD_GAP > row;
+    // The ends stand side by side under the words All dates.
+    const half = whole / 2 - WORD_GAP - 2;
+    const chosenRows = this.tall ? Math.max(...said.slice(0, 12).map((s) => rowsOf(s.t, whole - 2, chosen))) : 1;
+    const rows = this.tall ? Math.max(chosenRows, 1 + Math.max(...ends.map((t) => rowsOf(t, half, quiet)))) : 1;
+    this.endsStay = chosenRows === 1;
+    this.el.classList.toggle('tall', this.tall);
+    this.o.sized(rows);
   }
 
   private reach(): void {
@@ -93,6 +145,7 @@ export class TimeBar {
 
   /** The calendar came: the same dates in its words. */
   words(): void {
+    this.makeRoom(true);
     this.draw();
   }
 
@@ -228,6 +281,7 @@ export class TimeBar {
     this.still.addEventListener('change', less);
     const ro = new ResizeObserver(() => {
       this.line = null;
+      this.makeRoom();
       this.draw();
     });
     ro.observe(t);
@@ -259,16 +313,26 @@ export class TimeBar {
     t.setAttribute('aria-valuetext', words);
     this.playBtn.hidden = this.still.matches;
     this.playBtn.textContent = this.playing ? PAUSE : PLAY;
-    this.first.textContent = this.first.title = this.o.say(min);
-    this.last.textContent = this.last.title = max > min ? this.o.say(max) : '';
-    this.now.textContent = this.now.title = words;
-    // The date stands under its handle, whole; the date at an end gives way to it.
+    this.first.textContent = this.o.say(min);
+    this.last.textContent = max > min ? this.o.say(max) : '';
+    this.now.textContent = words;
+    const on = l.gap && l.knots.find((k) => k.x === l.gap!.to);
+    this.after.textContent = on ? this.o.say(on.date) : '';
+    // The date stands under its handle, whole; every other word gives way to it.
     const all = this.now.parentElement!.clientWidth;
-    const w = this.now.offsetWidth;
-    const left = Math.max(0, Math.min(all - w, x + PAD - w / 2));
-    this.now.style.left = `${left}px`;
-    this.first.classList.toggle('gone', left < this.first.offsetWidth + 6);
-    this.last.classList.toggle('gone', left + w > all - this.last.offsetWidth - 6);
+    const now = wordAt(x + PAD, this.now.offsetWidth, all, []) ?? [0, all] as const;
+    this.now.style.left = `${now[0]}px`;
+    const taken = [now];
+    const [a, b] = [this.first.offsetWidth, this.last.offsetWidth];
+    // On rows of their own under All dates, the ends leave the place to a date once one is chosen that may need it.
+    const gone = (left: number, w: number, own: number) => (this.tall ? date === own || (date !== null && !this.endsStay) : !!w && !wordAt(left + w / 2, w, all, [now], WORD_GAP));
+    for (const [el, left, w, own] of [[this.first, 0, a, min], [this.last, all - b, b, max]] as const) {
+      el.classList.toggle('gone', gone(left, w, own));
+      if (!this.tall && w && !gone(left, w, own)) taken.push([left, left + w]);
+    }
+    const goesOn = on ? wordAt(on.x + PAD, this.after.offsetWidth, all, taken, WORD_GAP) : null;
+    this.after.classList.toggle('gone', !goesOn);
+    if (goesOn) this.after.style.left = `${goesOn[0]}px`;
   }
 
   /** The line, its two strokes where a stretch is drawn short, and its dots. */

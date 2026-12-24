@@ -70,7 +70,7 @@ export interface ViewPass {
   sketches?: readonly { id: string; name: string; x: number; y: number }[];
   /** The sketch selected, ringed as a selected Pin is. */
   sketchSelected?: string | null;
-  /** Pin and Zone items that have just begun, while the map's play stays at their date: a soft light round each. */
+  /** Pin and Zone items that have just begun, while the map's play stays at their date: a light ring round each. */
   lit?: ReadonlySet<string>;
   /** Zone items being saved on a board: drawn hollow, their edge alone, until the write answers. */
   savingZones?: ReadonlySet<string>;
@@ -93,12 +93,16 @@ export const MAP_SIGN = { x: 9, y: -13, side: 12 };
 /** The rings drawn over the Pins, radius and line width, and the reach of each (what a name keeps clear of). */
 const MARK_RING = { r: 11, w: 2 };
 const SELECT_RING = { r: 7.5, w: 2.5 };
-/** The light round what has just begun: a Pin's radius, a region's edge on either side. */
-const LIT = { r: 13, edge: 11, alpha: 0.38 };
+/**
+ * The ring round what has just begun: light, as the Pin's own is and wider, in a rim of the accent, so that one of
+ * the two shows on any ground. A Pin's two radii, and the two widths of a region's or a line's edge.
+ */
+const LIT = { r: 10, rim: 11.75, edge: 9, edgeRim: 12.5 };
 const SKETCH_RIM = { r: PIN_R + 1, w: 1.5 };
 const SKETCH_SELECTED_RING = { r: 8.5, w: 2.5 };
 const reach = (ring: { r: number; w: number }) => ring.r + ring.w / 2;
 export const MARK_RING_R = reach(MARK_RING);
+export const LIT_R = LIT.rim;
 export const SELECT_RING_R = reach(SELECT_RING);
 export const SKETCH_R = reach(SKETCH_RIM);
 export const SKETCH_SELECTED_R = reach(SKETCH_SELECTED_RING);
@@ -230,16 +234,6 @@ export class Renderer {
     if (!v.hidden.has('zone')) {
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
-      // Under every edge, so what has begun is lit and nothing is covered.
-      if (lit.size) {
-        ctx.setLineDash([]);
-        ctx.strokeStyle = withAlpha(theme.accent, LIT.alpha);
-        ctx.lineWidth = LIT.edge * px;
-        for (const z of [...this.polys, ...this.roads]) {
-          const p = lit.has(z.id) ? this.pathOf(z) : undefined;
-          if (p) ctx.stroke(p);
-        }
-      }
       // Each Zone in the colour a person gave it, else its tone (`tones.ts`: water, road, forest, a border
       // dashed), else today's colour: an area in the zone grey-blue, a line in the road brown.
       // One not in the world yet is hollow, as a Pin being saved is: no fill, and an edge with nothing in it.
@@ -277,6 +271,21 @@ export class Renderer {
         if (savingZones.has(z.id)) hollow(p, ink.colour ?? theme.road);
         else ctx.stroke(p);
       }
+      ctx.setLineDash([]);
+      // What has just begun, over the fills, which would dull it: every rim, then every light band, then each its
+      // own edge again, so that two that share a border are lit as one.
+      const begun = lit.size ? [...this.polys, ...this.roads].filter((z) => lit.has(z.id) && !savingZones.has(z.id)) : [];
+      const edges = (width: number, colour: (z: ZoneItem) => string, dash: (z: ZoneItem) => number[] = () => []) => {
+        for (const z of begun) {
+          ctx.setLineDash(dash(z));
+          ctx.strokeStyle = colour(z);
+          ctx.lineWidth = width * px;
+          ctx.stroke(this.pathOf(z)!);
+        }
+      };
+      edges(LIT.edgeRim, () => theme.accent);
+      edges(LIT.edge, () => RING.light);
+      edges(2.25, (z) => zoneInk(z).colour ?? (z.shape === 'line' ? theme.road : theme.zone), (z) => (zoneInk(z).dashed ? [6 * px, 4 * px] : []));
       ctx.setLineDash([]);
     }
     if (this.linesPath && !v.hidden.has('line')) {
@@ -479,15 +488,17 @@ export class Renderer {
         ctx.restore();
       }
       if (lit.size) {
-        ctx.fillStyle = withAlpha(theme.accent, LIT.alpha);
-        ctx.beginPath();
-        for (const pins of this.pinsByStyle.values()) for (const p of pins) {
-          if (!lit.has(p.id)) continue;
-          const [sx, sy] = at(p);
-          ctx.moveTo(sx + LIT.r, sy);
-          ctx.arc(sx, sy, LIT.r, 0, Math.PI * 2);
+        for (const [r, colour] of [[LIT.rim, theme.accent], [LIT.r, RING.light]] as const) {
+          ctx.fillStyle = colour;
+          ctx.beginPath();
+          for (const pins of this.pinsByStyle.values()) for (const p of pins) {
+            if (!lit.has(p.id)) continue;
+            const [sx, sy] = at(p);
+            ctx.moveTo(sx + r, sy);
+            ctx.arc(sx, sy, r, 0, Math.PI * 2);
+          }
+          ctx.fill();
         }
-        ctx.fill();
       }
       ctx.lineWidth = 1.25;
       ctx.strokeStyle = theme.pinRing;

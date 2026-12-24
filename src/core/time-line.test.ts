@@ -1,5 +1,7 @@
+import { formatStep } from '@onlyworlds/sdk/calendar';
 import { describe, expect, it } from 'vitest';
-import { BREAK_PX, dateAt, DOT_PX, markNear, playFrom, stepFrom, stopMs, timeLine, xOf } from './time-line';
+import { BREAK_PX, dateAt, DOT_PX, markNear, playFrom, rowsOf, stepFrom, stopMs, timeLine, wordAt, xOf } from './time-line';
+import { datesToMeasure } from './time-longest';
 
 const line = (marks: number[], length = 600) => timeLine(marks, { min: marks[0], max: marks[marks.length - 1] }, length);
 
@@ -50,6 +52,26 @@ describe('the dots', () => {
   it('a place near a dot is its nearest date, and none farther than the reach', () => {
     const l = line([0, 300, 600]);
     expect([markNear(l, 306, 8), markNear(l, 309, 8), markNear(l, 309)]).toEqual([300, null, 300]);
+  });
+});
+
+describe('the words under the line', () => {
+  it('a word stands under its place, held in the row, and gives way to one it would touch', () => {
+    expect(wordAt(100, 40, 300, [])).toEqual([80, 120]);
+    expect([wordAt(5, 40, 300, []), wordAt(299, 40, 300, [])]).toEqual([[0, 40], [260, 300]]);
+    expect([wordAt(100, 40, 300, [[0, 74]]), wordAt(100, 40, 300, [[0, 75]]), wordAt(100, 40, 300, [[126, 200]]), wordAt(100, 400, 300, [])]).toEqual([[80, 120], null, [80, 120], null]);
+  });
+  it('a text takes the rows a page gives it, broken between words, and inside one longer than a row', () => {
+    const w = (t: string) => t.length * 10;
+    expect([rowsOf('Year 12', 100, w), rowsOf('Year twelve', 100, w), rowsOf('After the Falling of the Tower', 100, w), rowsOf('a Remembrances', 60, w)]).toEqual([1, 2, 3, 3]);
+  });
+  it('the longest date is looked for among all the line can say, not among the marks alone', () => {
+    const calendar = { version: 1, grain: 'day', bundles: { months: { names: ['Thaw', 'The Long Remembering'], lengths: [30, 30] } }, eras: [{ name: 'Old', start: 0, direction: 'down' as const }, { name: 'New', start: 0 }, { name: 'After the Falling of the Tower', start: 6000 }] };
+    const range = { min: -6000, max: 60000 };
+    const longest = datesToMeasure(calendar, [range.min, range.max], range).map((d) => formatStep(calendar, d)).sort((a, b) => b.length - a.length)[0];
+    expect(longest).toMatch(/^\d\d The Long Remembering, \d{3} After the Falling of the Tower$/);
+    expect(datesToMeasure(null, [5], { min: 0, max: 9 })).toEqual([0, 9, 5]);
+    expect(datesToMeasure(calendar, [], { min: -2147483648, max: 2147483647 }).length).toBeLessThan(10_000);
   });
 });
 
