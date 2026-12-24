@@ -255,10 +255,13 @@ export class BoardPanel implements BoardHooks {
   }
 
   undo(): void {
+    // What it takes back may be out of sight at the date chosen.
+    if (this.o.board.canUndo) this.view?.allDates();
     if (this.o.board.undoLast()) this.view?.boardActed();
   }
 
   redo(): void {
+    if (this.o.board.canRedo) this.view?.allDates();
     if (this.o.board.redoLast()) this.view?.boardActed();
   }
 
@@ -311,6 +314,7 @@ export class BoardPanel implements BoardHooks {
   /** New sketch: its name asked at the middle of the free map, stepped clear of the Pins and sketches there (B4's Place). */
   private newSketch(): void {
     const v = this.view;
+    v?.allDates();
     const s = v?.scene;
     if (!v || !s) return;
     // On a phone the list is a sheet over the map: it makes room for the name asked there.
@@ -342,6 +346,7 @@ export class BoardPanel implements BoardHooks {
       const press = button('', () => {
         const s = this.view?.scene;
         if (!s) return;
+        this.view?.allDates();
         this.view?.boardActed();
         if (b.promote(this.o.mapId, id, t, s.frame)) {
           this.typeFilter = '';
@@ -423,7 +428,7 @@ export class BoardPanel implements BoardHooks {
 
   /** An element at one end: its body held, its type the body's lowercased (as the scene reads it). */
   private endOf(el: string): End | null {
-    const s = this.view?.scene;
+    const s = this.view?.whole;
     const row = this.o.rowOf?.(el);
     if (!s || !row) return null;
     const pin = (s.byElement.get(el) ?? []).map((id) => s.byId.get(id)).find((it) => it?.kind === 'pin');
@@ -434,7 +439,7 @@ export class BoardPanel implements BoardHooks {
 
   /** The other elements on this Map a line may reach: every Pin of the start's own element left out, each element once. */
   private targets(start: string): End[] {
-    const s = this.view?.scene;
+    const s = this.view?.whole;
     if (!s) return [];
     // Elements with a Pin on this Map (a Zone's element is not offered: a line runs between Pins).
     const pinned = [...s.byElement].filter(([, ids]) => ids.some((id) => id.startsWith('pin:'))).map(([el]) => el);
@@ -589,7 +594,7 @@ export class BoardPanel implements BoardHooks {
   }
 
   private onThisMap(el: string): boolean {
-    return !!this.view?.scene?.byElement.get(el)?.some((id) => id.startsWith('pin:'));
+    return !!this.view?.whole?.byElement.get(el)?.some((id) => id.startsWith('pin:'));
   }
 
   private renderRows(): void {
@@ -637,6 +642,8 @@ export class BoardPanel implements BoardHooks {
       // A press made by a key has no click count.
       this.chosenByKeys = e.detail === 0;
       this.view?.choiceMade();
+      // Where it goes is chosen with everything in sight.
+      if (this.chosen) this.view?.allDates();
       this.renderRows();
     }, { class: `row board-row${on ? ' on-map' : ''}`, 'data-el': r.id, 'aria-pressed': on ? undefined : String(chosen) });
     b.append(h('span', { class: 'row-name' }, name), h('span', { class: 'row-meta' }, on ? ON_THIS_MAP : typeName(this.type)));
@@ -670,6 +677,7 @@ export class BoardPanel implements BoardHooks {
   private placeChosen(): void {
     const r = this.chosen;
     const v = this.view;
+    v?.allDates();
     const s = v?.scene;
     if (!r || !v || !s) return;
     const centre = v.freeCentre();
@@ -686,6 +694,7 @@ export class BoardPanel implements BoardHooks {
       this.chosen = r;
       return this.renderRows();
     }
+    this.view?.allDates();
     this.view?.boardActed();
     this.o.board.place(this.o.mapId, { id: r.id, type: this.type, name: str(r, 'name') ?? '' }, x, y);
     this.chosen = null;
@@ -706,6 +715,7 @@ export class BoardPanel implements BoardHooks {
       if (!d.on && Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > SLOP) {
         d.on = true;
         this.dragged = true;
+        this.view?.allDates();
         this.ghost = h('div', { class: 'drag-ghost', 'aria-hidden': 'true' }, str(r, 'name') ?? NO_NAME);
         document.body.append(this.ghost);
       }
@@ -797,6 +807,7 @@ export class BoardPanel implements BoardHooks {
       this.madeBox.append(h('span', {}, made.words));
       if (made.place) {
         const press = button(PLACE_IT, () => {
+          this.view?.allDates();
           this.view?.boardActed();
           b.placeMade();
         }, { class: 'place-it' });
@@ -808,7 +819,7 @@ export class BoardPanel implements BoardHooks {
     this.pressWords(this.undoBtn, 'Undo', b.undoSaid, b.canUndo);
     this.pressWords(this.redoBtn, 'Redo', b.redoSaid, b.canRedo);
     this.sayWhenSaved();
-    const s = this.view?.scene;
+    const s = this.view?.whole;
     const pins = s ? s.counts.pins : null;
     this.emptyLine.hidden = pins === null || pins > 0 || !s?.complete || (!!this.o.draft && (sketched || s.counts.zones > 0));
     // A touch chooses a row, never drags it, and the list is a sheet opened by Elements.

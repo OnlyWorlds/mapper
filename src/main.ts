@@ -85,7 +85,7 @@ Object.defineProperty(window, '__mapper', {
     /** The open Map's Zone items: their element, shape, tone and words, and their outline's first two points. */
     zones() {
       const s = app.map?.scene;
-      return s ? s.items.flatMap((i) => (i.kind === 'zone' ? [{ id: i.id, element: i.element, shape: i.shape, tone: i.tone ?? null, said: i.said ?? null, points: i.points.slice(0, 2).map((p) => [...p]) }] : [])) : [];
+      return s ? s.items.flatMap((i) => (i.kind === 'zone' ? [{ id: i.id, element: i.element, shape: i.shape, tone: i.tone ?? null, said: i.said ?? null, span: i.span ? { ...i.span } : null, points: i.points.slice(0, 2).map((p) => [...p]) }] : [])) : [];
     },
     /** One region or line as it is drawn: its whole outline, its name and the look it was given. */
     outline(element: string) {
@@ -99,6 +99,10 @@ Object.defineProperty(window, '__mapper', {
     /** The tool in hand: drawing, naming or shaping, its points, the one chosen, the place lit. */
     get tool() {
       return app.map?.tool?.walk ?? null;
+    },
+    /** The line of time under the map: its date, its marks and dots, whether it plays and what is lit. */
+    get time() {
+      return app.map?.walkTime ?? null;
     },
     /** The open Map's picture items: where each sits in the Map's frame. */
     pictures() {

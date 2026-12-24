@@ -265,6 +265,12 @@ export class Api {
     return rows;
   }
 
+  /** One read of a list, and whether it held the whole of it. */
+  async onePage(type: string, limit: number, signal?: AbortSignal): Promise<{ rows: Row[]; whole: boolean }> {
+    const p = await this.run(() => this.#client.list(type, { limit }), signal);
+    return { rows: p.data as unknown as Row[], whole: !p.has_more };
+  }
+
   /**
    * Every page of a list, stopped once more than `max` rows have come: `over` says the type holds
    * more than `max` for this reader, and its rows are then not whole (a ceiling read, never kept).

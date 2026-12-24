@@ -682,3 +682,62 @@ a.back-to { color: var(--text); text-decoration: none; }
 .draft-card .wc-maps { margin-bottom: 0.4rem; }
 .draft-acts { margin: auto 0.8rem 0.6rem; }
 .draft-ask p { margin: 0.2rem 0 0.5rem; font-size: 0.9rem; overflow-wrap: anywhere; }
+
+/* The line of time, at the map's foot, there while something on the map has a date: the line with its dots, the
+   date under its handle, then All dates and Play. */
+.mapview { --time-h: 3.5rem; }
+.time { position: absolute; left: 8px; right: 4.4rem; bottom: 8px; height: var(--time-h); display: flex; align-items: center; gap: 0.35rem; padding: 0 0.6rem; background: var(--overlay); border: 1px solid var(--border); border-radius: 8px; }
+.time[hidden] { display: none; }
+.mapview.panel-open .time { right: calc(min(22rem, 40vw) + 4.4rem + 8px); }
+/* With a tool in hand everything is in sight, and the line rests. */
+.mapview.tooling .time { display: none; }
+.mapview.timed .readout { bottom: calc(var(--time-h) + 16px); }
+.time-line { flex: 1; min-width: 0; }
+.time-track { position: relative; height: 1.9rem; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; border-radius: 6px; }
+.time-track:focus-visible { outline: 2px solid var(--hover); outline-offset: -1px; }
+.time-track i { position: absolute; top: 50%; display: block; }
+.time-part { height: 2px; margin-top: -1px; background: var(--muted); }
+.time-dot { width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; background: var(--text); }
+/* A long empty stretch is drawn short: the line stops, with two small strokes across. */
+.time-cut { width: 1.5px; height: 11px; margin: -5.5px 0 0 -0.75px; background: var(--muted); transform: rotate(18deg); }
+/* At all dates nothing is chosen: the line and its dots are quiet. */
+.time.at-all .time-part, .time.at-all .time-cut { opacity: 0.6; }
+.time.at-all .time-dot { background: var(--muted); }
+.time-handle { position: absolute; top: 0; width: 1.5rem; height: 100%; margin-left: -0.75rem; }
+.time-handle[hidden] { display: none; }
+.time-handle::before { content: ''; position: absolute; left: 50%; top: 50%; box-sizing: border-box; width: 17px; height: 17px; margin: -8.5px 0 0 -8.5px; border: 2px solid var(--surface); border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.time-words { position: relative; display: flex; justify-content: space-between; height: 1.1rem; margin-top: -0.2rem; color: var(--muted); font-size: 0.8rem; line-height: 1.1rem; white-space: nowrap; }
+.time-first, .time-last { max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.time-words .gone { visibility: hidden; }
+.time-now { position: absolute; top: 0; left: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 600; }
+.time.at-all .time-now { color: var(--muted); font-weight: 400; }
+.time button { flex: none; min-height: 2rem; padding: 0.1rem 0.6rem; font-size: 0.85rem; }
+.time button[hidden] { display: none; }
+.time-play { min-width: 3.9rem; }
+.time.at-all .time-all { visibility: hidden; }
+/* On the card of what is not there at the date chosen. */
+.when { margin: 0.1rem 0 0.5rem; padding: 0.3rem 0.5rem; border-left: 3px solid var(--accent); background: var(--surface-2); color: var(--text); overflow-wrap: anywhere; }
+/* From and Until, side by side on a region's card. */
+.zf-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 0 0.6rem; }
+.zf-dates .zf-date { min-width: 0; margin-bottom: 0; }
+.zf-dates > p { grid-column: 1 / -1; }
+.zf-dates .zf-said, .zf-dates .zf-fault { overflow-wrap: anywhere; }
+.zf-fault, .zf-meet { margin: 0.25rem 0 0; font-size: 0.85rem; }
+.zf-fault[hidden] { display: none; }
+.zf input[aria-invalid="true"] { border-color: var(--error); }
+@media (max-width: 640px), (pointer: coarse) {
+  .mapview { --time-h: 4.4rem; }
+  .time-track { height: 44px; }
+  .time button { min-height: 44px; }
+}
+/* A phone: under the map from edge to edge, the zoom over it. An open sheet lies over the line. */
+@media (max-width: 640px) {
+  .time, .mapview.panel-open .time { left: 6px; right: 6px; bottom: calc(6px + env(safe-area-inset-bottom)); padding: 0 0.4rem; }
+  .mapview.timed .zoom { bottom: calc(var(--time-h) + 14px + env(safe-area-inset-bottom)); }
+  .mapview.panel-open:not(.peeking) .time { display: none; }
+  .mapview.peeking .time { bottom: calc(var(--peek-h, 4rem) + 6px); }
+}
+@media (forced-colors: active) {
+  .time-part, .time-dot, .time-cut, .time-handle::before { forced-color-adjust: none; background: ButtonText; }
+  .time-handle::before { background: Highlight; }
+}

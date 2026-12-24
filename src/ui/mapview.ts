@@ -19,7 +19,10 @@ import { linkWords } from '../core/link';
 import { ICON_AT, reach3d } from '../core/look3d';
 import { locationsFirst, placeLabels, type Dot, type LabelCandidate, type Placed } from '../core/labels';
 import { byName } from '../core/rows';
-import type { Scene } from '../core/scene';
+import { sceneAt, type Scene } from '../core/scene';
+import { formatStep, type CalendarConfig } from '@onlyworlds/sdk/calendar';
+import { isDated, placeAmong, spanShownAt, type Span } from '../core/dates';
+import { notThereWords, thereWords } from '../core/time-words';
 import type { ElementInfo, Item, ItemKind, LabelItem, LineItem, PinItem, Row, ZoneItem } from '../core/types';
 import { DOUBLE_MS, DOUBLE_PX, DoublePress, type Step } from '../core/ways';
 import { countsLine, elementsLine, nameWords, outLine, partialCountsLine, plural, type ReadSoFar } from '../core/words';
@@ -36,6 +39,7 @@ import type { XY } from '../core/outline';
 import type { Overlay } from '../view/outline-overlay';
 import { MOMENT_MS, stillHollow } from '../core/moment';
 import { MAP_NAME_LABEL, MAP_OF_LOCATION, MADE_AT_A_COMPUTER } from '../core/draft-words';
+import { TimeBar } from './time-bar';
 import { clampDrop, clampMove, ELEMENTS_TOGGLE, endsSketchHold, namesSketch, offAskWords, SKETCH_NAME_LABEL, SKETCH_ROW_WORDS, NAME_MAX, NO_UNDO_LINE, STAYS_LINE, TAKE_OFF, TAKE_OFF_YES, TOUCH_GAP_PX, visibleMiddle, type Sketch } from '../core/board';
 
 /**
@@ -139,7 +143,9 @@ export interface MapViewHost {
   /** A picture this page holds, by the name the scene gives it. */
   held?(url: string): HeldPicture | null;
   /** What the bar says is on the map, where it is not the scene's own count. */
-  counts?(): string;
+  counts?(shown: Scene): string;
+  /** The calendar this world's dates are said in, or null; undefined while the page has no world to ask. */
+  calendar?(): Promise<CalendarConfig | null> | undefined;
   /** The map's name is changed in place, in the bar. */
   rename?(name: string): void;
   /** Start a new map of a Location on this one. */
@@ -247,6 +253,11 @@ function firstItem(s: Scene, ids: ReadonlySet<string>): Item | undefined {
   return undefined;
 }
 
+/** The dates of what is on the map: its Pins' and its regions' and lines'. */
+function spansOf(s: Scene): Span[] {
+  return s.items.flatMap((it) => ((it.kind === 'pin' || it.kind === 'zone') && it.span && isDated(it.span) ? [it.span] : []));
+}
+
 function p95(list: readonly number[]): number | null {
   if (!list.length) return null;
   const s = [...list].sort((a, b) => a - b);
@@ -264,7 +275,10 @@ export class MapView implements ModeHost {
   private canvas: HTMLCanvasElement;
   private renderer: Renderer;
   private theme: Theme;
+  /** What is drawn: everything on the map, or what of it is there at the date chosen. */
   scene: Scene | null = null;
+  /** Everything on the map, whatever the date: what its card, its links and its place are read from. */
+  whole: Scene | null = null;
   camera: Camera | null = null;
   private view: View = { w: 1, h: 1 };
   private dpr = 1;
@@ -372,6 +386,16 @@ export class MapView implements ModeHost {
     lost: HTMLElement;
     tools: HTMLElement;
   };
+  /** The line of time under the map: there while something on the map has a date. */
+  readonly time: TimeBar;
+  /** The date's place among the marks as the map was last drawn: between two marks nothing changes. */
+  private drawnAt = 'all';
+  /** What has just begun, while play stays at its date. */
+  lit = new Set<string>();
+  private calendar: CalendarConfig | null = null;
+  private calendarAsked = false;
+  /** On the card of what is not there at this date: when it is. */
+  private readonly whenLine = h('p', { class: 'when note', role: 'status' });
   /** Scenes handed to this view: a walk checks that a camera move derives nothing. */
   sceneCount = 0;
   /** The element view's centring is done (it waits for the frame, like the fit). */
@@ -467,7 +491,8 @@ export class MapView implements ModeHost {
     const readout = host.measure ? h('div', { class: 'readout', 'aria-live': 'off' }) : null;
     // The 3D view's labels: text nodes over its canvas (the list view is what a screen reader reads).
     this.labelBox = h('div', { class: 'labels3d', 'aria-hidden': 'true', hidden: true });
-    this.root = h('div', { class: `mapview${this.unsaved ? ' unsaved' : ''}${opts.arrives ? ' arriving' : ''}` }, this.canvas, this.labelBox, head, zoom, panel, tip, lost, readout);
+    this.time = new TimeBar({ moved: (_, playing) => this.dateMoved(playing), say: (d) => this.sayDate(d) });
+    this.root = h('div', { class: `mapview${this.unsaved ? ' unsaved' : ''}${opts.arrives ? ' arriving' : ''}` }, this.canvas, this.labelBox, head, zoom, this.time.el, panel, tip, lost, readout);
     this.els = { title, head, quiet, counts, extra, toolLine, lines, linesBtn, listBtn, panel, card, list, tip, readout, lost, tools };
     parent.append(this.root);
     this.foldPath();
@@ -667,7 +692,7 @@ export class MapView implements ModeHost {
 
   /** The element view in 3D: its first Pin at the centre, once the frame is final, unless the person moved first. */
   private centre3d(): void {
-    const s = this.scene;
+    const s = this.whole;
     if (!this.surface || !s || !this.focus || this.centred3d || this.moved3d || !this.frameFinal()) return;
     const pin = (s.byElement.get(this.focus) ?? []).map((id) => s.byId.get(id)).find((it): it is PinItem => it?.kind === 'pin');
     if (!pin) return;
@@ -841,6 +866,7 @@ export class MapView implements ModeHost {
     const { picture: was } = this.reading;
     this.host = host;
     this.reading = reading;
+    this.calendarAsked = false;
     // The picture on screen is the one that was sent: it is drawn on, under its address in the world.
     const pic = was ? this.pictures.get(was) : undefined;
     if (was && pic && reading.picture) {
@@ -951,6 +977,8 @@ export class MapView implements ModeHost {
     const taken = t !== this.tool;
     if (taken) {
       this.modes[this.mode].cancel(this);
+      // Nobody draws, or changes an outline, on a map with things out of sight.
+      if (t) this.allDates();
       this.tool = t;
       this.mode = t ? 'tool' : 'look';
       this.spaceHeld = false;
@@ -1011,12 +1039,12 @@ export class MapView implements ModeHost {
 
   selectZone(id: string): void {
     const item = `zone:${id}@${this.reading.id}`;
-    if (this.scene?.byId.has(item)) this.select([item]);
+    if (this.whole?.byId.has(item)) this.select([item]);
   }
 
   /** How many points a region has as it is drawn now. */
   zonePoints(id: string): number | null {
-    const it = this.scene?.byId.get(`zone:${id}@${this.reading.id}`);
+    const it = this.whole?.byId.get(`zone:${id}@${this.reading.id}`);
     return it?.kind === 'zone' ? it.points.length : null;
   }
 
@@ -1030,7 +1058,7 @@ export class MapView implements ModeHost {
 
   /** The press is there where a name is: a map with a named region or line, drawn flat. */
   private syncNamesBtn(): void {
-    this.namesBtn.hidden = this.is3d || !this.scene?.items.some((i) => i.kind === 'zone' && !!i.name);
+    this.namesBtn.hidden = this.is3d || !this.whole?.items.some((i) => i.kind === 'zone' && !!i.name);
   }
 
   // ---- sketches (the board's, in page memory)
@@ -1093,6 +1121,7 @@ export class MapView implements ModeHost {
    */
   askSketchName(x: number, y: number): void {
     if (!this.board?.makeSketch || !this.camera) return;
+    this.allDates();
     this.closeSketchAsk();
     this.boardActed();
     const input = h('input', { id: 'sketch-name', type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-label': SKETCH_NAME_LABEL, placeholder: SKETCH_NAME_LABEL, maxlength: String(NAME_MAX) });
@@ -1161,7 +1190,7 @@ export class MapView implements ModeHost {
 
   /** Select a Pin item once the scene draws it (now, if it already does): a sketch just made an element. */
   selectWhenDrawn(item: string): void {
-    if (this.scene?.byId.has(item)) {
+    if (this.whole?.byId.has(item)) {
       this.select([item]);
       this.focusLinkTo = true;
       return this.renderCard();
@@ -1212,6 +1241,7 @@ export class MapView implements ModeHost {
       if (p.top - root.top > this.view.h * 0.3) bottom = p.top - root.top;
       else right = p.left - root.left;
     }
+    bottom = Math.min(bottom, this.view.h - this.timeInset());
     // The middle of the part of the plan in that free part (a phone's open sheet covers its lower half),
     // a Pin's radius in from the plan's edge: never on the edge, never off the plan.
     const f = this.scene?.frame;
@@ -1267,6 +1297,8 @@ export class MapView implements ModeHost {
       return `sketch:${k.id}`;
     }
     if (it?.kind !== 'pin' || it.source !== this.reading.id || this.board.saving().has(it.pin)) return null;
+    // What is in the hand stays there: play goes no further.
+    this.time.stop();
     // The seq is taken now, at the grab: a read landing mid-drag must not become the one sent.
     this.grabbed = { item: it.id, pin: it.pin, from: { x: it.x, y: it.y }, down: toMap(this.camera, this.view, sx, sy), seen: this.board.seen(it.pin) };
     return it.id;
@@ -1342,7 +1374,7 @@ export class MapView implements ModeHost {
 
   /** The selected Pins on this Map (their Pin ids): an element with two here selects both. */
   selectedPins(): string[] {
-    const s = this.scene;
+    const s = this.whole;
     if (!s) return [];
     const out: string[] = [];
     for (const id of this.selection) {
@@ -1352,16 +1384,127 @@ export class MapView implements ModeHost {
     return out;
   }
 
+  // ---- the date
+
+  /** Everything on the map again: before anything is placed, drawn, undone or done again on it. */
+  allDates(): void {
+    this.time.all();
+  }
+
+  /** A date as this world says it: by its calendar where one speaks, else as its plain number. */
+  sayDate(date: number): string {
+    return this.dateCalled(date) ?? String(date);
+  }
+
+  dateCalled(date: number): string | null {
+    return this.calendar && Number.isInteger(date) ? formatStep(this.calendar, date) : null;
+  }
+
+  /** Asked once, when the first date is on the map. Nothing waits for it: until it comes a date is its number. */
+  private askCalendar(): void {
+    if (this.calendarAsked || this.time.el.hidden) return;
+    const { host } = this;
+    const asked = host.calendar?.();
+    if (!asked) return;
+    this.calendarAsked = true;
+    void asked.then((c) => {
+      if (this.destroyed || this.host !== host || c === this.calendar) return;
+      this.calendar = c;
+      this.time.words();
+      this.renderCard();
+    });
+  }
+
+  /** Another date, or play begun or ended there: what is drawn follows, when anything on the map did. */
+  private dateMoved(playing: boolean): void {
+    const { whole } = this;
+    if (!whole) return;
+    const { date, marks } = this.time;
+    const at = placeAmong(marks, date);
+    if (at !== this.drawnAt) {
+      this.drawnAt = at;
+      const scene = (this.scene = sceneAt(whole, date));
+      this.places = scene.items.filter((it): it is PinItem => it.kind === 'pin' && !!it.opens);
+      this.dropHover();
+      this.renderer.setScene(scene);
+      this.surface?.setScene(scene, this.frame3());
+      if (this.listOpen) this.renderList();
+      this.renderStatus();
+    }
+    this.light(playing, this.scene!);
+    this.placeLabelsNow();
+    this.renderWhen();
+    this.invalidate();
+  }
+
+  private light(playing: boolean, scene: Scene): void {
+    const { date } = this.time;
+    this.lit = new Set(playing ? scene.items.flatMap((it) => ((it.kind === 'pin' || it.kind === 'zone') && it.span?.start === date ? [it.id] : [])) : []);
+  }
+
+  /** What the pointer was over is not there at this date: its name goes with it. */
+  private dropHover(): void {
+    if (!this.hover || this.scene?.byId.has(this.hover)) return;
+    this.hover = null;
+    this.els.tip.hidden = true;
+  }
+
+  /** The card of what is not there at this date says when it is. Its own line, so nothing else on the card is drawn anew as the date moves. */
+  private renderWhen(): void {
+    const { date } = this.time;
+    const { card } = this.els;
+    const off: { span: Span; name: string | null }[] = [];
+    if (date !== null && !card.hidden && !this.tool && !this.sketchSelected && this.many.length < 2) {
+      for (const id of this.selection) {
+        const it = this.whole?.byId.get(id);
+        if (!it || this.scene?.byId.has(id)) continue;
+        if (it.kind === 'line') {
+          for (const end of [it.aPin, it.bPin]) {
+            const p = this.whole!.byId.get(end);
+            if (p?.kind === 'pin' && p.span && !spanShownAt(p.span, date)) off.push({ span: p.span, name: this.nameOf(p.element) });
+          }
+        } else if ((it.kind === 'pin' || it.kind === 'zone') && it.span) off.push({ span: it.span, name: null });
+      }
+    }
+    if (date === null || !off.length) return this.whenLine.remove();
+    const when = new Set(off.map((o) => thereWords(o.span, (d) => this.sayDate(d), o.name)));
+    const words = notThereWords(date, (d) => this.sayDate(d), [...when]);
+    if (this.whenLine.textContent !== words) this.whenLine.textContent = words;
+    const bar = card.querySelector('.card-bar, .peek-bar');
+    if (bar && bar.nextSibling !== this.whenLine) bar.after(this.whenLine);
+  }
+
+  /** How much of the map's foot the line of time covers, in CSS pixels. */
+  private timeInset(): number {
+    const r = this.time.el.getBoundingClientRect();
+    return r.height ? Math.max(0, this.root.getBoundingClientRect().bottom - r.top + 4) : 0;
+  }
+
+  /** The line of time as it stands, for a walk to read. */
+  get walkTime(): { shown: boolean; date: number | null; playing: boolean; marks: number[]; dots: number[]; gap: { from: number; to: number } | null; lit: string[] } {
+    const t = this.time;
+    return { shown: !t.el.hidden, date: t.date, playing: t.playing, marks: [...t.marks], dots: t.line?.dots.map((d) => d.x) ?? [], gap: t.line?.gap ? { ...t.line.gap } : null, lit: [...this.lit] };
+  }
+
   // ---- the scene and the camera
 
-  setScene(scene: Scene): void {
+  setScene(whole: Scene): void {
     this.sceneCount++;
+    const had = !this.time.el.hidden;
+    this.whole = whole;
+    this.time.set(spansOf(whole));
+    this.drawnAt = placeAmong(this.time.marks, this.time.date);
+    const scene = sceneAt(whole, this.time.date);
+    this.light(this.time.playing, scene);
+    this.root.classList.toggle('timed', !this.time.el.hidden);
+    this.askCalendar();
     // A picture read again after it failed: the view fitted to the Pins alone is fitted to the picture.
     if (this.scene?.frame.from === 'points' && scene.frame.from === 'picture' && !this.personMoved && !this.at) this.settled = false;
     this.scene = scene;
     this.places = scene.items.filter((it): it is PinItem => it.kind === 'pin' && !!it.opens);
     this.renderGoInNote();
     this.syncNamesBtn();
+    this.dropHover();
     this.renderer.setScene(scene);
     if (this.surface) {
       this.surface.setScene(scene, this.frame3());
@@ -1373,11 +1516,11 @@ export class MapView implements ModeHost {
       this.pictures.set(it.url, pic);
       void pic.load();
     }
-    // Keep only selected items the list still holds.
-    for (const id of [...this.selection]) if (!scene.byId.has(id)) this.selection.delete(id);
+    // Keep only selected items the map still holds, there at this date or not.
+    for (const id of [...this.selection]) if (!whole.byId.has(id)) this.selection.delete(id);
     // A sketch just made an element: its Pin selected, its card open, as soon as the scene draws it.
     const want = this.selectOnDraw;
-    if (want && scene.byId.has(want) && !this.sketchSelected) {
+    if (want && whole.byId.has(want) && !this.sketchSelected) {
       this.selectOnDraw = null;
       this.selection = new Set([want]);
       this.many = [];
@@ -1389,6 +1532,8 @@ export class MapView implements ModeHost {
       this.els.panel.scrollTop = 0;
     }
     this.placeCamera();
+    // The line of time came, or went, while the map loads: the map is fitted to what is left free.
+    if (had === this.time.el.hidden && !this.personMoved) this.refitUntouched();
     this.applyFocus();
     this.centre3d();
     if (this.listOpen) this.renderList();
@@ -1432,7 +1577,7 @@ export class MapView implements ModeHost {
 
   /** The element view: every item of the element selected and marked, its first Pin centred (once). */
   private applyFocus(): void {
-    const s = this.scene;
+    const s = this.whole;
     if (!s || !this.focus) return;
     const ids = s.byElement.get(this.focus) ?? [];
     if (!ids.length) return;
@@ -1466,7 +1611,7 @@ export class MapView implements ModeHost {
    */
   private fitCam(w: number, hgt: number, list = this.boardOpen): Camera {
     const phone = isPhone();
-    return fit(w, hgt, this.view, 0.94, { top: this.topInset(), right: list && !phone ? this.els.panel.offsetWidth + 8 : 0, bottom: list && phone ? this.view.h * 0.55 : 0, left: 0 });
+    return fit(w, hgt, this.view, 0.94, { top: this.topInset(), right: list && !phone ? this.els.panel.offsetWidth + 8 : 0, bottom: Math.max(list && phone ? this.view.h * 0.55 : 0, this.timeInset()), left: 0 });
   }
 
   /** The view as the page last fitted it; the camera is this same one until anything moves it. */
@@ -1569,7 +1714,7 @@ export class MapView implements ModeHost {
   private goInNote: HTMLElement | null = null;
 
   private renderGoInNote(): void {
-    const want = this.places.length > 0 && !goInSaid();
+    const want = !!this.whole?.items.some((it) => it.kind === 'pin' && it.opens) && !goInSaid();
     if (want === !!this.goInNote) return;
     this.goInNote?.remove();
     this.goInNote = null;
@@ -1634,8 +1779,8 @@ export class MapView implements ModeHost {
 
   /** The maps of a place on this Map, by its Pin. */
   private opensOf(el: string): string[] {
-    for (const id of this.scene?.byElement.get(el) ?? []) {
-      const it = this.scene!.byId.get(id);
+    for (const id of this.whole?.byElement.get(el) ?? []) {
+      const it = this.whole!.byId.get(id);
       if (it?.kind === 'pin' && it.opens) return it.opens;
     }
     return [];
@@ -1994,7 +2139,7 @@ export class MapView implements ModeHost {
   private draw(t: number): void {
     if (this.surface && this.is3d) {
       const sf = this.surface;
-      sf.render({ selection: this.selection, hover: this.hover, marked: this.marked, hidden: this.hidden, pictures: this.pictures, theme: this.theme });
+      sf.render({ selection: this.selection, hover: this.hover, marked: this.lit.size ? new Set([...this.marked, ...this.lit]) : this.marked, hidden: this.hidden, pictures: this.pictures, theme: this.theme });
       // A selected Pin and the Pins it reaches are drawn larger: their names are placed again, clear of them.
       const sel = sf.iconsOn ? [...this.selection].sort().join(' ') : '';
       if (sel !== this.labelSel) {
@@ -2025,7 +2170,7 @@ export class MapView implements ModeHost {
     const g = this.sketchGrab;
     const sketches = this.sketchList().map((k) => (g?.at && g.id === k.id ? { ...k, x: g.at[0], y: g.at[1] } : k));
     const pending = this.pendingLines();
-    this.renderer.draw({ camera: this.camera, view: this.view, dpr: this.dpr, selection: this.selection, hover: this.hover, marked: this.marked, hidden: this.hidden, labels: this.shownLabels(), names: this.zoneNames, pictures: this.pictures, theme: this.theme, savingZones, without: this.tool?.without() ?? null, overlay: this.tool?.overlay() ?? null, saving, moved: this.moves, sketches, sketchSelected: this.sketchSelected, pending });
+    this.renderer.draw({ camera: this.camera, view: this.view, dpr: this.dpr, selection: this.selection, hover: this.hover, marked: this.marked, hidden: this.hidden, labels: this.shownLabels(), names: this.zoneNames, pictures: this.pictures, theme: this.theme, lit: this.lit, savingZones, without: this.tool?.without() ?? null, overlay: this.tool?.overlay() ?? null, saving, moved: this.moves, sketches, sketchSelected: this.sketchSelected, pending });
     const moving = t - this.lastMove < 200 || this.pointers.size > 0;
     if (moving && this.lastFrameAt && t - this.lastFrameAt < 1000) this.stats.frames.push(t - this.lastFrameAt);
     if (moving) this.stats.draws.push(this.renderer.lastDrawMs);
@@ -2118,7 +2263,9 @@ export class MapView implements ModeHost {
       max,
     );
     // A selected Pin's name is placed first, so a pressed Pin keeps its name beside it whatever outranks it.
-    if (this.selection.size) cands.sort((a, b) => Number(this.selection.has(b.anchor)) - Number(this.selection.has(a.anchor)));
+    // After it what has just begun, so that it is read while play stays there.
+    const first = (id: string) => (this.selection.has(id) ? 2 : this.lit.has(id) ? 1 : 0);
+    if (this.selection.size || this.lit.size) cands.sort((a, b) => first(b.anchor) - first(a.anchor));
     this.labels = placeLabels(cands, (t) => this.renderer.measure(t, this.theme), { w: this.view.w, h: this.view.h, max, font: 12, gap: 8, avoid: this.overBoxes(), dots, keep: this.selection });
     // The names of regions and lines after them: where the two meet, a Pin's name wins.
     this.zoneNames = this.namesOn && !sf && !this.hidden.has('zone') ? placeZoneNames(s.items.filter((i): i is ZoneItem => i.kind === 'zone'), {
@@ -2145,6 +2292,7 @@ export class MapView implements ModeHost {
     };
     add(this.els.panel);
     add(this.root.querySelector<HTMLElement>('.zoom'));
+    add(this.time.el);
     if (bar) add(this.els.head);
     return out;
   }
@@ -2185,7 +2333,7 @@ export class MapView implements ModeHost {
     const line = (text: string, cls = '') => box.append(h('p', { class: cls }, text));
     const s = this.scene;
     // Until every read has landed the count line says it is partial: a Zone or a link not read yet is not none.
-    const counts = !s ? '' : this.host.counts ? this.host.counts() : this.unsaved ? elementsLine(s.counts) : s.complete ? countsLine(s.counts) : partialCountsLine(s.counts, this.status.read ?? { pins: false, zones: false, stopped: false });
+    const counts = !s ? '' : this.host.counts ? this.host.counts(s) : this.unsaved ? elementsLine(s.counts) : s.complete ? countsLine(s.counts) : partialCountsLine(s.counts, this.status.read ?? { pins: false, zones: false, stopped: false });
     if (this.els.counts.textContent !== counts) this.els.counts.textContent = counts;
     if (this.line3d) {
       const l = this.line3d;
@@ -2307,7 +2455,7 @@ export class MapView implements ModeHost {
   }
 
   itemWords(id: string): string {
-    const it = this.scene?.byId.get(id);
+    const it = this.whole?.byId.get(id);
     if (!it) return '';
     if (it.kind === 'pin') return this.nameOf(it.element, it.pin);
     if (it.kind === 'zone') return it.name ?? this.nameOf(it.element);
@@ -2360,13 +2508,13 @@ export class MapView implements ModeHost {
     this.clearPending = true;
     this.holdClear = true;
     if (centre && this.scene && this.surface && this.is3d) {
-      const it = this.scene.byId.get(ids[0]);
+      const it = this.whole?.byId.get(ids[0]);
       const at = it?.kind === 'pin' ? [it.x, it.y, it.z] : it?.kind === 'zone' ? [(it.bbox[0] + it.bbox[2]) / 2, (it.bbox[1] + it.bbox[3]) / 2, this.reading.groundZ] : null;
       if (at) {
         this.place3d((sf) => sf.centreOn(at[0], at[1], at[2]));
       }
     } else if (centre && this.scene && this.camera) {
-      const it = this.scene.byId.get(ids[0]);
+      const it = this.whole?.byId.get(ids[0]);
       const at = it?.kind === 'pin' ? [it.x, it.y] : it?.kind === 'zone' ? [(it.bbox[0] + it.bbox[2]) / 2, (it.bbox[1] + it.bbox[3]) / 2] : null;
       if (at) {
         this.camera = { ...this.camera, cx: at[0], cy: at[1] };
@@ -2381,7 +2529,7 @@ export class MapView implements ModeHost {
   }
 
   selectElement(el: string, centre = false): void {
-    const ids = this.scene?.byElement.get(el) ?? [];
+    const ids = this.whole?.byElement.get(el) ?? [];
     if (ids.length) this.select(ids, centre);
   }
 
@@ -2389,6 +2537,9 @@ export class MapView implements ModeHost {
     const open = this.tool ? !!this.tool.form : this.selection.size > 0 || !!this.sketchSelected || this.listOpen || this.boardOpen;
     this.els.panel.hidden = !open;
     this.root.classList.toggle('panel-open', open);
+    // Under a phone's sheet nobody can stop it: play ends there.
+    if (this.time.playing && !this.time.el.offsetParent) this.time.stop();
+    if (this.peek) this.root.style.setProperty('--peek-h', `${this.els.panel.offsetHeight}px`);
     // The names are placed again around the card as it now stands (opened, closed, or grown).
     this.scheduleRest(0);
     if (this.clearPending) {
@@ -2472,6 +2623,7 @@ export class MapView implements ModeHost {
       if (p.top - root.top > this.view.h * 0.3) bottom = p.top - root.top;
       else right = p.left - root.left;
     }
+    bottom = Math.min(bottom, this.view.h - this.timeInset());
     // The zoom column (beside an open card, at its left) is kept off the selected Pins too.
     const z = this.root.querySelector<HTMLElement>('.zoom')?.getBoundingClientRect();
     const zoom = z && z.width > 0 ? [z.left - root.left, z.top - root.top, z.right - root.left, z.bottom - root.top] : null;
@@ -2501,12 +2653,17 @@ export class MapView implements ModeHost {
   }
 
   private renderCard(): void {
+    this.drawCard();
+    this.renderWhen();
+  }
+
+  private drawCard(): void {
     for (const d of this.waymarks) d();
     this.waymarks = [];
     const card = this.els.card;
     // A field or press the board draws again keeps the keyboard (its `data-keep` names it).
     const keep = card.contains(document.activeElement) ? (document.activeElement as HTMLElement).getAttribute('data-keep') : null;
-    const s = this.scene;
+    const s = this.whole;
     // The tool's form has the side card to itself, and is one element: nothing typed in it is drawn again.
     // So is the card of a region that can be changed here.
     const zone = this.tool ? null : this.ownZone();
@@ -2612,7 +2769,7 @@ export class MapView implements ModeHost {
 
   /** The one region or line of this Map the selection is, by its element; else null. */
   private ownZone(): string | null {
-    const s = this.scene;
+    const s = this.whole;
     if (!s || !this.selection.size) return null;
     const items = [...this.selection].map((id) => s.byId.get(id));
     const el = items[0]?.element ?? null;
@@ -2639,7 +2796,7 @@ export class MapView implements ModeHost {
 
   /** An element's part of the card. `bare`: its head is drawn already (a region that can be changed here). */
   private elementBlock(el: string, items: Item[], bare = false): HTMLElement {
-    const s = this.scene!;
+    const s = this.whole!;
     if (el.startsWith('none:')) {
       const pin = items.find((i) => i.id === el.slice(5)) as PinItem | undefined;
       return h('div', { class: 'block' }, h('h2', {}, this.nameOf(null, pin?.pin)), h('p', { class: 'type' }, 'A pin that names no element'));
@@ -2788,7 +2945,7 @@ export class MapView implements ModeHost {
 
   /** The holder's type as the scene reads it (a Pin's element type), else the element's own, else null. */
   private typeOfEnd(el: string): string | null {
-    const s = this.scene;
+    const s = this.whole;
     const first = s ? (s.byElement.get(el) ?? []).map((id) => s.byId.get(id)).find((it) => it?.kind === 'pin') : undefined;
     const t = first?.kind === 'pin' ? first.elementType : this.host.infoOf(el).type;
     return t ? t.toLowerCase() : null;
@@ -2874,7 +3031,7 @@ export class MapView implements ModeHost {
     if (this.linesOn) this.hidden.delete('line');
     else this.hidden.add('line');
     this.els.linesBtn.setAttribute('aria-pressed', String(this.linesOn));
-    for (const id of [...this.selection]) if (this.scene?.byId.get(id)?.kind === 'line' && !this.linesOn) this.selection.delete(id);
+    for (const id of [...this.selection]) if (this.whole?.byId.get(id)?.kind === 'line' && !this.linesOn) this.selection.delete(id);
     this.renderCard();
     this.invalidate();
   }
@@ -2949,6 +3106,7 @@ export class MapView implements ModeHost {
     clearTimeout(this.restTimer);
     clearTimeout(this.momentTimer);
     this.closeSketchAsk();
+    this.time.destroy();
     for (const d of this.disposers) d();
     for (const d of this.waymarks) d();
     for (const p of this.pictures.values()) p.close();

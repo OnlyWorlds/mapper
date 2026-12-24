@@ -70,6 +70,8 @@ export interface ViewPass {
   sketches?: readonly { id: string; name: string; x: number; y: number }[];
   /** The sketch selected, ringed as a selected Pin is. */
   sketchSelected?: string | null;
+  /** Pin and Zone items that have just begun, while the map's play stays at their date: a soft light round each. */
+  lit?: ReadonlySet<string>;
   /** Zone items being saved on a board: drawn hollow, their edge alone, until the write answers. */
   savingZones?: ReadonlySet<string>;
   /** The names of regions and lines, placed when the camera last rested. */
@@ -91,6 +93,8 @@ export const MAP_SIGN = { x: 9, y: -13, side: 12 };
 /** The rings drawn over the Pins, radius and line width, and the reach of each (what a name keeps clear of). */
 const MARK_RING = { r: 11, w: 2 };
 const SELECT_RING = { r: 7.5, w: 2.5 };
+/** The light round what has just begun: a Pin's radius, a region's edge on either side. */
+const LIT = { r: 13, edge: 11, alpha: 0.38 };
 const SKETCH_RIM = { r: PIN_R + 1, w: 1.5 };
 const SKETCH_SELECTED_RING = { r: 8.5, w: 2.5 };
 const reach = (ring: { r: number; w: number }) => ring.r + ring.w / 2;
@@ -222,9 +226,20 @@ export class Renderer {
     ctx.setTransform(s, 0, 0, -s, dpr * (view.w / 2 - c.cx * c.s), dpr * (view.h / 2 + c.cy * c.s));
     const px = 1 / c.s;
     const savingZones = v.savingZones ?? NONE;
+    const lit = v.lit ?? NONE;
     if (!v.hidden.has('zone')) {
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
+      // Under every edge, so what has begun is lit and nothing is covered.
+      if (lit.size) {
+        ctx.setLineDash([]);
+        ctx.strokeStyle = withAlpha(theme.accent, LIT.alpha);
+        ctx.lineWidth = LIT.edge * px;
+        for (const z of [...this.polys, ...this.roads]) {
+          const p = lit.has(z.id) ? this.pathOf(z) : undefined;
+          if (p) ctx.stroke(p);
+        }
+      }
       // Each Zone in the colour a person gave it, else its tone (`tones.ts`: water, road, forest, a border
       // dashed), else today's colour: an area in the zone grey-blue, a line in the road brown.
       // One not in the world yet is hollow, as a Pin being saved is: no fill, and an edge with nothing in it.
@@ -462,6 +477,17 @@ export class Renderer {
         ctx.fillStyle = theme.label;
         ctx.fill(sign);
         ctx.restore();
+      }
+      if (lit.size) {
+        ctx.fillStyle = withAlpha(theme.accent, LIT.alpha);
+        ctx.beginPath();
+        for (const pins of this.pinsByStyle.values()) for (const p of pins) {
+          if (!lit.has(p.id)) continue;
+          const [sx, sy] = at(p);
+          ctx.moveTo(sx + LIT.r, sy);
+          ctx.arc(sx, sy, LIT.r, 0, Math.PI * 2);
+        }
+        ctx.fill();
       }
       ctx.lineWidth = 1.25;
       ctx.strokeStyle = theme.pinRing;

@@ -28,6 +28,8 @@ import { WorldStore } from './core/store';
 import { ceilingWords, COUNT_CEILING, COUNT_FAILED_WORDS, COUNT_REFUSED_WORDS, counted, COUNTING_WORDS, countPlan, countUnplaced, unplacedWords } from './core/unplaced';
 import type { ElementInfo, Row } from './core/types';
 import { plural, progressLine, type ReadStep } from './core/words';
+import type { CalendarConfig } from '@onlyworlds/sdk/calendar';
+import { readCalendar } from './net/calendar';
 import { Api, asFailure, ENDED_LINE, failureWords, ReadFailure, ReadQueue } from './net/api';
 import { LostAnswer, WriteClient } from './net/write';
 import { Minter } from './work/mint';
@@ -114,6 +116,8 @@ interface WorldState {
   board: Board | null;
   /** The board's list: each type's rows, read once on demand. */
   lists: Map<string, Row[]>;
+  /** The calendar its dates are said in, once a map with dates asked for it; gone again where the read failed. */
+  calendar?: Promise<CalendarConfig | null>;
   /** A New map whose answer and read were both lost: its name and attempt, until checked or cancelled. */
   mapAttempt: { name: string; attempt: CreateAttempt } | null;
   /** Said once on the world's page: sketches dropped because the person no longer builds this world. */
@@ -1807,7 +1811,9 @@ export class App {
       goIn: () => undefined,
       mapName: () => board.draft.name,
       held: (u: string) => (u === url ? { blob: board.picture, w, h: hgt } : null),
-      counts: () => onItWords(board.draft),
+      // At a date, what of it is there: the sketch elements have none.
+      counts: (s: Scene) => onItWords({ ...board.draft, pins: board.draft.pins.filter((p) => s.byId.has(`pin:${p.id}`)), zones: board.draft.zones.filter((z) => s.byId.has(`zone:${z.id}@${id}`)) }),
+      calendar: () => ws ? this.calendarOf(ws, signal) : undefined,
       rename: (name: string) => void board.rename(name),
     };
     const mv = new MapView(host, this.page, reading, null, { at: null, element: null, arrives });
@@ -2785,6 +2791,16 @@ export class App {
     await run(false);
   }
 
+  /** The calendar of a world, read once. A read that failed says nothing: a date is a number then, and the next map asks again. */
+  private calendarOf(ws: WorldState, signal: AbortSignal): Promise<CalendarConfig | null> {
+    ws.calendar ??= readCalendar(ws, signal);
+    const asked = ws.calendar;
+    return asked.catch(() => {
+      if (ws.calendar === asked) ws.calendar = undefined;
+      return null;
+    });
+  }
+
   /**
    * The answer drawn: the made-up Map and Pins in a slice built by hand (the served Maps beside it,
    * no Markers, no Zones, no ground), through `readMap` and `build`. Nothing enters the world store,
@@ -2832,6 +2848,7 @@ export class App {
       backName: this.backName(ws),
       goIn: (id: string) => this.go({ ...HOME, world: ws.id, map: id }),
       mapName: (id: string) => mapName(ws.store.get(id)),
+      calendar: () => this.calendarOf(ws, this.leave.signal),
     };
     const mv = new MapView(host, this.page, reading, null, { at: null, element: null, flat: this.writer.current().view === 'flat', unsaved: true });
     this.map = mv;
@@ -3036,6 +3053,7 @@ export class App {
       path: pathTo(maps, mapId),
       goIn: (id: string) => this.go({ ...HOME, world: ws.id, map: id }),
       mapName: (id: string) => mapName(ws.store.get(id)),
+      calendar: () => this.calendarOf(ws, signal),
       ...(boardPage && !ws.board!.off ? { makeMapOf: (el: string) => this.go({ ...HOME, world: ws.id, fresh: 'picture', location: el, parent: mapId }) } : {}),
     };
     const mv = kept?.view ?? new MapView(host, this.page, reading, ground, { at: a.at, element, flat: a.view === 'flat' });
