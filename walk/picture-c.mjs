@@ -931,10 +931,10 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       check('Escape and Cancel ask before changes to an outline are dropped, and only then', wrong.length === 0, wrong.join(' | '));
       await ctx.close();
     }
-    const slowNo = (keel, delayMs) => keel.fault({ on: (r) => r.path === '/bulk/', then: { ...NO(400, 'validation_error'), delayMs } });
-    // The refusal comes late enough that a slow browser has closed the form by then, and gone on: Close comes after 4 s at the soonest.
-    const closed = async (page, keel, name, delayMs = 9000) => {
-      slowNo(keel, delayMs);
+    // The refusal is held back until the walk says so (`refuse`), however long a slow browser takes to close the form and go on.
+    let refuse;
+    const closed = async (page, keel, name) => {
+      keel.fault({ on: (r) => r.path === '/bulk/', then: { ...NO(400, 'validation_error'), until: new Promise((r) => (refuse = r)) } });
       await begin(page);
       for (const q of QUAD) await click(page, ...q);
       await page.keyboard.press('Enter');
@@ -955,6 +955,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       await openMap(page, ISLE, 'The Low Isles');
       const points = await closed(page, keel, 'Thornmere');
       const gone = (await tool(page)) === null;
+      refuse();
       const back = await again(page);
       const f = await form(page);
       check('a form closed before its save was refused opens again, with the drawing and everything typed', gone && back && JSON.stringify((await tool(page)).points) === JSON.stringify(points) && JSON.stringify(f) === FORM && (await text(page, '.board-status'))?.startsWith('Thornmere was not saved'), JSON.stringify([gone, back, f, await text(page, '.board-status')]));
@@ -974,6 +975,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       await openCard(page, 440, 550);
       await page.click('.zf-name');
       await page.keyboard.type('X');
+      refuse();
       await until(page, () => /was not saved/.test(document.querySelector('.board-status')?.textContent ?? ''));
       const typing = (await tool(page)) === null && (await page.evaluate(() => document.activeElement?.className)) === 'zf-name';
       await page.keyboard.press('Tab');
@@ -985,6 +987,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       await closed(page, keel, 'Thornmere');
       await begin(page);
       for (const [x, y] of QUAD.slice(0, 2)) await click(page, x + 300, y);
+      refuse();
       await until(page, () => /was not saved/.test(document.querySelector('.board-status')?.textContent ?? ''));
       await sleep(200);
       const drawing = (await tool(page))?.k === 'drawing' && (await tool(page)).points.length === 2;
@@ -1000,7 +1003,8 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       await page.click('button.back');
       await page.waitForSelector('.world-page .map-row');
       await until(page, () => !window.__mapper.board?.queued);
-      await sleep(6000);
+      refuse();
+      await sleep(1500);
       await openMap(page, ISLE, 'The Low Isles');
       const back = await again(page);
       check('the map left meanwhile, it is there when the map is opened again', back && JSON.stringify(await form(page)) === FORM, JSON.stringify([back, await form(page)]));
@@ -1041,7 +1045,8 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
 
   // twice. The second half of a double press does nothing to what the first half brought; quick presses each count.
   await part('twice', async () => {
-    const { keel, ctx, page } = await session(OWNER, LAPTOP);
+    // When each press was made: heard before the page's own guard, which lets a stray press go no further.
+    const { keel, ctx, page } = await session(OWNER, LAPTOP, { before: () => addEventListener('pointerdown', (e) => (window.__downs ??= []).push(e.timeStamp), true) });
     await openMap(page, ISLE, 'The Low Isles');
     await page.click('.zoom button >> nth=0');
     await page.click('.zoom button >> nth=0');
@@ -1056,7 +1061,10 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     await page.click('.zone-discard');
     if (await page.locator('.discard-yes').count()) await page.click('.discard-yes');
     const wrong = [];
-    for (const [q, [x, y]] of Object.entries(under)) {
+    // Two presses that a busy machine made further apart than a double press are two presses: made again.
+    const late = {};
+    const turns = Object.entries(under);
+    for (const [q, [x, y]] of turns) {
       await sleep(600);
       if (await tool(page)) await page.reload();
       await begin(page);
@@ -1068,8 +1076,14 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       await page.mouse.down({ clickCount: 2 });
       await page.mouse.up({ clickCount: 2 });
       await sleep(200);
+      const apart = await page.evaluate(() => { const d = window.__downs; return d.at(-1) - d.at(-2); });
+      if (apart > 450) {
+        late[q] = (late[q] ?? 0) + 1;
+        if (late[q] < 6) turns.push([q, [x, y]]);
+        else wrong.push(`${q}: never pressed twice within half a second (${Math.round(apart)} ms)`);
+      }
       const now = await page.evaluate(() => ({ k: window.__mapper.tool?.k, opacity: document.querySelector('.zf-opacity')?.value, own: document.querySelector('.swatch-own')?.getAttribute('aria-pressed'), ask: [...document.querySelectorAll('.discard-ask')].some((e) => !e.hidden && e.getClientRects().length), focus: document.activeElement?.className }));
-      if (now.k !== 'naming' || now.opacity !== '25' || now.own !== 'true' || now.ask || !/zf-name/.test(now.focus)) wrong.push(`${q}: ${JSON.stringify(now)}`);
+      if (apart <= 450 && (now.k !== 'naming' || now.opacity !== '25' || now.own !== 'true' || now.ask || !/zf-name/.test(now.focus))) wrong.push(`${q}: ${JSON.stringify(now)}`);
       if (now.k) {
         await sleep(500);
         await page.click('.zone-discard');
@@ -1077,6 +1091,28 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       }
     }
     check('a double press that finishes a region presses nothing on the card it brings, whatever comes under it', wrong.length === 0, wrong.join(' | '));
+    // The first press keeps the page busy, so the second is heard late. It was made in time: it is still the second half.
+    {
+      const [x, y] = under['.zone-discard'];
+      await sleep(600);
+      if (await tool(page)) await page.reload();
+      await begin(page);
+      await page.mouse.click(x, y);
+      await sleep(560);
+      for (const p of pts.slice(1)) { await page.mouse.click(...p); await sleep(560); }
+      await page.evaluate(() => addEventListener('mouseup', () => { const t = performance.now(); while (performance.now() - t < 800); }, { capture: true, once: true }));
+      const one = page.mouse.click(x, y);
+      await sleep(150);
+      await Promise.all([one, page.mouse.click(x, y, { clickCount: 2 })]);
+      await sleep(300);
+      const [apart, k, asked] = await page.evaluate(() => [window.__downs.at(-1) - window.__downs.at(-2), window.__mapper.tool?.k, [...document.querySelectorAll('.discard-ask')].some((e) => e.checkVisibility())]);
+      check('a second press heard late, on a busy page, is still the second half of a double press', apart < 450 && k === 'naming' && !asked, JSON.stringify([Math.round(apart), k, asked]));
+      if (k) {
+        await sleep(500);
+        if (!asked) await page.click('.zone-discard');
+        if (await page.locator('.discard-yes').count()) await page.click('.discard-yes');
+      }
+    }
     // A region under the panel's place, pressed twice: its card comes over it, and nothing on the card is pressed.
     await sleep(600);
     await page.click('.zoom button >> nth=2');

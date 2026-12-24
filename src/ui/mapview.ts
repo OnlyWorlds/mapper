@@ -717,7 +717,7 @@ export class MapView implements ModeHost {
       if (!d) return;
       this.down3d.delete(e.pointerId);
       // A press is one pointer that went down and up in place; a turn, a pinch or a cancel selects nothing.
-      if (e.type === 'pointerup' && !d.far && !this.multi3d && e.button === 0) this.press(e.clientX, e.clientY, e.pointerType !== 'mouse');
+      if (e.type === 'pointerup' && !d.far && !this.multi3d && e.button === 0) this.press(e.clientX, e.clientY, e.pointerType !== 'mouse', true, e.timeStamp);
       if (!this.down3d.size) this.multi3d = false;
     };
     on('pointerup', end);
@@ -1077,7 +1077,7 @@ export class MapView implements ModeHost {
   /** A double-click on empty canvas (no Pin, label or line under it; a Zone counts as empty) asks a sketch's name there. */
   private dblAt(e: MouseEvent): void {
     if (!this.board?.makeSketch || !this.camera || !this.scene || this.is3d || this.tool) return;
-    if (this.downs < 2 || performance.now() - this.wentIn < DOUBLE_MS) return;
+    if (this.downs < 2 || e.timeStamp - this.wentIn < DOUBLE_MS) return;
     const [sx, sy] = this.local(e);
     if (this.sketchAt(sx, sy, false)) return;
     const under = this.pickAt(sx, sy, false, true).filter((id) => this.scene?.byId.get(id)?.kind !== 'zone');
@@ -1588,16 +1588,17 @@ export class MapView implements ModeHost {
     this.host.goIn(mapId);
   }
 
-  press(cx: number, cy: number, touch: boolean, main = true): void {
+  /** `t`: when the press was made, by its own stamp. */
+  press(cx: number, cy: number, touch: boolean, main = true, t = performance.now()): void {
     const [sx, sy] = this.local({ clientX: cx, clientY: cy });
     const ids = this.pickAt(sx, sy, touch, touch);
     const place = main ? this.placeUnder(ids) : null;
-    const second = main ? this.double.second(cx, cy, performance.now(), place) : null;
+    const second = main ? this.double.second(cx, cy, t, place) : null;
     if (second) return this.enter(second, cx, cy);
     const k = this.sketchOver(touch ? ids : this.pickAt(sx, sy, touch, true), sx, sy, touch);
     if (k) {
       this.selectSketch(k.id);
-      return this.double.first(null, cx, cy, performance.now());
+      return this.double.first(null, cx, cy, t);
     }
     const onPin = ids.some((id) => this.scene?.byId.get(id)?.kind === 'pin');
     const closes = this.cardOverChoice && this.selection.size > 0;
@@ -1605,7 +1606,7 @@ export class MapView implements ModeHost {
     if (main && !onPin && !closes && this.placeChosenAt(sx, sy)) {
       // A press that places selects nothing, a zone it landed in included.
       this.clearSelection();
-      return this.double.first(null, cx, cy, performance.now());
+      return this.double.first(null, cx, cy, t);
     }
     this.sketchSelected = null;
     this.many = ids.length > 1 ? ids : [];
@@ -1622,8 +1623,7 @@ export class MapView implements ModeHost {
     // A press that selects starts the sheet at its top, as a List row does.
     if (ids.length) this.els.panel.scrollTop = 0;
     this.invalidate();
-    // Last, so the time the card took to open is not taken from the second press.
-    this.double.first(place, cx, cy, performance.now());
+    this.double.first(place, cx, cy, t);
   }
 
   /** The Location whose Pin is nearest the press, when it has a map of its own; else null. */
@@ -1852,13 +1852,13 @@ export class MapView implements ModeHost {
     // Any press, by pointer or by another key, ends a just-made sketch's hold on Backspace.
     on(this.root, 'pointerdown', (e: PointerEvent) => {
       this.sketchJustMade = null;
-      this.maySecond = this.double.down(e.clientX, e.clientY, performance.now());
+      this.maySecond = this.double.down(e.clientX, e.clientY, e.timeStamp);
     }, { capture: true });
     // The card a first press opened may stand under the second: that click is still the second press,
     // and the click a tap itself leaves behind is none, so neither reaches the card.
     const onCard = (e: MouseEvent) => {
       if (e.target === (this.surface?.canvas ?? this.canvas) || !e.detail) return;
-      const now = performance.now();
+      const now = e.timeStamp;
       const left = this.double.leftover(e.clientX, e.clientY, now);
       const second = left ? null : this.double.second(e.clientX, e.clientY, now);
       if (!left && !second) return;
@@ -1869,7 +1869,7 @@ export class MapView implements ModeHost {
     on(this.root, 'click', onCard, { capture: true });
     // Where the guard of the whole page lets such a press go, it is read here all the same.
     readMapSeconds((e, ended) => {
-      const now = performance.now();
+      const now = e.timeStamp;
       if (!ended) this.maySecond = this.double.down(e.clientX, e.clientY, now);
       else {
         const second = this.double.second(e.clientX, e.clientY, now);

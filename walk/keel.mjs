@@ -878,6 +878,7 @@ export async function routeKeel(ctx, keel, { origin = 'https://www.onlyworlds.co
     const a = keel.handle({ method: req.method(), url: req.url(), headers: req.headers(), body: req.postDataBuffer() });
     if (a.abort) return route.abort('failed').catch(() => {});
     if (a.hang) return;
+    if (a.until) await a.until;
     return route.fulfill({ status: a.status, headers: a.headers, body: a.body }).catch(() => {});
   });
   await ctx.route(`${origin}/**`, async (route) => {

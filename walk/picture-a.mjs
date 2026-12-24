@@ -123,7 +123,7 @@ export const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, is
 /** The made-up world's pages in a browser, and what the walks ask of them. */
 export function pages({ browser, which, base }) {
   /** A page on the world, opened with a key; `hold(name)` keeps a picture back until `free()` (or fails it). */
-  async function session(key, opts, { held = null, mod = null } = {}) {
+  async function session(key, opts, { held = null, mod = null, before = null } = {}) {
     const keel = makeKeel(mod);
     const ctx = await browser.newContext(opts);
     await routeKeel(ctx, keel);
@@ -137,6 +137,7 @@ export function pages({ browser, which, base }) {
       return route.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: pictures[name] }).catch(() => {});
     });
     const page = await ctx.newPage();
+    if (before) await page.addInitScript(before);
     const errors = [];
     page.on('pageerror', (e) => engineOwnError(which, e) || errors.push(String(e)));
     page.on('console', (m) => m.type() === 'error' && !engineOwn(which, m.text()) && !/^Failed to load resource/.test(m.text()) && errors.push(m.text()));

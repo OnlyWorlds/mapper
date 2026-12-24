@@ -102,6 +102,7 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
       if (a.abort) return route.abort('failed').catch(() => {});
       if (a.hang) return;
       const go = () => route.fulfill({ status: a.status, headers: a.headers, body: a.body }).catch(() => {});
+      if (a.until) return void a.until.then(go);
       return a.delayMs ? void setTimeout(go, a.delayMs) : go();
     };
     await ctx.route('https://www.onlyworlds.com/**', answer);

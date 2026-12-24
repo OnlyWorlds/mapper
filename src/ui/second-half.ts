@@ -2,6 +2,7 @@
 // under the pointer (core/ways.ts, `SecondHalf`), whatever kind of control it is, and also where the first
 // half was a press on the map. It listens at the window, before anything else, so a new page, card or
 // control needs no guard of its own. A press made by a key has no click count and is left alone.
+// Presses are timed by their own stamps: where the first keeps the page busy, the second is heard late, not made late.
 import { DOUBLE_PX, SecondHalf } from '../core/ways';
 
 const CONTROLS = 'button, a, summary, input, select, textarea, label';
@@ -61,7 +62,7 @@ export function guardSecondHalves(): void {
   };
   window.addEventListener('pointerdown', (e) => {
     const on = pressedOn(e);
-    const now = performance.now();
+    const now = e.timeStamp;
     astray = guard.astray(on, e.clientX, e.clientY, now);
     if (astray) {
       if (onMap) ofMap?.(e, false);
@@ -74,7 +75,7 @@ export function guardSecondHalves(): void {
   window.addEventListener('pointerup', (e) => {
     if (!onMap) return;
     if (astray) ofMap?.(e, true);
-    else guard.ended(e.clientX, e.clientY, performance.now());
+    else guard.ended(e.clientX, e.clientY, e.timeStamp);
   }, true);
   // A slider, a swatch or a field answers these, not the click.
   for (const type of ['mousedown', 'mouseup', 'touchstart', 'touchend', 'dblclick']) {
@@ -83,7 +84,7 @@ export function guardSecondHalves(): void {
   window.addEventListener('click', (e) => {
     if (!e.detail) return;
     const on = pressedOn(e);
-    const now = performance.now();
+    const now = e.timeStamp;
     if (astray || guard.astray(on, e.clientX, e.clientY, now)) {
       // (Not the map's own click, whose target is what holds both the map and the card it brought.)
       if (astray || on) return drop(e);

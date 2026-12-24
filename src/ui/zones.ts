@@ -554,7 +554,7 @@ export class ZoneTools implements MapTool {
       // The map may have been left under a held button: what was traced still counts.
       const aim = this.aim(e.altKey);
       this.saySnap(null);
-      const now = performance.now();
+      const now = e.timeStamp;
       const from = this.downAt ?? { x: e.clientX, y: e.clientY };
       const was = this.last;
       const pressed = raw.length > 0 && isPress(raw, aim.scale);
