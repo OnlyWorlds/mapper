@@ -13,7 +13,7 @@ import {
   CHOOSE_WORLD_LINE, FIRST_PIN_HINT, FIRST_PIN_LABEL, gaveUpWords, GIVE_UP, giveUpWords, NAME_WORLD_LINE, NO_WORLDS_LINE, NOT_YOURS, LET_GO, letGoAsk, letGoHint, mayBeMade, OPEN_AGAIN, OTHER_PIN_LINE, SAVE_TO_WORLD, SIGN_IN_TO_SAVE, standsWords, TAB_KEY_LINE, TAB_LINE, stepWords, TYPES_HEAD, willWriteWords,
 } from '../core/draft-words';
 import { STORE_WORDS } from '../net/drafts';
-import type { WriteClient } from '../net/write';
+import { KeyEnded, MintFailed, type WriteClient } from '../net/write';
 import type { DraftBoard } from '../work/draft-board';
 import type { NewWorld } from '../work/new-world';
 import { SAVED_ELSEWHERE_LINE, type RowName, type Saved, type SaveStep, type Stopped } from '../work/save-draft';
@@ -36,8 +36,8 @@ export interface SaveHost {
   wayIn(world: string): Promise<{ client: WriteClient; checkPin(typed: string): Promise<string | null> }>;
   /** Sign in with OnlyWorlds and come back to this panel; a line saying where it works, where it does not. `loses`: the map would not be there on the way back, so it is a plain link that says so. */
   signIn(loses: boolean): HTMLElement;
-  /** The form that takes a world's key; `done` once one is held. `saves`: it is there to save a map that leaving the page would lose, so it asks for a write key and offers to make one in another tab. */
-  keyForm(world: string | null, done: () => void, saves: boolean): HTMLElement;
+  /** The form that takes a world's key; `done` once one is held. `saves`: it is there to save a map that leaving the page would lose, so it asks for a write key and offers to make one in another tab. `refused`: a key was tried, and does not save there. */
+  keyForm(world: string | null, done: () => void, saves: boolean, refused: () => void): HTMLElement;
   saved(got: Saved): Promise<void>;
   /** The map is let go of its world and goes on here under ids of its own, on a page of its own. */
   letGo(): Promise<void>;
@@ -46,6 +46,11 @@ export interface SaveHost {
   /** The panel is closed and this row is shown on the map. */
   show(row: RowName): void;
 }
+
+/** The way to a world was tried, and the person may not save there: no failure that another try would mend. */
+export class WayRefused extends Error {}
+/** A stop at the key that says nothing of who may save there: the sign-in ended, or no answer came. */
+const passes = (e: unknown): boolean => e instanceof KeyEnded || (e instanceof MintFailed && (e.why === 'ended' || e.why === 'closed' || e.why === 'lost'));
 
 const NEW_WORLD = 'new';
 type Road = 'save' | 'give up';
@@ -61,8 +66,8 @@ export class SavePanel {
   private said: { text: string; good: boolean } | null = null;
   private list: DraftWorld[] | null = null;
   private listFailed = false;
-  /** The world the map is tied to could not be read, or takes no key: it may be out of reach for good. */
-  private noWay = false;
+  /** A way into the world the map is tied to was tried here, and refused. */
+  private refused = false;
   /** The question before the map is let go of its world. */
   private letting = false;
   /** The map as it was before a world was chosen for it here. */
@@ -261,11 +266,16 @@ export class SavePanel {
     this.notYours = world && this.o.signedIn() ? h('p', {}, NOT_YOURS(world.name)) : null;
     const form = this.o.keyForm(world?.id ?? null, () => {
       this.stop = null;
+      this.refused = false;
       this.drawSign();
       this.draw();
       void this.readWorlds();
       this.focusFirst();
-    }, tab);
+    }, tab, () => {
+      if (!world || !this.d.open || this.busy || this.letting) return;
+      this.refused = true;
+      this.draw();
+    });
     // Signing in leaves the page. Where the browser keeps nothing that loses the map, so the key, which saves it from here, is the strong press.
     if (tab) this.signBox.append(h('p', {}, TAB_KEY_LINE), this.notYours ?? '', h('div', { class: 'save-key-first' }, form), this.o.signIn(true));
     else this.signBox.append(this.notYours ?? h('p', {}, SIGN_IN_TO_SAVE), this.o.signIn(false), h('details', { class: 'how save-key' }, h('summary', {}, 'Use a world key instead'), form));
@@ -392,7 +402,7 @@ export class SavePanel {
     }
     add(button(stop ? 'Close' : 'Cancel', () => this.close(), { class: 'quiet save-cancel' }));
     if (again || why === 'done') return;
-    if (tied(this.draft) && (!way || why === 'key' || this.noWay || this.worldGone())) {
+    if (tied(this.draft) && this.shutOut()) {
       this.giveBox.append(h('p', { class: 'hint', id: 'let-go-words' }, letGoHint(this.draft)), button(LET_GO, () => {
         this.letting = true;
         this.draw();
@@ -422,6 +432,15 @@ export class SavePanel {
   /** What a press is answered with once another tab has changed the map: never nothing. */
   private elsewhere(road: Road): { road: Road; s: Stopped } {
     return { road, s: { ok: false, draft: this.draft, why: 'elsewhere', words: STORE_WORDS.elsewhere, notKept: null } };
+  }
+
+  /**
+   * A way in was tried and refused (a key, or an account that may not save there), or the world is gone: the map may be
+   * let go of it. Not for somebody only signed out, whose world is well, nor after a connection that failed.
+   */
+  private shutOut(): boolean {
+    const s = this.stop?.s;
+    return this.refused || this.worldGone() || (this.o.signedIn() && !this.hasWay()) || (s?.why === 'key' && !passes(s.error));
   }
 
   /** The server knows no such world any more. */
@@ -533,9 +552,11 @@ export class SavePanel {
     await board.settled();
     if (board.behind) return (this.stop = this.elsewhere(road)), null;
     const { world } = this.draft;
-    this.noWay = true;
-    const way = await this.o.wayIn(world!.id);
-    this.noWay = false;
+    const way = await this.o.wayIn(world!.id).catch((e) => {
+      if (e instanceof WayRefused) this.refused = true;
+      throw e;
+    });
+    this.refused = false;
     const first = this.madeWith;
     this.madeWith = null;
     if (first && (await way.checkPin(first)) === PIN_WRONG_LINE) {

@@ -1500,6 +1500,7 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     await q.reload();
     await drawn(q);
     await openPanel(q);
+    check('only signed out, no way out is offered: their world may be well', (await shown(q, '.save-signin')) && !(await shown(q, '.save-let-go')), await acts(q));
     await signIn(q);
     await drawn(q);
     await until(q, () => !!document.querySelector('.save-let-go'));
@@ -1876,6 +1877,71 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     check('Leave goes on, and the map is in its world', (await inWorld(page)) && !!w.keel.row(LONG, 'map', other), await text(page, '.save-dialog'));
     check('two: no console errors', w.errors.length === 0, w.errors.slice(0, 2));
     await w.ctx.close();
+
+    // A map of one world, sketch elements waiting in a second, and a key pasted that opens a third, or only reads.
+    const LONG_KEY = 'ow_w_owner000000000000000000000077';
+    const TEAM_READ = 'ow_r_reader00000000000000000000078';
+    const c = await session(DESK, { change: (spec) => Object.assign(spec.keys, { [LONG_KEY]: { world: LONG, scope: 'write', kind: 'owner', role: 'owner', account: 'own' }, [TEAM_READ]: { world: TEAM, scope: 'read', kind: 'person', role: 'co_builder', account: 'co' } }) }, 'co');
+    const q = c.page;
+    await q.goto(`${PROD}/`);
+    await signIn(q, '.signin');
+    await q.click(`.world-card[data-world="${TEAM}"] a`);
+    await q.click('.new-map-open');
+    await next(q, '.new-map-picture');
+    await q.waitForSelector('.drop-frame');
+    await file(q, 'drop', PNG, 'Of the team.png');
+    await drawn(q);
+    await until(q, () => document.querySelectorAll('.board-row').length > 0);
+    await q.locator('.board-row', { hasText: 'Dee' }).click();
+    await press(q, 700, 200);
+    await settle();
+    await q.keyboard.press('Escape');
+    await kept(q);
+    const team = (await draft(q)).id;
+    // A reload signs out. The second world is opened by its key.
+    await q.goto(`${PROD}/`);
+    await q.fill('#world-key', KEY);
+    await q.click('.open-key');
+    await q.waitForSelector('#world-pin', { state: 'visible' });
+    await q.fill('#world-pin', PIN);
+    await q.click('.open-pin');
+    await q.waitForSelector('.world-page');
+    await q.click(`.map-row[data-map="${ISLE}"]`);
+    await until(q, () => window.__mapper.scene?.complete && !!window.__mapper.board?.on);
+    await sleep(300);
+    await sketch(q, 'Not yet anything', 300, 300);
+    await q.click('.crumb a, .back');
+    await sleep(200);
+    if (!(await q.locator('.home-head').count())) await q.click('.crumb a');
+    await q.waitForSelector('.home-head');
+    await q.click(`[data-draft="${team}"] .draft-open`);
+    await drawn(q);
+    await openPanel(q);
+    check('signed out, the panel asks to sign in, and does not offer to let go of the world', (await shown(q, '.save-signin')) && !(await shown(q, '.save-let-go')), await acts(q));
+    for (const [what, key, pin, said] of [['of another world', LONG_KEY, PIN, `This key opens the world “${LONG_NAME}”, not the one this map belongs to.`], ['that only reads', TEAM_READ, null, 'This key only reads. Saving needs a write key (it starts with ow_w_).']]) {
+      if (!(await shown(q, '.save-dialog #world-key'))) await q.click('.save-key summary');
+      await q.fill('.save-dialog #world-key', key);
+      await next(q, '.save-dialog .open-key');
+      if (pin) {
+        await q.waitForSelector('.save-dialog #world-pin', { state: 'visible' });
+        await q.fill('.save-dialog #world-pin', pin);
+        await next(q, '.save-dialog .open-pin');
+      }
+      const answered = await until(q, () => !!document.querySelector('.leave-dialog') || !document.querySelector('.save-dialog .key-form .error')?.hidden, null, 6000);
+      const asked = (await q.locator('.leave-dialog').count()) > 0;
+      if (asked) await q.click('.leave-stay');
+      check(`a key ${what} is refused with nothing asked about the other world`, answered && !asked && (await text(q, '.save-dialog .key-form .error')) === said, [asked, await text(q, '.save-dialog .key-form .error')]);
+      check('and then the way out of the world is offered', (await acts(q)).includes('Let go of this world'), await acts(q));
+    }
+    await next(q, '.save-cancel');
+    await q.click('.back');
+    await q.waitForSelector('.home-head');
+    await q.fill('#world-id', TEAM);
+    await q.press('#world-id', 'Enter');
+    await until(q, () => !!document.querySelector('.leave-dialog'), null, 5000);
+    check('and the sketch element of the other world is still there: going on to a third asks about it', /sketch element/.test((await text(q, '#leave-words')) ?? ''), await text(q, '#leave-words'));
+    check('two, by key: no console errors', c.errors.length === 0, c.errors.slice(0, 2));
+    await c.ctx.close();
   });
 
   // late. A save that ends while "Leave?" stands open, and one that a sign-out would cut.
@@ -1956,10 +2022,13 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
       navigator.storage.persist = async () => (sessionStorage.setItem('asked', String(Number(sessionStorage.getItem('asked') ?? 0) + 1)), true);
     });
     const names = [];
+    const notes = [];
     for (let i = 0; i < 3; i++) {
       await newFromHome(w, 'Isle of Mist.png');
       names.push((await draft(page)).name);
+      notes.push(await text(page, '.status'));
     }
+    check('beside the first map, and no other, the page says how long a browser keeps it', notes[0] === 'A private window forgets this map when it is closed, and Safari does after seven days without a visit here.' && !notes.slice(1).some((n) => /private window/.test(n ?? '')), notes);
     check('maps of one name are told apart from the start', names.join() === 'Isle of Mist,Isle of Mist 2,Isle of Mist 3', names);
     check('the browser is asked once to keep what is here, at the first map', (await page.evaluate(() => sessionStorage.getItem('asked'))) === '1', await page.evaluate(() => sessionStorage.getItem('asked')));
     await file(page, 'drop', PARENT, 'Another.png');

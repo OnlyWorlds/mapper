@@ -6,7 +6,7 @@ function pageOf(more: Record<string, unknown>, answers: boolean[]) {
   const asked: string[] = [];
   const page = Object.create(App.prototype);
   Object.assign(page, {
-    session: null, world: null, aside: null, quiet: null, key: null, keyWorld: null, mine: null, asking: null, leaveAnswered: false, draftPage: null,
+    session: null, world: null, aside: null, quiet: null, key: null, keyWorld: null, mine: null, asking: null, leaveAnswered: false, draftPage: null, leave: new AbortController(),
     leaveDialog: async (words: string, _go: string, onLeave: () => void) => {
       asked.push(words);
       const leave = answers.shift()!;
@@ -46,6 +46,46 @@ describe('the questions before the page is left', () => {
     expect([await page.worldFree(), asked.length]).toEqual([true, 1]);
     B.board.holdsOnLeave = true;
     expect(page.leavesWorld('C')).toBe(true);
+  });
+
+  it('a world read for a page that was left meanwhile takes no place: neither while the account’s list is read, nor the world', async () => {
+    let list!: () => void;
+    const { page } = pageOf({ session: {}, ensureMine: () => new Promise<void>((r) => (list = r)), accountRow: () => null }, []);
+    const read = page.quietWorld('B').then(() => 'read', (e: { kind: string }) => e.kind);
+    // The page is left, and another world opened.
+    page.leave.abort();
+    page.leave = new AbortController();
+    const C = (page.world = worldOf('C'));
+    list();
+    expect([await read, page.world === C, C.api.closed, page.quiet]).toEqual(['stopped', true, false, null]);
+  });
+
+  it('a key taken lets go of the world set aside too: that one was read without it', async () => {
+    const [A, B] = [worldOf('A'), worldOf('B')];
+    const { page } = pageOf({ world: A, aside: B }, []);
+    page.useKey('ow_w_x', 'B', 'write', { role: 'owner', kind: 'owner', scope: 'write' });
+    expect([A.api.closed, B.api.closed, page.world, page.aside]).toEqual([true, true, null, null]);
+    expect(await page.quietWorld('B')).not.toBe(B);
+  });
+
+  it('a map saved whose world cannot be read then: its page turns only once the open question is answered, and not after Leave', async () => {
+    for (const leave of [false, true]) {
+      const board = { draft: { id: 'M', name: 'Coast', world: { id: 'W' }, pins: [], sketches: [] } };
+      const turned: string[] = [];
+      let answer!: (x: boolean) => void;
+      const { page } = pageOf({
+        gen: 1, savedMaps: new Map(), restoring: false, draftPage: { board, left: false }, asking: new Promise<boolean>((r) => (answer = r)),
+        quietWorld: async () => { throw new Error('ended'); }, writer: { become: (a: { map: string }) => turned.push(`address ${a.map}`) }, route: () => turned.push('routed'),
+      }, []);
+      const saved = page.draftSaved(board, { rows: new Map(), theirs: [] }, 1);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(turned).toEqual([]);
+      if (leave) page.draftPage.left = true;
+      page.asking = null;
+      answer(leave);
+      await saved;
+      expect(turned).toEqual(leave ? [] : ['address M', 'routed']);
+    }
   });
 
   it('Stay keeps the world as it is, and the other is set aside', async () => {

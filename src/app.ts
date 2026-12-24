@@ -44,11 +44,11 @@ import { BoardPanel } from './ui/board';
 import { forgetKept, keptLine, keptOn } from './ui/zones';
 import { draftCards } from './ui/draft-cards';
 import { dropFrame, refuseDrops } from './ui/drop';
-import { SavePanel } from './ui/save-panel';
+import { SavePanel, WayRefused } from './ui/save-panel';
 import { newDraft, unnamed, type DraftWorld } from './core/draft';
 import { draftReading, draftSlice, heldUrl } from './core/draft-scene';
 import { apart, freed } from './core/draft-free';
-import { barWords, DELETE_COPY, deleteHereAsk, draftLeaveWords, FIRST_PICTURE_LINE, HAS_PICTURE_LINE, reopenAsk, FROM_PICTURE, FROM_PICTURE_HINT, leftAsTheyAre, LOOK_HERE_LINE, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_HERE_LINE, ofWorldWords, onItWords, OPEN_AGAIN, OPEN_THERE, SAVE_TO_WORLD, savedInWords, signInToName, SIGN_IN_FOR_LIST, SIGN_IN_INSTEAD, SIGN_IN_LOSES, USE_THIS_KEY, TAB_KEY_HINT, KEYS_PAGE } from './core/draft-words';
+import { barWords, DELETE_COPY, deleteHereAsk, draftLeaveWords, FIRST_PICTURE_LINE, FORGETS_LINE, HAS_PICTURE_LINE, reopenAsk, FROM_PICTURE, FROM_PICTURE_HINT, leftAsTheyAre, LOOK_HERE_LINE, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_HERE_LINE, ofWorldWords, onItWords, OPEN_AGAIN, OPEN_THERE, SAVE_TO_WORLD, savedInWords, signInToName, SIGN_IN_FOR_LIST, SIGN_IN_INSTEAD, SIGN_IN_LOSES, USE_THIS_KEY, TAB_KEY_HINT, KEYS_PAGE } from './core/draft-words';
 import { summaryOf } from './core/draft';
 import { unsavedDrawingWords } from './core/zone-words';
 import { DraftStore } from './net/drafts';
@@ -1234,8 +1234,11 @@ export class App {
    * accessibility tool, is a leak the person cannot see happen. It stands outside any form and asks
    * for no autocomplete, which is the answer to the browser's offer to save it: without a submitted
    * form the offer is rarely made, and a key a person chose to save is the smaller harm.
+   *
+   * `onKey`: the form stands in a panel of its own, and is told once a key that writes is held. `onRefused`: told of a
+   * key that was read and does not let its holder save there, or that OnlyWorlds did not take; never of a failed read.
    */
-  private keyForm(addressWorld: string | null, onKey: (() => void) | null = null, saves = false): HTMLElement {
+  private keyForm(addressWorld: string | null, onKey: (() => void) | null = null, saves = false, onRefused: (() => void) | null = null): HTMLElement {
     const input = h('input', { id: 'world-key', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true', placeholder: saves ? 'ow_w_…' : 'ow_r_… or ow_w_…' });
     const msg = h('p', { class: 'error', role: 'alert' });
     msg.hidden = true;
@@ -1324,18 +1327,32 @@ export class App {
     const finish = async (key: string, meta: OwWorldMeta, me: OwMe | null, kind: string, pin: string | null) => {
       closePin();
       if (input.value.trim() === key) input.value = '';
+      const want = addressWorld ?? this.writer.current().world;
+      const other = !!want && isId(want) && meta.id !== want;
+      const maySave = isWriter(me) && (!needsOwnPin(me) || !!pin);
+      const cannot = kind === 'write' ? NOT_WRITER_NOTE : 'This key only reads. Saving needs a write key (it starts with ow_w_).';
+      // In a panel, what the key opens is looked at before anything waiting in another world is asked about.
+      if (onKey && (other || (!maySave && this.world?.board?.holdsOnLeave))) {
+        say(other ? `This key opens the world “${meta.name}”, not the one this map belongs to.` : cannot);
+        // With no answer to whose key it is, nothing was refused.
+        if (other || me) onRefused?.();
+        return;
+      }
       // A key pasted (another, or the same again) releases the world drawn now: anything unconfirmed is asked first.
       if (onKey ? !(await this.worldFree()) : !(await this.askLeave())) return say(onKey ? 'The key was not used: changes in another world are still waiting there.' : null);
-      const want = addressWorld ?? this.writer.current().world;
-      if (want && isId(want) && meta.id !== want) {
-        if (onKey) return say(`This key opens the world “${meta.name}”, not the one this map belongs to.`);
+      if (other) {
         return say(`This key opens the world “${meta.name}”, not the one in the address.`, button(`Open “${meta.name}” instead`, () => {
           this.useKey(key, meta.id, kind, me, pin);
           this.go({ world: meta.id, map: null, element: null, type: null, at: null, measure: false });
         }));
       }
       this.useKey(key, meta.id, kind, me, pin);
-      if (onKey) return this.holdsKeyFor(meta.id) ? onKey() : say(kind === 'write' ? NOT_WRITER_NOTE : 'This key only reads. Saving needs a write key (it starts with ow_w_).');
+      if (onKey && this.holdsKeyFor(meta.id)) return onKey();
+      if (onKey) {
+        say(cannot);
+        if (me) onRefused?.();
+        return;
+      }
       if (want === meta.id) void this.route();
       else this.go({ world: meta.id, map: null, element: null, type: null, at: null, measure: false });
     };
@@ -1369,7 +1386,10 @@ export class App {
         const f = asFailure(err);
         // A key typed over it meanwhile is the person's own: only the key read is cleared.
         if (input.value.trim() === key) input.value = '';
-        return say(f.status === 401 || f.status === 403 ? 'OnlyWorlds did not take this key.' : failureWords(f, 'world'));
+        const refused = f.status === 401 || f.status === 403;
+        say(refused ? 'OnlyWorlds did not take this key.' : failureWords(f, 'world'));
+        if (refused) onRefused?.();
+        return;
       } finally {
         api.close();
       }
@@ -1441,6 +1461,9 @@ export class App {
   private useKey(key: string, world: string, kind: string, me: OwMe | null = null, pin: string | null = null): void {
     if (this.world) this.release(this.world.api);
     this.world = null;
+    // One set aside, or still being read, was read on what was held before this key.
+    if (this.aside) this.release(this.aside.api);
+    this.aside = this.quiet = null;
     this.key = key;
     this.keyWorld = world;
     this.keyMe = me;
@@ -1506,7 +1529,10 @@ export class App {
 
   /** The world read quietly, for a page that is drawn already: one read at a time, and the world held is let go for another. */
   private async quietWorld(id: string): Promise<WorldState> {
+    const { signal } = this.leave;
     if (this.session) await this.ensureMine(new AbortController().signal);
+    // Its page was left while the account's list was read: nothing of this read is wanted any more.
+    if (signal.aborted) throw new ReadFailure('stopped', null, 'the page was left');
     const reader = this.readerFor(id);
     if (this.world?.id === id && this.world.reader === reader) return this.world;
     if (this.aside?.id === id && this.aside.reader === reader) return this.hold(this.aside);
@@ -1692,12 +1718,13 @@ export class App {
       const draft = newDraft({ name, picture, world: ws ? this.draftWorldOf(ws) : null, location: a.location && isId(a.location) ? a.location : null, parent });
       void this.drafts.create(draft, picture.blob).then((kept) => {
         if (gen !== this.gen) return;
-        // The first map here: the browser is asked to keep it when it runs short of room.
-        if (kept.ok && here.ok && !here.value.length) void navigator.storage?.persist?.().catch(() => false);
+        // The first map here: the browser is asked to keep it when it runs short of room, and the person told when it will not.
+        const first = kept.ok && here.ok && !here.value.length;
+        if (first) void navigator.storage?.persist?.().catch(() => false);
         this.writer.become({ ...HOME, draft: draft.id, measure: a.measure });
         this.shown = this.writer.state();
         this.teardown();
-        this.drawDraft(new DraftBoard(draft, picture.blob, this.drafts, kept.ok, kept.ok ? null : kept.words), ws, gen, true, more ? FIRST_PICTURE_LINE : null);
+        this.drawDraft(new DraftBoard(draft, picture.blob, this.drafts, kept.ok, kept.ok ? null : kept.words), ws, gen, true, [more ? FIRST_PICTURE_LINE : null, first ? FORGETS_LINE : null].filter(Boolean).join(' ') || null);
       });
     });
     this.leave.signal.addEventListener('abort', () => f.close(), { once: true });
@@ -1839,9 +1866,10 @@ export class App {
       wayIn: async (wid) => {
         if (this.world?.id !== wid && !(await this.worldFree())) throw new Error('Nothing was sent: changes in another world are still waiting there.');
         const at = await this.quietWorld(wid).catch((e) => {
-          throw new Error(failureWords(asFailure(e), 'world'));
+          const f = asFailure(e);
+          throw new (f.kind === 'not-found' || f.kind === 'refused' && (f.status === 401 || f.status === 403) ? WayRefused : Error)(failureWords(f, 'world'));
         });
-        if (!at.board) throw new Error('You may not save in this world. Only its owner and its co-builders can.');
+        if (!at.board) throw new WayRefused('You may not save in this world. Only its owner and its co-builders can.');
         const b = at.board;
         return { client: b.client, checkPin: (typed) => b.checkPin(typed) };
       },
@@ -1852,7 +1880,7 @@ export class App {
         const b = instead ? h('p', {}, instead, ' ', h('span', { id: 'sign-in-loses' }, SIGN_IN_LOSES)) : this.signInButton(said, back);
         return h('div', { class: 'save-signin' }, b ?? (this.session ? null : h('p', { class: 'note' }, 'Sign-in works on ', h('a', { href: 'https://maps.onlyworlds.com' }, 'maps.onlyworlds.com'), '.')), said);
       },
-      keyForm: (wid, done, saves) => this.keyForm(wid, done, saves),
+      keyForm: (wid, done, saves, refused) => this.keyForm(wid, done, saves, refused),
       saved: (got) => this.draftSaved(board, got, gen),
       openAgain: () => void this.reopen(),
       worldsTried: () => (this.maker && this.maker.token === this.session?.token ? this.maker.maker.open : []),
@@ -1991,13 +2019,18 @@ export class App {
     const { id, name, world, pins, sketches } = board.draft;
     this.savedMaps.set(id, world!.id);
     const here = () => gen === this.gen && this.draftPage?.board === board;
+    /** A question stands open (whether to leave), or Stay is still on its way back: the page turns once that is over, unless it is left. */
+    const mayTurn = async (): Promise<boolean> => {
+      while (here() && (this.asking || this.restoring)) await (this.asking ?? new Promise((r) => setTimeout(r, 20)));
+      return here() && !this.draftPage?.left;
+    };
     if (!here()) return;
     let ws: WorldState;
     try {
       ws = await this.quietWorld(world!.id);
     } catch {
       // It is saved, and its world cannot be read now: its own page says why.
-      if (!here()) return;
+      if (!(await mayTurn())) return;
       this.writer.become({ ...HOME, world: world!.id, map: id });
       return this.route();
     }
@@ -2022,9 +2055,7 @@ export class App {
     await quiet(async () => {
       for (const [type, ids] of bodiesToRead(ws.store, id)) for (const part of chunks(ids)) ws.store.put(type, await ws.api.byIds(type, part));
     });
-    // A question stands open (whether to leave), or Stay is still on its way back: the page turns once that is over.
-    while (here() && (this.asking || this.restoring)) await (this.asking ?? new Promise((r) => setTimeout(r, 20)));
-    if (!here() || this.draftPage?.left) return;
+    if (!(await mayTurn())) return;
     const said = [got.words, got.notKept, got.theirs.length ? leftAsTheyAre(got.theirs.length, ws.meta.name) : null].filter((x): x is string => !!x);
     const view = this.map!;
     this.leaveBoard?.();

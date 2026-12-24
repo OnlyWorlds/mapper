@@ -18,6 +18,8 @@ export const MADE_AT_A_COMPUTER = 'A map from a picture is made at a computer.';
 
 /** Of several pictures let fall at once, and of one let fall on a map that is open. */
 export const FIRST_PICTURE_LINE = 'Only the first picture was used: a map has one.';
+/** Beside the first map made here: how long a browser keeps it. */
+export const FORGETS_LINE = 'A private window forgets this map when it is closed, and Safari does after seven days without a visit here.';
 export const HAS_PICTURE_LINE = 'This map has its picture. To use another, start a new map.';
 
 // ---- the empty page

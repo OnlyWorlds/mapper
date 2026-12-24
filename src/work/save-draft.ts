@@ -126,6 +126,8 @@ export type GaveUp = { ok: true; draft: Draft; stays: Stays[]; words: string | n
 
 export const LOST_SAVE_LINE = 'The save was cut off before OnlyWorlds answered. Press Save again: nothing is saved twice.';
 export const LOST_GIVE_UP_LINE = 'OnlyWorlds did not answer. Press it again to finish taking out what was saved.';
+/** Given up with only the picture ever sent, and perhaps refused: nothing had come into the world to be taken out. */
+export const NOTHING_THERE_LINE = 'The map is not in the world, and its picture may not be there either. OnlyWorlds is still settling that: press it again in ten minutes.';
 export const UNREAD_LINE = 'The answer that came was not from OnlyWorlds. If this network asks you to sign in, do that first, then press again.';
 export const UNKEPT_LINE = 'This browser cannot keep a note of what is sent to your world. Go on anyway, and leave this page open until it is finished?';
 export const UNKEPT_GIVE_UP_LINE = 'This browser cannot keep a note of what is taken out of your world. Go on anyway, and leave this page open until it is finished?';
@@ -657,7 +659,7 @@ export async function giveUpSave(draft: Draft, o: SaveOptions): Promise<GaveUp> 
       if (run.save.picture.sent) {
         // From here on the picture may be gone: a save pressed now sends it again.
         if (run.save.picture.url) await run.keep({ ...run.save, picture: { sent: true, url: null } });
-        await removePicture(client, pictureKey(world, draft.id, draft.picture.type), sleep);
+        await removePicture(client, pictureKey(world, draft.id, draft.picture.type), mapRows(run.save.sent).length > 0, sleep);
         run.note({ ...run.save, picture: { sent: false, url: null } });
       }
       const { lost, sent } = run.save;
@@ -734,7 +736,8 @@ async function takeOut(run: Run, o: SaveOptions, hand: Hand): Promise<void> {
   }
 }
 
-async function removePicture(client: WriteClient, key: string, sleep: (ms: number) => Promise<void>): Promise<void> {
+/** `sentRows`: something of the map had been sent, not its picture alone. */
+async function removePicture(client: WriteClient, key: string, sentRows: boolean, sleep: (ms: number) => Promise<void>): Promise<void> {
   for (let i = 0; ; i++) {
     try {
       return await client.removePicture(key);
@@ -748,7 +751,7 @@ async function removePicture(client: WriteClient, key: string, sleep: (ms: numbe
         await sleep((e.retryAfter ?? 2) * 1000);
         continue;
       }
-      throw new Stop('wait', 'The map is out of the world. OnlyWorlds is still settling its picture: press it again in ten minutes.', { error: e });
+      throw new Stop('wait', sentRows ? 'The map is out of the world. OnlyWorlds is still settling its picture: press it again in ten minutes.' : NOTHING_THERE_LINE, { error: e });
     }
   }
 }
