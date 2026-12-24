@@ -932,7 +932,8 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       await ctx.close();
     }
     const slowNo = (keel, delayMs) => keel.fault({ on: (r) => r.path === '/bulk/', then: { ...NO(400, 'validation_error'), delayMs } });
-    const closed = async (page, keel, name, delayMs = 5200) => {
+    // The refusal comes late enough that a slow browser has closed the form by then, and gone on: Close comes after 4 s at the soonest.
+    const closed = async (page, keel, name, delayMs = 9000) => {
       slowNo(keel, delayMs);
       await begin(page);
       for (const q of QUAD) await click(page, ...q);
@@ -946,7 +947,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       await page.click('.zone-discard');
       return points;
     };
-    const again = (page) => page.waitForFunction(() => window.__mapper.tool?.k === 'naming', null, { timeout: 5000 }).then(() => true, () => false);
+    const again = (page) => page.waitForFunction(() => window.__mapper.tool?.k === 'naming', null, { timeout: 10_000 }).then(() => true, () => false);
     const form = (page) => page.evaluate(() => ({ name: document.querySelector('.zf-name')?.value, kind: document.querySelector('.zf-kind')?.value, red: document.querySelector('.swatch[aria-label="Red"]')?.getAttribute('aria-pressed'), add: document.querySelector('.zone-add')?.disabled }));
     const FORM = JSON.stringify({ name: 'Thornmere', kind: 'Marsh', red: 'true', add: false });
     {
@@ -969,8 +970,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       // Somebody typing on a card, or drawing the next one, is not interrupted.
       const { keel, ctx, page } = await session(OWNER, LAPTOP);
       await openMap(page, ISLE, 'The Low Isles');
-      // The refusal comes late enough that a slow browser is typing by then.
-      await closed(page, keel, 'Thornmere', 9000);
+      await closed(page, keel, 'Thornmere');
       await openCard(page, 440, 550);
       await page.click('.zf-name');
       await page.keyboard.type('X');
@@ -982,7 +982,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       await page.click('.zone-discard').catch(() => {});
       await page.click('.discard-yes').catch(() => {});
       await idle(page);
-      await closed(page, keel, 'Thornmere', 9000);
+      await closed(page, keel, 'Thornmere');
       await begin(page);
       for (const [x, y] of QUAD.slice(0, 2)) await click(page, x + 300, y);
       await until(page, () => /was not saved/.test(document.querySelector('.board-status')?.textContent ?? ''));
@@ -996,8 +996,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     {
       const { keel, ctx, page } = await session(OWNER, LAPTOP);
       await openMap(page, ISLE, 'The Low Isles');
-      // The refusal comes late enough that a slow browser has left the map by then: Close comes after 4 s at the soonest.
-      await closed(page, keel, 'Thornmere', 9000);
+      await closed(page, keel, 'Thornmere');
       await page.click('button.back');
       await page.waitForSelector('.world-page .map-row');
       await until(page, () => !window.__mapper.board?.queued);
