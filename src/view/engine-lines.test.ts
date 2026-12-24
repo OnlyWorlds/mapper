@@ -23,3 +23,16 @@ describe('the line WebKit writes for a cut read of a picture the page holds', ()
     expect(engineOwnError('webkit', new TypeError('x is not a function'))).toBe(false);
   });
 });
+
+describe('the line WebKit writes for a cut read of a picture on the media host', () => {
+  const rest = '//media.onlyworlds.com/u/1/a.webp due to access control checks.';
+  it('is the engine’s own, on the console and as an error split at its colon', () => {
+    expect(engineOwn('webkit', `Fetch API cannot load https:${rest}`)).toBe(true);
+    expect(engineOwnError('webkit', { name: 'Fetch API cannot load https', message: rest })).toBe(true);
+  });
+  it('is read as an error in any other engine and at any other host', () => {
+    expect(engineOwn('chromium', `Fetch API cannot load https:${rest}`)).toBe(false);
+    expect(engineOwn('webkit', 'Fetch API cannot load https://elsewhere.example/u/1/a.webp due to access control checks.')).toBe(false);
+    expect(engineOwn('webkit', 'Fetch API cannot load https://not-media.onlyworlds.com/u/1/a.webp due to access control checks.')).toBe(false);
+  });
+});

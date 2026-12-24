@@ -13,7 +13,7 @@
 // server), and that such a picture is really drawn is a check of its own in the walks (picture-b.mjs, `list`).
 
 const STYLE = /^Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline'/;
-const CUT = /\/(www\.onlyworlds\.com\/api|media\.onlyworlds\.com)\/.* due to access control checks/;
+const CUT = /(\/www\.onlyworlds\.com\/api|(?<!blob:https:\/)\/media\.onlyworlds\.com)\/.* due to access control checks/;
 const CUT_BLOB = /^Cannot load blob:(https:\/\/maps\.onlyworlds\.com|http:\/\/(127\.0\.0\.1|localhost):\d+)\/[0-9a-f-]{36} due to access control checks/;
 
 /** A console line that is the engine's own. */
