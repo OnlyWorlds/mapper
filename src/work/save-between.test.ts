@@ -120,6 +120,18 @@ describe('the dates of a region on a map only in this browser', () => {
       expect(s.lacks(now)).toBe('');
     }
   });
+  it('one kept with a date past what the server holds opens, and Save says which region and why before anything is sent', async () => {
+    for (const [at, date, word] of [['end', 3_000_000_000, 'Until'], ['start', -2147483649, 'From']] as const) {
+      const d = draft();
+      const s = await setup({ ...d, zones: d.zones.map((z) => ({ ...z, start: null, end: null, [at]: date })) });
+      const now = (await s.read())!;
+      expect(now.zones[0][at]).toBe(date);
+      const r = stopped(await s.save(now));
+      expect(r.words).toBe(`The map is not saved: ${word} of the region “Reach” is ${date}, and dates go from -2147483648 to 2147483647. Write one of those on its card, then press Save.`);
+      expect([r.why, r.row, s.keel.writes, s.ids()]).toEqual(['row', { id: d.zones[0].id, type: 'zone' }, [], []]);
+      expect((await s.save(changeZone(r.draft, r.draft.zones[0].id, { [at]: 7 }))).ok).toBe(true);
+    }
+  });
   it('a map kept before regions had dates opens and saves as it was', async () => {
     const d = draft();
     const old = { ...d, zones: d.zones.map(({ start: _s, end: _e, ...z }) => z) } as Draft;

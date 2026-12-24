@@ -67,6 +67,7 @@ describe('whose date counts', () => {
     }
   });
   it('text that is a number is a date; other text is none', () => {
+    expect([dateOf('  '), dateOf('\t'), isDated(zone({ start_date: '  ' }))]).toEqual([null, null, false]);
     expect([dateOf('100'), dateOf('that winter'), dateOf(''), dateOf(true), dateOf([1]), dateOf(Infinity), dateOf(0)]).toEqual([100, null, null, null, null, null, 0]);
   });
 });

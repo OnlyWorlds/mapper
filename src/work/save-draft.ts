@@ -30,7 +30,10 @@ import { OwApiError } from '@onlyworlds/sdk';
 import { pinWallWords } from '../core/board';
 import type { Draft, DraftSave, LostBatch, SentRow } from '../core/draft';
 import { batchesOf, emptied, isMapRow, outOrder, pictureKey, readBatch, readRow, saveItems, saveNeeds, sending, sentForm, staysWords, takenOff, touched, written, type BatchSlot, type Hand, type SaveItem } from '../core/draft-save';
+import { inRange } from '../core/dates';
 import { httpsUrl, str } from '../core/rows';
+import { dateTooFarWords } from '../core/time-words';
+import { nounOf } from '../core/zone-words';
 import { seqOf } from '../core/store';
 import type { Row } from '../core/types';
 import { STORE_WORDS, type DraftStore } from '../net/drafts';
@@ -321,6 +324,8 @@ export async function saveDraft(draft: Draft, picture: Blob, o: SaveOptions): Pr
       const needs = saveNeeds(draft);
       if (needs.world) throw new Stop('needs', 'Choose a world to save this map in.');
       if (needs.types) throw new Stop('needs', 'Choose what each new element is, then press Save.');
+      const far = tooFar(draft);
+      if (far) throw far;
       const world = draft.world!.id;
       if (draft.save && draft.save.world !== world) throw new Stop('elsewhere', 'Part of this map is saved in another world already. Save it there, or take it out of there first.');
       await run.keep();
@@ -499,6 +504,15 @@ function goneWords(field: string, item: SaveItem, world: string): string | null 
   if (field !== 'element_id') return null;
   const name = String(item.element.name ?? '').trim();
   return `${name ? `“${name}”` : 'An element on this map'} is no longer in ${world}. Take it off the map, then press Save.`;
+}
+
+/** A region or a line with a date the server does not take, on a map kept before its card refused one. */
+function tooFar(d: Draft): Stop | null {
+  for (const z of d.zones) for (const at of ['start', 'end'] as const) {
+    const date = z[at];
+    if (typeof date === 'number' && !inRange(date)) return new Stop('row', dateTooFarWords(`the ${nounOf(z.shape)}`, z.name || null, at, date), { row: { id: z.id, type: 'zone' } });
+  }
+  return null;
 }
 
 function missing(rows: RowName[], what: string, d: Draft): Stop {

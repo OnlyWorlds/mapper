@@ -19,7 +19,7 @@ describe('what is typed in a date field', () => {
     expect(['320', ' -12 ', '\u221212', '+4', '', '  ', '-0'].map(typedDate)).toEqual([320, -12, -12, 4, null, null, 0]);
   });
   it('anything else is no date', () => {
-    for (const t of ['12.5', '1e3', 'that winter', '3 20', '99999999999999999999', '0x10', '-']) expect(typedDate(t), t).toBeUndefined();
+    for (const t of ['12.5', '1e3', 'that winter', '3 20', '0x10', '-']) expect(typedDate(t), t).toBeUndefined();
   });
 });
 
@@ -40,6 +40,16 @@ describe('leaving a date field', () => {
   it('no number is refused, and holds nothing else back', () => {
     expect(leftDates('start', { start: 'soon' }, world)).toEqual({ fault: 'number' });
     expect(leftDates('end', { start: 'soon', end: '250' }, world)).toEqual({ save: { end: 250 } });
+  });
+  it('a date past what the server holds is refused, at either end of its reach and at neither number inside it', () => {
+    const open = { start: null, end: null };
+    for (const [t, ok] of [['2147483647', true], ['2147483648', false], ['-2147483648', true], ['-2147483649', false], ['99999999999999999999', false]] as const) {
+      expect(leftDates('start', { start: t }, open), t).toEqual(ok ? { save: { start: Number(t) } } : { fault: 'range' });
+    }
+    // It holds nothing else back, and is not saved with the other.
+    expect(leftDates('end', { start: '3000000000', end: '250' }, open)).toEqual({ save: { end: 250 } });
+    expect(dateFaultWords('start', 'range')).toBe('Not saved: dates go from -2147483648 to 2147483647. Write one of those, or leave the field empty.');
+    expect(datesLeftWords('The Fen', 'range')).toBe('The dates of The Fen were not saved: dates go from -2147483648 to 2147483647. Open its card to write them again.');
   });
   it('says what was not saved, then the one thing to do', () => {
     expect(dateFaultWords('end', 'order')).toBe('Not saved: Until is before From. Write a later one, or leave it empty.');

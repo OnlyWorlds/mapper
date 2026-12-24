@@ -1011,6 +1011,39 @@ describe('From and Until: each call cut, and something done before the next pres
     await s.undo();
     expect([span(s), s.board.status]).toEqual([[50, 70], elsewhereWords('The Fen', 'undone')]);
   });
+  it('one date refused, and the other left meanwhile: neither is saved, and nobody else is blamed', async () => {
+    for (const then of [fails(422, 'invalid_request'), fails(403, 'permission_error')]) {
+      const s = begin();
+      s.keel.fault({ on: (r) => r.m === 'PATCH', then });
+      set(s, { start_date: 50 });
+      set(s, { end_date: 340 });
+      set(s, { end_date: 350 });
+      await s.idle();
+      expect(span(s)).toEqual([100, 200]);
+      expect(s.board.status).toMatch(/^The Fen was not saved: .* The change you made after it was not saved either\.$/);
+      expect([s.board.status!.includes('somewhere else'), s.board.undoTop, s.board.unconfirmed]).toEqual([false, null, false]);
+      // Written again, they are saved.
+      set(s, { start_date: 50, end_date: 340 });
+      await s.idle();
+      expect([span(s), s.board.status]).toEqual([[50, 340], null]);
+    }
+  });
+  it('but where somebody did change it between the two, that is said', async () => {
+    const s = begin();
+    s.keel.fault({ on: (r) => r.m === 'PATCH', then: () => (s.keel.patchDirect(W, 'zone', FEN, { end_date: 700 }), s.store.put('zone', [s.keel.row(W, 'zone', FEN)!]), fails(422, 'invalid_request')) });
+    set(s, { start_date: 50 });
+    set(s, { end_date: 340 });
+    await s.idle();
+    expect([span(s), s.board.status]).toEqual([[100, 700], elsewhereWords('The Fen', 'saved')]);
+  });
+  it('the played server refuses a date past 32 bits, as the real one does', async () => {
+    const s = begin();
+    for (const [date, ok] of [[2147483648, false], [2147483647, true], [-2147483649, false], [-2147483648, true]] as const) {
+      s.board.zones.fields(FEN, MAP, { start_date: null, end_date: date }, 'dates');
+      await s.idle();
+      expect([s.keel.row(W, 'zone', FEN)!.end_date === date, s.board.status === null], String(date)).toEqual([ok, ok]);
+    }
+  });
   it('one act writes the two dates and nothing else, tied to what was read', async () => {
     const s = begin();
     const seq = s.keel.row(W, 'zone', FEN)!.change_seq;

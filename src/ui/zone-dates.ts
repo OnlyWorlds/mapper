@@ -1,7 +1,7 @@
 // From and Until on the card of a region or a line: two whole numbers, each of which may be empty. A field is
 // saved when it is left, as the card's others are; the two are one thing, so what one says is held against the
 // other. What cannot be saved stays in its field with why, and what the world says never writes over it.
-import type { Span } from '../core/dates';
+import { inRange, type Span } from '../core/dates';
 import { dateFaultWords, FROM, leftDates, MEET_LINE, typedDate, UNTIL, type DateFault, type DateField, type TypedDates } from '../core/time-words';
 import { h } from './dom';
 
@@ -98,7 +98,8 @@ export class DateFields {
   leave(): DateFault | null {
     for (const k of ['start', 'end'] as const) this.left(k);
     if (!this.unsaved()) return null;
-    const why = this.faults.start === 'number' || this.faults.end === 'number' ? 'number' : 'order';
+    const { start, end } = this.faults;
+    const why = (['number', 'range'] as const).find((f) => f === start || f === end) ?? 'order';
     this.typed = {};
     this.faults = {};
     this.draw();
@@ -116,7 +117,7 @@ export class DateFields {
       const text = this.typed[k] ?? (world === null ? '' : String(world));
       if (f.input.value !== text) f.input.value = text;
       const date = typedDate(text);
-      f.called.textContent = typeof date === 'number' ? this.o.called(date) ?? '' : '';
+      f.called.textContent = typeof date === 'number' && inRange(date) ? this.o.called(date) ?? '' : '';
       const why = this.faults[k];
       const words = why ? dateFaultWords(k, why) : '';
       if (f.fault.textContent !== words) f.fault.textContent = words;

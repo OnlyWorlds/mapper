@@ -35,7 +35,7 @@ import { readsAs } from '../core/put-back';
 import { linkId, str, withoutUnknown } from '../core/rows';
 import { seqOf } from '../core/store';
 import type { Row } from '../core/types';
-import { couldNotWords, deletedUnderWords, halfWayWords, keptBackWords, lostWords, mayStillGoWords, NO_ZONE_NAME, partlyWords, PROGRESS_FROM, savedUnreadWords, savingWords, zoneBackAlreadyWords, zoneBackWords, zoneChangedSinceWords, zoneGoneWords, zoneLinkedWords, zoneMapGoneWords, zoneOnNoMapWords, type Doing, type ZoneWhat } from '../core/zone-words';
+import { couldNotWords, deletedUnderWords, halfWayWords, keptBackWords, lostWords, mayStillGoWords, NO_ZONE_NAME, partlyWords, PROGRESS_FROM, savedUnreadWords, savingWords, zoneBackAlreadyWords, zoneBackWords, zoneChangedSinceWords, zoneGoneWords, zoneLinkedWords, withItWords, zoneMapGoneWords, zoneOnNoMapWords, type Doing, type ZoneWhat } from '../core/zone-words';
 import { KeyEnded, LostAnswer, type WriteClient } from '../net/write';
 import { goneSeq, isGateway, type Act, type BoardWorld, type OpenDrawing } from './board';
 
@@ -120,6 +120,10 @@ interface Job {
   act: Act;
   /** How it ended; `whole`: refused with nothing of it in the world and nobody else's change met, so it can be handed back as it was. */
   onEnd?: (end: ZoneEnd, whole: boolean) => void;
+  /** Changes to the same fields' row that were on their way when this one was made, and did not get there: it was made on what they would have left. */
+  onto: Job[];
+  /** Why it was not saved, as it was said. */
+  why: string | null;
   /** It met somebody else's change, or a row it can never be done on. */
   met: boolean;
   /** The Zone's delete was out and unheard, and can land no more. */
@@ -290,7 +294,7 @@ export class ZoneActs {
     const makes = !o.d.patch.length && !o.d.remove.length;
     const j: Job = {
       ...o, sends, done: [], before: o.before ?? null, checked: false, stale: false, deletes: o.d.remove.some((r) => r.type === 'marker') && makesNothing(o.d), seqs: new Map(), keys: new Map(), doubt: false, tries: 0,
-      unheard: new Set(), waited: false, stops: 0, rows: null, tombs: new Map(), links: o.links ?? null, cut: 0, met: false, heldBack: false, under: null, loose: [],
+      onto: [], why: null, unheard: new Set(), waited: false, stops: 0, rows: null, tombs: new Map(), links: o.links ?? null, cut: 0, met: false, heldBack: false, under: null, loose: [],
       batches: makes ? batchesOf(o.d.create.map(({ type, ...element }) => ({ type: type as string, element: element as SaveItem['element'] }))) : null, batch: 0,
       entry: o.entry ?? { act: 'zone', pin: o.id, name: o.name || NO_NAME, zone: { what: o.what, map: o.map, shape: o.shape, d: o.d } },
       to: o.to ?? 'undo', from: o.from ?? null, opening: host.opening(), draft: { zone: o.id, map: o.map, d: o.d }, act: null as unknown as Act,
@@ -311,6 +315,7 @@ export class ZoneActs {
   /** The act is over: nothing of it is drawn as coming any more. */
   private close(j: Job, end: 'landed' | 'not'): void {
     this.jobs = this.jobs.filter((x) => x !== j);
+    if (end === 'not' && !j.done.length) for (const x of this.jobs) if (x.id === j.id) x.onto.push(j);
     if (!this.jobs.some((x) => x.id === j.id)) this.host.busy.delete(j.id);
     // What was written before it was dropped can still be taken back.
     if (end === 'not') this.keepPart(j);
@@ -460,7 +465,8 @@ export class ZoneActs {
     const words = mapGone ? zoneMapGoneWords(j.name, j.notDone) : host.trouble(e, j.name, j.notDone);
     j.stale = forGood(e);
     if (j.done.length && !(e instanceof KeyEnded)) await this.readAgain(j);
-    host.say(partlyWords(words, part()));
+    j.why = partlyWords(words, part());
+    host.say(j.why);
     this.close(j, 'not');
   }
 
@@ -591,7 +597,10 @@ export class ZoneActs {
       const seq = seqOf(row);
       if (seq === null) return no(refusalWords(j.name, j.notDone, 'version'));
       j.seqs.set(j.id, seq);
-      return stands([row], j.d) || no(elsewhereWords(j.name, j.notDone));
+      if (stands([row], j.d)) return true;
+      // The row is as the first of those left it: nobody else was here, and this one falls with it.
+      const first = j.onto.find((x) => x.why && stands([row], x.d));
+      return no(first ? withItWords(first.why!) : elsewhereWords(j.name, j.notDone));
     }
     // An act on the Zone's own fields alone asks nothing of its Markers.
     const own = j.d.patch.length > 0 && [...j.d.create, ...j.d.remove].length === 0 && j.d.patch.every((p) => p.type === 'zone');

@@ -31,6 +31,7 @@
 //   - every write stamps `changed_by` (the key's membership, null for the owner's keys) and `changed_client` (the
 //     name in X-OW-Client, null when none was sent); a delete's clean-up of links leaves both as they were, and
 //     a public world's reader without a key is served neither, nor `created_by`;
+//   - a whole-number field (a date among them) past 32 bits, below or above, is 422;
 //   - a PATCH with one half of a Pin's `element_type` and `element_id`, or one of the two empty, is 422;
 //   - a seeded row may carry `x_review_proposed` (an element an AI seat proposed), served as it is.
 // For a sign-in (an account token, `Authorization: Bearer ow_a_...`):
@@ -274,6 +275,14 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       }
     }
     return null;
+  }
+
+  /** A whole-number field the server's column does not take: no whole number, or past 32 bits. */
+  const noWhole = (type, f, v) => FIELD_SCHEMA[type]?.[f]?.type === 'integer' && v !== null && !(Number.isInteger(v) && v >= -2147483648 && v <= 2147483647);
+  /** The first such field of a write, as it is refused, or null. */
+  function badWhole(type, fields) {
+    const hit = Object.entries(fields).find(([f, v]) => noWhole(type, f, v));
+    return hit ? json(422, envelope('invalid_request', `${hit[0]} must be an integer.`, { param: hit[0] })) : null;
   }
 
   /** More link ids across a row's lists than the world's bar: keel's 422, nothing saved. */
@@ -555,7 +564,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       if (f === 'id' || /^(x_|atlas_|shadow_)/.test(f) || ['world', 'type', 'created_at', 'updated_at', 'change_seq', 'hidden'].includes(f)) continue;
       if (extraFields[it.type]?.includes(f)) continue;
       if (!schema[f]) return bad(`Unknown field: ${f}`, f);
-      if (schema[f].type === 'integer' && v !== null && !(Number.isInteger(v) && Math.abs(v) <= 2147483647)) return bad(`${f} must be an integer.`, f);
+      if (noWhole(it.type, f, v)) return bad(`${f} must be an integer.`, f);
     }
     if (it.type === 'pin' && !e.element_type !== !e.element_id) return bad('element_type and element_id must be set together.', e.element_type ? 'element_id' : 'element_type');
     if (!('name' in e)) return bad('name is required.', 'name');
@@ -767,6 +776,8 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
         else if (REFUSED.has(f) || !(f === 'id' || f === 'hidden' || /^(x|atlas|shadow)_/.test(f) || f in FIELD_SCHEMA[type] || extraFields[type]?.includes(f))) return json(422, envelope('invalid_request', REFUSED.has(f) ? `${f} is read-only.` : `Unknown field: ${f}`, { param: f }));
       }
       if (!('name' in body)) return json(422, envelope('invalid_request', 'name is required.', { param: 'name' }));
+      const far = badWhole(type, body);
+      if (far) return far;
       const hide = body.hidden ?? false;
       delete body.hidden;
       if (typeof hide !== 'boolean') return json(422, envelope('invalid_request', 'hidden must be true or false.', { param: 'hidden' }));
@@ -822,7 +833,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
         const lacking = ['element_type', 'element_id'].find((f) => !(f in partial)) ?? (!partial.element_type === !partial.element_id ? null : partial.element_type ? 'element_id' : 'element_type');
         if (lacking) return json(422, envelope('invalid_request', 'element_type and element_id must be set together.', { param: lacking }));
       }
-      const bad = badLink(w, type, partial);
+      const bad = badWhole(type, partial) ?? badLink(w, type, partial);
       if (bad) return bad;
       if (k.kind === 'agent' && w.proposals) return json(202, { proposal: { id: crypto.randomUUID(), element: id, fields: partial } });
       const over = overBar(w, type, { ...r, ...partial });

@@ -30,10 +30,14 @@ const DATE_FIELDS: Readonly<Record<string, { start: string; end?: string }>> = {
   zone: { start: 'start_date', end: 'end_date' },
 };
 
-/** A date as a world holds it: a number, or text that is one; anything else is none. */
+/** The dates the server holds, the first and the last; any other is refused. */
+export const DATE_RANGE = { first: -2147483648, last: 2147483647 } as const;
+
+export const inRange = (date: number): boolean => date >= DATE_RANGE.first && date <= DATE_RANGE.last;
+
+/** A date as a world holds it: a number, or text that is one; anything else is none, blanks alone too. */
 export function dateOf(raw: unknown): number | null {
-  if (raw === null || raw === undefined || raw === '') return null;
-  if (typeof raw !== 'number' && typeof raw !== 'string') return null;
+  if (typeof raw !== 'number' && (typeof raw !== 'string' || !raw.trim())) return null;
   const n = Number(raw);
   return Number.isFinite(n) ? n : null;
 }

@@ -171,6 +171,11 @@ export function zoneChangedSinceWords(name: string): string {
   return `${name} was changed somewhere else since it was sent. It is shown as it is now.`;
 }
 
+/** A change made on one that was then not saved: it falls with it, by nobody else's doing. `why`: what was said of the first. */
+export function withItWords(why: string): string {
+  return `${why} The change you made after it was not saved either.`;
+}
+
 /** It landed, and then its map left the world. */
 export function zoneOnNoMapWords(name: string): string {
   return `${name} is in the world, and this map no longer is: someone deleted it. Go back to the world’s maps.`;
