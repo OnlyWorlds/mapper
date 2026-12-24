@@ -48,13 +48,13 @@ describe('the offer is linkFields exactly', () => {
     expect(birth.text).toBe('born at');
     expect(birth.description).toBeTruthy();
     const founders = s.groups[1].offers.find((o) => o.field === 'founders')!;
-    expect(founders.text).toBe('founders');
+    expect(founders.text).toBe('founded by');
     expect(founders.kind).toBe('multi_link');
   });
   it('one list never mixes cases: Location with Location reads all lowercase', () => {
     const s = offerSheet(input(harbour, mill));
     const texts = s.groups[0].offers.map((o) => o.text);
-    expect(texts).toEqual(['part of', 'rival', 'partner', 'extraction markets', 'industry markets']);
+    expect(texts).toEqual(['part of', 'rival of', 'partner of', 'sends extracted goods to', 'sends industry goods to']);
     expect(texts.every((t) => t === t.toLowerCase())).toBe(true);
   });
 });
@@ -62,7 +62,7 @@ describe('the offer is linkFields exactly', () => {
 describe('the Selected card says a link as Link to offers it', () => {
   it('from the end that holds the field: the phrase, else the label lowercased', () => {
     expect(linkWords('Drip Plaza', 'location', 'parent_location', 'Puddleton')).toBe('Drip Plaza: part of Puddleton');
-    expect(linkWords('Ada', 'character', 'rivals', 'Ben')).toBe('Ada: rivals Ben');
+    expect(linkWords('Ada', 'character', 'rivals', 'Ben')).toBe('Ada: rival of Ben');
     expect(linkWords('Ada', 'character', 'birthplace', 'the Harbour')).toBe('Ada: born at the Harbour');
   });
   it('the same words as the offer for the same holder and field, never "names B as its"', () => {

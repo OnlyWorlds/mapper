@@ -102,7 +102,7 @@ export function offerText(on: string | null, field: string): string {
 
 /**
  * One link as the Selected card says it, in the words Link to offers, read from the end that holds the
- * field: "Drip Plaza: part of Puddleton", "Ada: rivals Ben".
+ * field: "Drip Plaza: part of Puddleton", "Ada: rival of Ben".
  */
 export function linkWords(holder: string, holderType: string | null, field: string, other: string): string {
   return `${holder}: ${offerText(holderType, field)} ${other}`;
