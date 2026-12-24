@@ -107,6 +107,9 @@ export const SIGN_IN_TO_SAVE = 'Sign in to save this map in a world you own or b
 /** Where the browser keeps nothing, signing in loses the map: the key stands first, and says so. */
 export const TAB_KEY_LINE = 'This map is only in this tab. A world key saves it from here.';
 export const SAVE_WITH_KEY = 'Save with this key';
+/** Under the key's field there: whoever has no key yet makes one without leaving the page, and it has to be one that writes. In three parts, the middle one a link that opens a tab of its own. */
+export const TAB_KEY_HINT = ['You need a write key (ow_w_) of a world you own or build. ', 'Make one in a new tab', ', then come back here. Saving also asks for your PIN.'] as const;
+export const KEYS_PAGE = 'https://www.onlyworlds.com/account/';
 export const SIGN_IN_INSTEAD = 'Sign in instead.';
 export const SIGN_IN_LOSES = 'That leaves this page, and this map is lost.';
 export const NOT_YOURS = (world: string | null): string => `This map belongs to ${world ? `${world}, and you can’t save there now` : 'a world you can’t save in now'}. Sign in as its owner or a co-builder, or use its key.`;

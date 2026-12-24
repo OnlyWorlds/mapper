@@ -1674,6 +1674,15 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
       const c = getComputedStyle(document.querySelector('.signin-instead'));
       return [c.textDecorationLine, c.backgroundColor, c.borderTopWidth].join('|');
     })) === 'underline|rgba(0, 0, 0, 0)|0px', says);
+    check('who has no key yet is asked for one that writes, and makes it in a tab of its own', says.includes('|You need a write key (ow_w_) of a world you own or build. Make one in a new tab, then come back here. Saving also asks for your PIN.|') && (await page.getAttribute('#world-key', 'placeholder')) === 'ow_w_…' && !/ow_r_/.test(says), says);
+    {
+      // The page it opens is not played: it goes nowhere here, and that is enough.
+      const [tab] = await Promise.all([w.ctx.waitForEvent('page', { timeout: 8000 }).catch(() => null), page.click('.save-dialog .key-form .hint a')]);
+      await sleep(300);
+      const d = await draft(page);
+      check('that link leaves this page, its panel and its map where they are', !!tab && page.url().includes('maps.onlyworlds.com') && d?.id === was.id && d.zones.length === was.zones.length && (await shown(page, '.save-dialog')) && (await page.getAttribute('.save-dialog .key-form .hint a', 'href')) === 'https://www.onlyworlds.com/account/' && !(await page.locator('.leave-dialog').count()), [!!tab, page.url()]);
+      await tab?.close();
+    }
     await shotWide(page, 'only-in-this-tab');
     let asked = 0;
     await page.exposeFunction('sawLeave', () => void asked++);

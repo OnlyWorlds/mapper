@@ -10,7 +10,7 @@ import { tied } from '../core/draft-free';
 import { PIN_WRONG_LINE } from '../core/board';
 import { PICTURE_OPEN_LINE } from '../core/draft-save';
 import {
-  CHOOSE_WORLD_LINE, FIRST_PIN_HINT, FIRST_PIN_LABEL, gaveUpWords, GIVE_UP, giveUpWords, NAME_WORLD_LINE, NO_WORLDS_LINE, NOT_YOURS, LET_GO, letGoAsk, letGoHint, mayBeMade, OPEN_AGAIN, PIN_IS_FIRST_LINE, SAVE_TO_WORLD, SAVE_WITH_KEY, SIGN_IN_TO_SAVE, standsWords, TAB_KEY_LINE, TAB_LINE, stepWords, TYPES_HEAD, willWriteWords,
+  CHOOSE_WORLD_LINE, FIRST_PIN_HINT, FIRST_PIN_LABEL, gaveUpWords, GIVE_UP, giveUpWords, NAME_WORLD_LINE, NO_WORLDS_LINE, NOT_YOURS, LET_GO, letGoAsk, letGoHint, mayBeMade, OPEN_AGAIN, PIN_IS_FIRST_LINE, SAVE_TO_WORLD, SIGN_IN_TO_SAVE, standsWords, TAB_KEY_LINE, TAB_LINE, stepWords, TYPES_HEAD, willWriteWords,
 } from '../core/draft-words';
 import { STORE_WORDS } from '../net/drafts';
 import type { WriteClient } from '../net/write';
@@ -36,8 +36,8 @@ export interface SaveHost {
   wayIn(world: string): Promise<{ client: WriteClient; checkPin(typed: string): Promise<string | null> }>;
   /** Sign in with OnlyWorlds and come back to this panel; a line saying where it works, where it does not. `loses`: the map would not be there on the way back, so it is a plain link that says so. */
   signIn(loses: boolean): HTMLElement;
-  /** The form that takes a world's key; `done` once one is held. `press`: what its press says, where that is not Open with this key. */
-  keyForm(world: string | null, done: () => void, press?: string): HTMLElement;
+  /** The form that takes a world's key; `done` once one is held. `saves`: it is there to save a map that leaving the page would lose, so it asks for a write key and offers to make one in another tab. */
+  keyForm(world: string | null, done: () => void, saves: boolean): HTMLElement;
   saved(got: Saved): Promise<void>;
   /** The map is let go of its world and goes on here under ids of its own, on a page of its own. */
   letGo(): Promise<void>;
@@ -265,7 +265,7 @@ export class SavePanel {
       this.draw();
       void this.readWorlds();
       this.focusFirst();
-    }, tab ? SAVE_WITH_KEY : undefined);
+    }, tab);
     // Signing in leaves the page. Where the browser keeps nothing that loses the map, so the key, which saves it from here, is the strong press.
     if (tab) this.signBox.append(h('p', {}, TAB_KEY_LINE), this.notYours ?? '', h('div', { class: 'save-key-first' }, form), this.o.signIn(true));
     else this.signBox.append(this.notYours ?? h('p', {}, SIGN_IN_TO_SAVE), this.o.signIn(false), h('details', { class: 'how save-key' }, h('summary', {}, 'Use a world key instead'), form));
@@ -468,7 +468,7 @@ export class SavePanel {
   }
 
   private focusFirst(): void {
-    const sel = '.save-sign:not([hidden]) .save-key-first input, .save-sign:not([hidden]) button,.save-where:not([hidden]) select, .save-pin:not([hidden]) input, .save-acts button';
+    const sel = '.save-sign:not([hidden]) .save-key-first input, .save-sign:not([hidden]) button, .save-where:not([hidden]) select, .save-pin:not([hidden]) input, .save-acts button';
     this.d.querySelector<HTMLElement>(sel)?.focus();
   }
 

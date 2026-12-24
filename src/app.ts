@@ -48,7 +48,7 @@ import { SavePanel } from './ui/save-panel';
 import { newDraft, unnamed, type DraftWorld } from './core/draft';
 import { draftReading, draftSlice, heldUrl } from './core/draft-scene';
 import { apart, freed } from './core/draft-free';
-import { barWords, DELETE_COPY, deleteHereAsk, draftLeaveWords, FIRST_PICTURE_LINE, HAS_PICTURE_LINE, reopenAsk, FROM_PICTURE, FROM_PICTURE_HINT, leftAsTheyAre, LOOK_HERE_LINE, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_HERE_LINE, ofWorldWords, onItWords, OPEN_AGAIN, OPEN_THERE, SAVE_TO_WORLD, savedInWords, signInToName, SIGN_IN_FOR_LIST, SIGN_IN_INSTEAD, SIGN_IN_LOSES } from './core/draft-words';
+import { barWords, DELETE_COPY, deleteHereAsk, draftLeaveWords, FIRST_PICTURE_LINE, HAS_PICTURE_LINE, reopenAsk, FROM_PICTURE, FROM_PICTURE_HINT, leftAsTheyAre, LOOK_HERE_LINE, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_HERE_LINE, ofWorldWords, onItWords, OPEN_AGAIN, OPEN_THERE, SAVE_TO_WORLD, savedInWords, signInToName, SIGN_IN_FOR_LIST, SIGN_IN_INSTEAD, SIGN_IN_LOSES, SAVE_WITH_KEY, TAB_KEY_HINT, KEYS_PAGE } from './core/draft-words';
 import { summaryOf } from './core/draft';
 import { unsavedDrawingWords } from './core/zone-words';
 import { DraftStore } from './net/drafts';
@@ -1217,8 +1217,8 @@ export class App {
    * for no autocomplete, which is the answer to the browser's offer to save it: without a submitted
    * form the offer is rarely made, and a key a person chose to save is the smaller harm.
    */
-  private keyForm(addressWorld: string | null, onKey: (() => void) | null = null, press = 'Open with this key'): HTMLElement {
-    const input = h('input', { id: 'world-key', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true', placeholder: 'ow_r_… or ow_w_…' });
+  private keyForm(addressWorld: string | null, onKey: (() => void) | null = null, saves = false): HTMLElement {
+    const input = h('input', { id: 'world-key', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true', placeholder: saves ? 'ow_w_…' : 'ow_r_… or ow_w_…' });
     const msg = h('p', { class: 'error', role: 'alert' });
     msg.hidden = true;
     // What the form is doing (reading the key, checking the PIN): the ordinary status style, in a polite
@@ -1230,7 +1230,7 @@ export class App {
       show.textContent = shown ? 'Hide' : 'Show';
       show.setAttribute('aria-pressed', String(shown));
     }, { class: 'show-key', 'aria-pressed': 'false', 'aria-controls': 'world-key' });
-    const open = h('button', { type: 'button', class: 'open-key' }, press);
+    const open = h('button', { type: 'button', class: 'open-key' }, saves ? SAVE_WITH_KEY : 'Open with this key');
     // The PIN, shown once `/me` says the pasted write key may place pins.
     const pinInput = h('input', { id: 'world-pin', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true' });
     const pinLabel = h('label', { for: 'world-pin', id: 'world-pin-label' }, PIN_OWNER_LABEL);
@@ -1241,7 +1241,7 @@ export class App {
     const form = h('div', { class: 'key-form', role: 'group', 'aria-labelledby': 'world-key-label' },
       h('label', { for: 'world-key', id: 'world-key-label' }, 'World key'),
       h('div', { class: 'field' }, input, show, open),
-      h('p', { class: 'hint' }, KEY_HINT),
+      saves ? h('p', { class: 'hint' }, TAB_KEY_HINT[0], h('a', { href: KEYS_PAGE, target: '_blank', rel: 'noopener' }, TAB_KEY_HINT[1]), TAB_KEY_HINT[2]) : h('p', { class: 'hint' }, KEY_HINT),
       pinBox,
       progress,
       msg);
@@ -1834,7 +1834,7 @@ export class App {
         const b = instead ? h('p', {}, instead, ' ', h('span', { id: 'sign-in-loses' }, SIGN_IN_LOSES)) : this.signInButton(said, back);
         return h('div', { class: 'save-signin' }, b ?? (this.session ? null : h('p', { class: 'note' }, 'Sign-in works on ', h('a', { href: 'https://maps.onlyworlds.com' }, 'maps.onlyworlds.com'), '.')), said);
       },
-      keyForm: (wid, done, press) => this.keyForm(wid, done, press),
+      keyForm: (wid, done, saves) => this.keyForm(wid, done, saves),
       saved: (got) => this.draftSaved(board, got, gen),
       openAgain: () => void this.reopen(),
       worldsTried: () => (this.maker && this.maker.token === this.session?.token ? this.maker.maker.open : []),
