@@ -314,15 +314,19 @@ export async function timeWalk({ browser, which, check: count, base, only = null
       };
       read();
     });
+    const outside = async () => [await drawn(page, 450, 250, 0, 4), await drawn(page, 1050, 250, 0, 4)].join(' ');
+    const unlit = await outside();
     await page.click('.time-play');
     check('play begins at the first dot, from all dates', (await date(page)) === -40 && (await text(page, '.time-play')) === 'Pause');
     await until(page, () => window.__mapper.time.date === 100);
     const lit = (await time(page)).lit.sort().join();
     const light = async (x, y, dx, dy) => Math.min(...(await drawn(page, x, y, dx, dy)).split(',').map(Number));
-    // Out of the outline's foot, over sea and shore, and inside the red region beside a border both share.
-    const band = [await light(450, 250, 0, 3), await light(1050, 250, 0, 3), await light(1050, 250, 0, -3)];
+    // Within the foot of the blue region and of the red one, on both sides of the border two of them share; and out
+    // of each foot, where the map stays as it is.
+    const band = [await light(450, 250, 0, -3), await light(1050, 250, 0, -3), await light(900, 425, -3, 0), await light(900, 425, 3, 0)];
+    const out = await outside();
     await shot(page, 'play-region-1366');
-    check('a region that has just begun has a light band along its edge, on either side', band.every((n) => n >= 225), band.join());
+    check('a region that has just begun has a light band inside its edge, and nothing outside it', band.every((n) => n >= 225) && out === unlit, JSON.stringify([band, unlit, out]));
     check('what begins at a stop is lit, and nothing else', lit === [Z.west, Z.march1, Z.east].map((z) => `zone:${z}@${ISLE}`).sort().join(), lit);
     await until(page, () => window.__mapper.time.date === 250, null, 15_000);
     await sleep(120);

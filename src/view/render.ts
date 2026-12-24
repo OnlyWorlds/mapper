@@ -95,9 +95,10 @@ const MARK_RING = { r: 11, w: 2 };
 const SELECT_RING = { r: 7.5, w: 2.5 };
 /**
  * The ring round what has just begun: light, as the Pin's own is and wider, in a rim of the accent, so that one of
- * the two shows on any ground. A Pin's two radii, and the two widths of a region's or a line's edge.
+ * the two shows on any ground. A Pin's two radii, and the two widths of a line's edge. A region has a light band
+ * alone, inside its edge: beside its own colour it shows on any ground, and two that touch never lie on each other.
  */
-const LIT = { r: 10, rim: 11.75, edge: 9, edgeRim: 12.5 };
+const LIT = { r: 10, rim: 11.75, edge: 9, edgeRim: 12.5, inside: 5 };
 const SKETCH_RIM = { r: PIN_R + 1, w: 1.5 };
 const SKETCH_SELECTED_RING = { r: 8.5, w: 2.5 };
 const reach = (ring: { r: number; w: number }) => ring.r + ring.w / 2;
@@ -272,20 +273,30 @@ export class Renderer {
         else ctx.stroke(p);
       }
       ctx.setLineDash([]);
-      // What has just begun, over the fills, which would dull it: every rim, then every light band, then each its
-      // own edge again, so that two that share a border are lit as one.
+      // What has just begun, over the fills, which would dull it: a region its band, a line its rim and its band,
+      // then each its own edge again.
       const begun = lit.size ? [...this.polys, ...this.roads].filter((z) => lit.has(z.id) && !savingZones.has(z.id)) : [];
-      const edges = (width: number, colour: (z: ZoneItem) => string, dash: (z: ZoneItem) => number[] = () => []) => {
-        for (const z of begun) {
+      const edges = (of: readonly ZoneItem[], width: number, colour: (z: ZoneItem) => string, dash: (z: ZoneItem) => number[] = () => []) => {
+        for (const z of of) {
           ctx.setLineDash(dash(z));
           ctx.strokeStyle = colour(z);
           ctx.lineWidth = width * px;
           ctx.stroke(this.pathOf(z)!);
         }
       };
-      edges(LIT.edgeRim, () => theme.accent);
-      edges(LIT.edge, () => RING.light);
-      edges(2.25, (z) => zoneInk(z).colour ?? (z.shape === 'line' ? theme.road : theme.zone), (z) => (zoneInk(z).dashed ? [6 * px, 4 * px] : []));
+      ctx.setLineDash([]);
+      for (const z of begun) if (z.shape !== 'line') {
+        ctx.save();
+        ctx.clip(this.pathOf(z)!);
+        ctx.strokeStyle = RING.light;
+        ctx.lineWidth = 2 * LIT.inside * px;
+        ctx.stroke(this.pathOf(z)!);
+        ctx.restore();
+      }
+      const lines = begun.filter((z) => z.shape === 'line');
+      edges(lines, LIT.edgeRim, () => theme.accent);
+      edges(lines, LIT.edge, () => RING.light);
+      edges(begun, 2.25, (z) => zoneInk(z).colour ?? (z.shape === 'line' ? theme.road : theme.zone), (z) => (zoneInk(z).dashed ? [6 * px, 4 * px] : []));
       ctx.setLineDash([]);
     }
     if (this.linesPath && !v.hidden.has('line')) {
