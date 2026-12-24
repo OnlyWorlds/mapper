@@ -4,6 +4,7 @@
 // `degreeOf`), never read here.
 import { degreeOf, groupOf, mapSpace, worldGraph, type ElementType, type OwLensReader, type OwMapSpace, type OwWorldGraph } from '@onlyworlds/sdk';
 import { BOARD_SIZE } from './board';
+import { elementSpan, isDated, spanShownAt } from './dates';
 import { Grid } from './hit';
 import { linePhrase, type End } from './link';
 import type { MapReading } from './kinds';
@@ -294,6 +295,8 @@ export function build(input: BuildInput, cache: GraphCache): Scene {
     z.name = str(row, 'name');
     z.colour = zoneColour(row?.atlas_color);
     z.opacity = zoneOpacity(row?.atlas_opacity);
+    const when = elementSpan(row, 'zone');
+    if (isDated(when)) z.span = when;
     zones.push(z);
   }
   items.push(...zones);
@@ -307,6 +310,9 @@ export function build(input: BuildInput, cache: GraphCache): Scene {
     const pin = pinItem(p, type ? type.toLowerCase() : null);
     const opens = p.element_id ? places.get(p.element_id) : undefined;
     if (opens) pin.opens = opens;
+    // An element this reader is not served has no date here, so its Pin is always shown.
+    const when = elementSpan(served, pin.elementType);
+    if (isDated(when)) pin.span = when;
     pins.push(pin);
   }
 
@@ -336,29 +342,56 @@ export function build(input: BuildInput, cache: GraphCache): Scene {
     items.push(...labels);
   }
 
+  return {
+    mapId: slice.mapId,
+    frame,
+    ...listed(items, frame),
+    out: input.complete ? ms.out : null,
+    complete: input.complete,
+    zMax: own?.z_max ?? null,
+    ms: performance.now() - t0,
+    placed: placedOn(slice.mapId, ms.pins),
+  };
+}
+
+/** The list as the view reads it: by id, by element, by place, and counted. */
+function listed(items: Item[], frame: Frame): Pick<Scene, 'items' | 'byId' | 'byElement' | 'grid' | 'counts'> {
   const byId = new Map<string, Item>();
   const byElement = new Map<string, string[]>();
+  const placed = new Set<string>();
+  const counts = { pins: 0, placed: 0, zones: 0, regions: 0, elements: 0, lines: 0, labels: 0 };
   for (const it of items) {
     byId.set(it.id, it);
+    if (it.kind === 'line') counts.lines++;
+    else if (it.kind === 'label') counts.labels++;
+    else if (it.kind === 'pin') {
+      counts.pins++;
+      if (it.element) placed.add(it.element);
+    } else if (it.kind === 'zone') {
+      counts.zones++;
+      if (it.shape === 'polygon') counts.regions++;
+    }
     if ((it.kind === 'pin' || it.kind === 'zone') && it.element) {
       const l = byElement.get(it.element);
       if (l) l.push(it.id);
       else byElement.set(it.element, [it.id]);
     }
   }
-  const grid = new Grid(items, frame.w, frame.h);
-  return {
-    mapId: slice.mapId,
-    frame,
-    items,
-    byId,
-    byElement,
-    grid,
-    out: input.complete ? ms.out : null,
-    complete: input.complete,
-    counts: { pins: pins.length, placed: pinOf.size, zones: zones.length, regions: zones.filter((z) => z.shape === 'polygon').length, elements: byElement.size, lines: lines.length, labels: labels.length },
-    zMax: own?.z_max ?? null,
-    ms: performance.now() - t0,
-    placed: placedOn(slice.mapId, ms.pins),
-  };
+  counts.placed = placed.size;
+  counts.elements = byElement.size;
+  return { items, byId, byElement, grid: new Grid(items, frame.w, frame.h), counts };
+}
+
+/**
+ * The scene at a date (null: all dates, the very scene handed in): the Pins and Zones that are there then, the
+ * names of those Pins and the link lines both ends of which are there. The frame stays the whole map's, so
+ * nothing moves as the date does.
+ */
+export function sceneAt(scene: Scene, date: number | null): Scene {
+  if (date === null) return scene;
+  const off = new Set<string>();
+  for (const it of scene.items) if ((it.kind === 'pin' || it.kind === 'zone') && it.span && !spanShownAt(it.span, date)) off.add(it.id);
+  if (!off.size) return scene;
+  const items = scene.items.filter((it) => (it.kind === 'line' ? !off.has(it.aPin) && !off.has(it.bPin) : it.kind === 'label' ? !off.has(it.anchor) : !off.has(it.id)));
+  return { ...scene, ...listed(items, scene.frame) };
 }

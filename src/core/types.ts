@@ -1,5 +1,6 @@
 // The shapes the scene list is made of. Every pixel the map draws comes from a Scene's items
 // (the list) or from the view pass (labels placed, hover, selection, marks), never anywhere else.
+import type { Span } from './dates';
 import type { Tone } from './tones';
 
 /** A served body, as the API serves it: an object with a string id. */
@@ -47,6 +48,8 @@ export interface ZoneItem extends ItemBase {
   opacity?: number | null;
   /** Its supertype and subtype in the card's words ("Territory · Settled", or "River" where the supertype is only a shape word), or null. */
   said?: string | null;
+  /** When it is there, by its own dates (`dates.ts`); absent when it has none. */
+  span?: Span;
 }
 
 export interface PinItem extends ItemBase {
@@ -58,6 +61,8 @@ export interface PinItem extends ItemBase {
   z: number;
   /** Its element is a Location that other Maps are maps of: their ids, in order. Absent when there is none. */
   opens?: string[];
+  /** When its element is there, by that element's dates; absent when it has none, or was not served. */
+  span?: Span;
 }
 
 export interface LineEdge {

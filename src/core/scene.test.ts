@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { A, B, C, LAYOUT, MAP, ZONE, id, world } from './fixture';
 import { readMap } from './kinds';
-import { build, GraphCache, readerFor, type BuildInput } from './scene';
+import { build, GraphCache, readerFor, sceneAt, type BuildInput } from './scene';
 import { sliceFor } from './slice';
 import { WorldStore } from './store';
 import type { LineItem, PinItem, ZoneItem } from './types';
@@ -224,5 +224,47 @@ describe('a half-written size and a ground written below 0 (the code gate)', () 
     w.maps = w.maps.map((m) => (m.id === MAP ? { ...m, width: -50, height: -50 } : m));
     const ids = build(input(storeOf(w), LAYOUT), new GraphCache()).items.map((i) => i.id);
     expect(ids).not.toContain(`picture:${MAP}`);
+  });
+});
+
+describe('the scene at a date', () => {
+  const dated = () => {
+    const w = world();
+    w.bodies = w.bodies.map((b) => (b.id === A ? { ...b, founding_date: 100 } : b.id === B ? { ...b, founding_date: 200 } : b));
+    w.zones = w.zones.map((z) => ({ ...z, start_date: 50, end_date: 150 }));
+    return build(input(storeOf(w), MAP), new GraphCache());
+  };
+  const pin = (n: number) => `pin:${id(n)}`;
+  it('all dates is the very scene that was built, as is a date with everything there', () => {
+    const s = dated();
+    expect(sceneAt(s, null)).toBe(s);
+    const plain = build(input(storeOf(), MAP), new GraphCache());
+    expect(sceneAt(plain, -5000)).toBe(plain);
+  });
+  it('names, lines, the pointer’s list and the counts follow the Pins and Zones that are there', () => {
+    const s = dated();
+    const at = sceneAt(s, 120);
+    expect([at.byId.has(pin(30)), at.byId.has(pin(31)), at.byId.has(`zone:${ZONE}@${MAP}`)]).toEqual([true, false, true]);
+    expect([at.byId.has(`label:${pin(30)}`), at.byId.has(`label:${pin(31)}`)]).toEqual([true, false]);
+    // Akra and Bela are linked, and Akra and Cora: a line whose end is not there is not drawn.
+    expect([at.byId.has(`line:${A}~${B}`), at.byId.has(`line:${A}~${C}`)]).toEqual([false, true]);
+    expect([...at.grid.query([299, 99, 301, 101])].some((i) => i.id === pin(31))).toBe(false);
+    expect([at.byElement.has(A), at.byElement.has(B)]).toEqual([true, false]);
+    const c = { pins: s.counts.pins - 1, placed: s.counts.placed - 1, zones: 1, regions: 1, elements: s.counts.elements - 1, lines: s.counts.lines - 1, labels: s.counts.labels - 1 };
+    expect(at.counts).toEqual(c);
+    expect(sceneAt(s, 150).counts.zones).toBe(0);
+  });
+  it('a Pin that names no element, and one whose element is not served, are always there', () => {
+    const at = sceneAt(dated(), -9999);
+    expect([at.byId.has(pin(33)), at.byId.has(pin(34)), at.byId.has(pin(32)), at.byId.has(pin(30))]).toEqual([true, true, true, false]);
+  });
+  it('the frame is the whole map’s at every date', () => {
+    const w = world();
+    w.maps = w.maps.map((m) => (m.id === MAP ? { ...m, image_url: '', width: undefined, height: undefined } : m));
+    w.pins = w.pins.map((p) => (p.id === id(31) ? { ...p, x: 3500 } : p));
+    w.bodies = w.bodies.map((b) => (b.id === B ? { ...b, founding_date: 200 } : b));
+    const s = build(input(storeOf(w), MAP), new GraphCache());
+    expect(sceneAt(s, 0).frame).toEqual(s.frame);
+    expect(s.frame.w).toBe(3500);
   });
 });
