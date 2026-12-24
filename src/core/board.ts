@@ -7,7 +7,7 @@ import type { WorldStore } from './store';
 import type { Row } from './types';
 import type { Shape } from './outline';
 import type { Difference } from './outline-diff';
-import { unsavedDrawingWords, zoneUndoWords, type ZoneWhat } from './zone-words';
+import { keptGoesWords, unsavedDrawingWords, zoneUndoWords, type ZoneWhat } from './zone-words';
 
 /** The size a Map made here is given, the size Atlas gives a Map with no picture. */
 export const BOARD_SIZE = 2000;
@@ -356,6 +356,8 @@ export const MAP_BEHIND_PIN_LINE = 'A change on a map is waiting for the PIN.';
  * for one. The sign-in keeps the tools off, so once the PIN is set, a new sign-in brings them back.
  */
 export const PIN_REQUIRED_LINE = 'Set a PIN on your OnlyWorlds account to save maps in worlds you help build. Once it is set, sign out here and sign in again.';
+/** The same, where a change was sent before and waits: signing out would leave it as it is. */
+export const PIN_THEN_AGAIN_LINE = 'A change here is not finished: your OnlyWorlds account has no PIN. Set one on onlyworlds.com, then press Try again.';
 /** A change dropped because the sign-in ended or was signed out. */
 export const SIGN_IN_AGAIN_LINE = 'Sign in again to keep placing.';
 /** The PIN asked, but the sign-in's key for this world could not be made first. */
@@ -379,10 +381,11 @@ export function droppedWords(n: number, why: 'signed-out' | 'ended'): string {
 }
 
 /** What leaving would do, as the board stands: one sentence per kind of change still unconfirmed. */
-export function leaveWords(p: { inFlight: boolean; forPin: number; queued: number; unsettled: number; sketches?: number; cut?: number; saving?: number; drawing?: { shape: Shape; what: 'drawing' | 'outline' } | null }, act: 'leave' | 'sign out' = 'leave'): string {
+export function leaveWords(p: { inFlight: boolean; forPin: number; queued: number; unsettled: number; sketches?: number; cut?: number; saving?: number; drawing?: { shape: Shape; what: 'drawing' | 'outline' } | null; kept?: readonly { shape: Shape; what: 'drawing' | 'outline'; name?: string }[] }, act: 'leave' | 'sign out' = 'leave'): string {
   const some = (n: number) => (n === 1 ? 'A change' : `${n} changes`);
   const out: string[] = [];
   if (p.drawing) out.push(unsavedDrawingWords(p.drawing, act));
+  for (const k of p.kept ?? []) out.push(keptGoesWords(k, act));
   if (p.saving && act === 'sign out') out.push('A map is still being saved: only part of it is saved if you sign out now.');
   if (p.sketches) out.push(sketchesLeaveWords(p.sketches, act));
   // Sign out says only what it drops: a write in flight finishes on its own and is not its to say.

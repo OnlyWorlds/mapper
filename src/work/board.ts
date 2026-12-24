@@ -18,7 +18,7 @@ import { fieldLabel, OwApiError, OwPreconditionFailedError, OwProposedError } fr
 import {
   BACK_AS_YOURS_LINE, backAlreadyWords, clampDrop, holderGoneWords, madeAtHomeWords, LINK_PROPOSAL_LINE, madeGoneWords, madeMapGoneWords, madeNotPlacedWords, notMadeWords, oldGoneWords, otherGoneWords, relationMadeWords, sketchesDroppedWords, staysWords, tooManyLinksWords, type Sketch,
   elementGoneWords, elsewhereWords, goneWords, KEY_NOT_MADE_LINE, KEY_REFUSED_LINE, keyWords, leftWords, MAP_LOST_LINE, mapNeedsPinWords, mapGoneWords, NO_NAME, NOT_CONFIRMED_LINE, NOT_CONFIRMED_UNREAD_LINE, PAGE_ERROR_LINE,
-  PIN_ASK_LINE, pinCancelledWords, PIN_PERSON_ASK_LINE, PIN_REQUIRED_LINE, PIN_WRONG_LINE, pinWallWords, PROPOSAL_LINE, refusalWords, SIGN_IN_AGAIN_LINE, redoWords, undoAllowed, UndoStack, undoWords, type NotDone, type UndoEntry,
+  PIN_ASK_LINE, pinCancelledWords, PIN_PERSON_ASK_LINE, PIN_REQUIRED_LINE, PIN_THEN_AGAIN_LINE, PIN_WRONG_LINE, pinWallWords, PROPOSAL_LINE, refusalWords, SIGN_IN_AGAIN_LINE, redoWords, undoAllowed, UndoStack, undoWords, type NotDone, type UndoEntry,
 } from '../core/board';
 import { putBackBody, readsAs } from '../core/put-back';
 import { holdsLink, type Offer, type RelationPlan } from '../core/link';
@@ -155,13 +155,15 @@ export interface Pending {
   cut?: number;
   /** A drawing or a changed outline on the map, not sent yet. */
   drawing?: OpenDrawing | null;
+  /** What was drawn or changed, sent and refused after it was let go of, beside the one on the open map. */
+  kept?: readonly OpenDrawing[];
 }
 
 /** What is being drawn or changed on the open map, held by the view until it is saved. */
 export interface OpenDrawing {
   shape: Shape;
   what: 'drawing' | 'outline';
-  /** The region's name, when it has one: an outline being changed. */
+  /** The region's name, when it has one: an outline being changed, or a drawing that was sent. */
   name?: string;
 }
 
@@ -182,6 +184,8 @@ export class Board {
   readonly zones: ZoneActs;
   /** A drawing or a changed outline on the open map, not sent yet: the page asks before it is left. */
   drawing: OpenDrawing | null = null;
+  /** What was refused after it was let go of, kept by the tools (ui/zones.ts) until its map has room for it: in page memory only. */
+  keptDrawings: readonly OpenDrawing[] = [];
   /** How many writes have landed: the view says Saved when it rises. */
   saves = 0;
   /** The board's last word (a refusal, a lost answer), said in the map's status. */
@@ -325,14 +329,16 @@ export class Board {
     return this.running || this.queue.length > 0 || this.held !== null || this.unsettled.length > 0;
   }
 
-  /** Leaving the world would lose something: a write not confirmed, or a sketch (kept in page memory only). */
+  /** Leaving the world would lose something: a write not confirmed, or what is in page memory only (a sketch, a drawing, one kept). */
   get holdsOnLeave(): boolean {
-    return this.unconfirmed || this.sketchCount() > 0 || this.drawing !== null;
+    return this.unconfirmed || this.sketchCount() > 0 || this.drawing !== null || this.keptDrawings.length > 0;
   }
 
   /** What is unconfirmed now, by kind: the leave dialog says each. */
   pending(): Pending {
     const held = this.held ? 1 + this.queue.filter((a) => !a.unsettled).length : 0;
+    // One kept for the open map and not yet back in its form is that map's drawing already.
+    const kept = this.keptDrawings.filter((d) => d !== this.drawing);
     return {
       inFlight: this.current !== null,
       forPin: held,
@@ -340,6 +346,7 @@ export class Board {
       unsettled: this.unsettled.length + this.queue.filter((a) => a.unsettled).length,
       ...(this.current?.more?.() ? { cut: 1 } : {}),
       ...(this.drawing ? { drawing: this.drawing } : {}),
+      ...(kept.length ? { kept } : {}),
     };
   }
 
@@ -668,7 +675,9 @@ export class Board {
     this.ask = null;
     this.off = line;
     for (const a of acts) this.dropOrKeep(a, 'key', line);
-    this.say(line);
+    // Something of it may be in the world: a sign-out would leave it so, and Try again goes on with it once there is a PIN.
+    if (this.unsettled.length) this.say(PIN_THEN_AGAIN_LINE, true);
+    else this.say(line);
     this.changed();
     this.o.onOff?.(line);
   }
@@ -683,7 +692,7 @@ export class Board {
     if (this.endedLine !== null) return 0;
     this.endedLine = line;
     // A region being drawn, named, changed or saved goes with it, and is named by its own words.
-    this.lost = this.zones.lostWords(this.drawing);
+    this.lost = this.zones.lostWords([...(this.drawing ? [this.drawing] : []), ...this.keptDrawings]);
     const named = this.zones.named();
     const acts = [...(this.held ? [this.held] : []), ...this.queue, ...this.unsettled];
     this.held = null;

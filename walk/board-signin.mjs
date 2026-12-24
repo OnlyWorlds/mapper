@@ -478,6 +478,12 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
       const points = await draw(page);
       await page.click('button.back');
       const told = await until(page, () => /^The region you drew is not saved: your OnlyWorlds account has no PIN\. Open Harbour plan to try again\.$/m.test(document.querySelector('.world-page')?.innerText ?? ''));
+      // It is in this page's memory only: what would drop it asks first, and says so.
+      const reload = await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+      await page.click('button.signout');
+      const out = await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 3000 }).then(() => text(page, '#leave-words'), () => null);
+      if (out !== null) await page.click('.leave-stay');
+      check(L('there a reload and Sign out ask before it is dropped'), reload && out === 'The region you drew, Thornmere, is not saved: it goes when you sign out.', JSON.stringify([reload, out]));
       await page.click('.map-row');
       const back = await drew(page);
       check(L('the map left before that answer: the world’s page says it is not saved, and the map still has it'), told && back && JSON.stringify((await tool(page)).points) === JSON.stringify(points), JSON.stringify([told, back]));
@@ -554,6 +560,44 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
       }
       const m = keel.row(TEAM_W, 'marker', sid(901));
       check(L('and Done saves it once a PIN is set'), JSON.stringify([m.x, m.y]) === JSON.stringify(points[0]) && (await tool(page)) === null, JSON.stringify([m.x, m.y, points[0]]));
+      check(L('no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
+      await ctx.close();
+    }
+    {
+      // The key is taken back half way through an outline, and the next is refused for want of a PIN: the rest of it
+      // waits, on a map whose tools are off.
+      const fen = sid(900);
+      const at = [[600, 600], [1000, 600], [1000, 1000], [600, 1000]];
+      const { keel, ctx, page, errors } = await session({ account: 'co', rows: { [TEAM_W]: { zone: [{ id: fen, name: 'The Fen', shape: 'polygon' }], marker: at.map(([x, y], i) => ({ id: sid(901 + i), name: '', map: PLAN[TEAM_W], zone: fen, x, y, order: i })) } } });
+      await signInTo(page, TEAM_W);
+      await press(page, 800, 850);
+      await page.click('.zone-reshape');
+      for (const [x, y] of at.slice(0, 2)) {
+        const a = await screenOf(page, x, y);
+        await page.mouse.move(a.x, a.y);
+        await page.mouse.down();
+        await page.mouse.move(a.x, a.y - 30, { steps: 5 });
+        await page.mouse.up();
+      }
+      const { points } = await tool(page);
+      let n = 0;
+      keel.fault({ on: (r) => r.m === 'PATCH' && ++n === 2, then: { status: 401, headers: NO_PIN.then.headers, body: JSON.stringify({ error: { code: 'invalid_api_key', message: 'x' } }) } });
+      await page.click('.tool-done');
+      await until(page, (t) => window.__mapper.board?.ask === t, PIN_PERSON_ASK);
+      await page.fill('#board-pin', CO_PIN);
+      await page.click('.board-bar .pin-save');
+      const retry = () => until(page, () => { const b = document.querySelector('.board-retry'); return !!b && b.offsetParent !== null; });
+      const half = await retry();
+      keel.fault(NO_PIN);
+      if (half) await page.click('.board-retry');
+      const line = 'A change here is not finished: your OnlyWorlds account has no PIN. Set one on onlyworlds.com, then press Try again.';
+      const waits = (await until(page, (w) => document.querySelector('.board-status span')?.textContent === w, line)) && (await retry());
+      check(L('an outline half saved when the tools go off keeps its Try again'), half && waits, `${half} ${await said(page)}`);
+      if (waits) await page.click('.board-retry');
+      const now = () => [901, 902].map((k) => keel.row(TEAM_W, 'marker', sid(k))).map((m) => [m.x, m.y]);
+      for (let i = 0; i < 50 && JSON.stringify(now()) !== JSON.stringify(points.slice(0, 2)); i++) await sleep(100);
+      await settledPin(page);
+      check(L('and it finishes the outline once a PIN is set, with the tools on again'), JSON.stringify(now()) === JSON.stringify(points.slice(0, 2)) && (await board(page))?.on === true && !(await page.locator('.board-status').isVisible()), JSON.stringify([now(), points, await said(page)]));
       check(L('no page error'), errors.length === 0, errors.slice(0, 2).join(' | '));
       await ctx.close();
     }

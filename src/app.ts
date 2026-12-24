@@ -121,8 +121,8 @@ interface WorldState {
 }
 
 /** A sign-out drops something: acts waiting for the PIN or to be sent, creates not yet confirmed, or sketches. */
-function dropsSomething(p: { forPin: number; queued: number; unsettled: number; sketches: number; cut?: number; saving?: number; drawing?: OpenDrawing | null }): boolean {
-  return !!p.saving || p.forPin > 0 || p.queued > 0 || p.unsettled > 0 || p.sketches > 0 || !!p.cut || !!p.drawing;
+function dropsSomething(p: { forPin: number; queued: number; unsettled: number; sketches: number; cut?: number; saving?: number; drawing?: OpenDrawing | null; kept?: readonly OpenDrawing[] }): boolean {
+  return !!p.saving || p.forPin > 0 || p.queued > 0 || p.unsettled > 0 || p.sketches > 0 || !!p.cut || !!p.drawing || !!p.kept?.length;
 }
 
 const HOME: Address = { world: null, type: null, element: null, map: null, at: null, measure: false };
@@ -204,8 +204,9 @@ export class App {
   /** Stops the watch on the key's end. */
   private expiry: (() => void) | null = null;
   /** What a sign-out would drop, summed over every board of the sign-in (a write in flight finishes on its own). */
-  private signOutDrops(): { inFlight: boolean; forPin: number; queued: number; unsettled: number; sketches: number; cut: number; saving: number; drawing: OpenDrawing | null } {
-    const sum = { saving: [...this.runs.values()].filter((r) => r.minted).length, inFlight: false, forPin: 0, queued: 0, unsettled: 0, sketches: 0, cut: 0, drawing: null as OpenDrawing | null };
+  private signOutDrops(): { inFlight: boolean; forPin: number; queued: number; unsettled: number; sketches: number; cut: number; saving: number; drawing: OpenDrawing | null; kept: readonly OpenDrawing[] } {
+    // What is kept for a map can be opened again in the world held alone: one left was answered for when it was left.
+    const sum = { saving: [...this.runs.values()].filter((r) => r.minted).length, inFlight: false, forPin: 0, queued: 0, unsettled: 0, sketches: 0, cut: 0, drawing: null as OpenDrawing | null, kept: [] as readonly OpenDrawing[] };
     for (const b of this.boards) {
       const p = b.pending();
       sum.inFlight ||= p.inFlight;
@@ -215,6 +216,7 @@ export class App {
       sum.sketches += b.sketchCount();
       sum.cut += p.cut ?? 0;
       sum.drawing ??= p.drawing ?? null;
+      if (b === this.world?.board) sum.kept = p.kept ?? [];
     }
     return sum;
   }
@@ -414,8 +416,9 @@ export class App {
     if (!what || (signOut ? !dropsSomething(what) : !board?.holdsOnLeave)) return Promise.resolve(true);
     return this.asking ?? this.leaveDialog(leaveWords(what, signOut ? 'sign out' : 'leave'), signOut ? 'Sign out' : 'Leave', () => {
       if (mapOnly) {
-        if (board) board.drawing = null;
-        if (board && this.panel) forgetKept(board, this.panel.mapId);
+        if (!board) return;
+        if (board.drawing) forgetKept(board, board.drawing);
+        board.drawing = null;
         return;
       }
       if (!signOut) board?.abandon();
@@ -2962,7 +2965,8 @@ export class App {
       about.push(`The map ${ground.name} is placed ${where}. ${what}; its own pins are not drawn.`);
     }
     if (reading.pictureRefused) notes.push('This map names a picture that is not on a secure (https) address, so it is not drawn.');
-    const waits = !!ws.board && keptOn(ws.board, mapId);
+    // Something drawn waits for this map, or a change begun before the tools went off waits for Try again.
+    const waits = !!ws.board && (keptOn(ws.board, mapId) || (!!ws.board.off && ws.board.unconfirmed));
     if (!element && takesPins(reading.kind) && ws.board?.off && !waits) notes.push(ws.board.off);
     // A Map made a layout elsewhere drops the board's sketches on it, said once.
     if (!takesPins(reading.kind) && ws.board) {

@@ -32,6 +32,8 @@ export interface ZoneSide {
 export interface ZoneBoard {
   /** What is in hand on the map and not yet the board's: the page asks before it is left. */
   drawing: OpenDrawing | null;
+  /** What was refused after it was let go of, and is kept until its map has room for it. */
+  keptDrawings: readonly OpenDrawing[];
   readonly off: string | null;
   readonly takesActs: boolean;
   on(fn: () => void): () => void;

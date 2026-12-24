@@ -73,11 +73,22 @@ type Shaping = Extract<State, { k: 'shaping' }>;
  * What was sent, let go of, and then refused: kept with the world's board, in page memory only, until its map
  * has room for it. The form opens again with it, or its points do.
  */
-const kept = new WeakMap<ZoneBoard, { map: string; s: Naming | Shaping }[]>();
-export const keptOn = (board: ZoneBoard, map: string): boolean => !!kept.get(board)?.some((x) => x.map === map);
-/** The person let it go: on one map, or (null) on all of them. */
-export function forgetKept(board: ZoneBoard, map: string | null): void {
-  kept.set(board, (kept.get(board) ?? []).filter((x) => map !== null && x.map !== map));
+const kept = new WeakMap<ZoneBoard, Kept[]>();
+interface Kept {
+  map: string;
+  s: Naming | Shaping;
+  /** What the board knows of it, for the questions before the world is left. */
+  d: OpenDrawing;
+}
+const keptOf = (board: ZoneBoard): readonly Kept[] => kept.get(board) ?? [];
+function keep(board: ZoneBoard, list: Kept[]): void {
+  kept.set(board, list);
+  board.keptDrawings = list.map((x) => x.d);
+}
+export const keptOn = (board: ZoneBoard, map: string): boolean => keptOf(board).some((x) => x.map === map);
+/** The person let it go: the one that was named, or (null) all of them. */
+export function forgetKept(board: ZoneBoard, d: OpenDrawing | null): void {
+  keep(board, keptOf(board).filter((x) => d !== null && x.d !== d));
 }
 
 /** Said while the account has no PIN and something drawn waits on the page for one. */
@@ -90,7 +101,7 @@ export function noPinLine(what: 'drawing' | 'outline', shape: Shape, name: strin
 
 /** Said on the world's page of what was refused after its map was left, or null. */
 export function keptLine(board: ZoneBoard, mapName: (id: string) => string): string | null {
-  const x = kept.get(board)?.[0];
+  const x = keptOf(board)[0];
   if (!x) return null;
   const is = x.s.k === 'naming' ? `The ${nounOf(x.s.o.shape)} you drew is` : `Your changes to the outline${x.s.look.name ? ` of ${x.s.look.name}` : ''} are`;
   return `${is} not saved${board.off ? ': your OnlyWorlds account has no PIN' : ''}. Open ${mapName(x.map)} to try again.`;
@@ -201,7 +212,8 @@ export class ZoneTools implements MapTool {
     const { board, mapId } = this.o;
     // The sign-in ended: the page has said what went with it.
     if (!board.takesActs && !board.off) return;
-    kept.set(board, [...(kept.get(board) ?? []), { map: mapId, s }]);
+    const d: OpenDrawing = s.k === 'naming' ? { shape: s.o.shape, what: 'drawing', name: s.look.name.trim() || undefined } : { shape: s.now.shape, what: 'outline', name: s.look.name || undefined };
+    keep(board, [...keptOf(board), { map: mapId, s, d }]);
     if (this.gone) return;
     if (!this.state) board.drawing = this.openDrawing();
     this.resume();
@@ -221,9 +233,8 @@ export class ZoneTools implements MapTool {
       }), { once: true });
     }
     if (at instanceof HTMLInputElement) return;
-    const list = kept.get(board)!;
-    const { s } = list.find((x) => x.map === mapId)!;
-    kept.set(board, list.filter((x) => x.s !== s));
+    const { s, d } = keptOf(board).find((x) => x.map === mapId)!;
+    forgetKept(board, d);
     this.toggleMenu(false);
     this.pointer = null;
     this.othersOf = null;
@@ -289,10 +300,10 @@ export class ZoneTools implements MapTool {
 
   /** What would be lost if the map were left now. */
   private openDrawing(): OpenDrawing | null {
-    const s = this.state ?? kept.get(this.o.board)?.find((x) => x.map === this.o.mapId)?.s;
-    if (!s) return null;
+    const s = this.state;
+    if (!s) return keptOf(this.o.board).find((x) => x.map === this.o.mapId)?.d ?? null;
     if (s.k === 'drawing') return canFinish(s.d) ? { shape: s.d.shape, what: 'drawing' } : null;
-    if (s.k === 'naming') return s.sent && s === this.state ? null : { shape: s.o.shape, what: 'drawing' };
+    if (s.k === 'naming') return s.sent ? null : { shape: s.o.shape, what: 'drawing' };
     return sameOutline(s.before, s.now) ? null : { shape: s.now.shape, what: 'outline', name: s.look.name || undefined };
   }
 

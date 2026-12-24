@@ -177,7 +177,10 @@ export class BoardPanel implements BoardHooks {
     this.quiet = h('div', { class: 'board-bar' }, this.savesLine);
     this.emptyLine = h('p', { class: 'board-empty note' }, EMPTY_BOARD_LINE);
     this.statusWords = h('span', {});
-    this.statusRetry = button('Try again', () => this.o.board.retry(), { class: 'retry board-retry' });
+    this.statusRetry = button('Try again', () => {
+      if (this.o.board.off) this.o.tryAgain();
+      this.o.board.retry();
+    }, { class: 'retry board-retry' });
     this.statusLine = h('p', { class: 'board-status failure', role: 'alert' }, this.statusWords, ' ', this.statusRetry);
     this.askInput = h('input', { id: 'board-pin', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true' });
     this.askError = h('p', { class: 'error', role: 'alert' });

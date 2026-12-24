@@ -211,10 +211,10 @@ export class ZoneActs {
     return new Set(this.makings.map((j) => j.act));
   }
 
-  /** What of regions and lines goes when nothing more is sent: what is in hand on the map, then what was on its way. */
-  lostWords(drawing: OpenDrawing | null): string[] {
+  /** What of regions and lines goes when nothing more is sent: what is in hand on the map or kept for one, then what was on its way. */
+  lostWords(inHand: readonly OpenDrawing[]): string[] {
     return [...new Set([
-      ...(drawing ? [lostWords(drawing.what, drawing.shape, drawing.name ?? null)] : []),
+      ...inHand.map((d) => lostWords(d.what, d.shape, d.name ?? null)),
       ...this.makings.map((j) => lostWords(j.what as 'drawing' | 'outline', j.shape, j.name, j.doubt ? 'unsure' : j.done.length ? 'part' : 'not')),
     ])];
   }

@@ -37,6 +37,8 @@ const doing = (words: string) => (act: 'Undo' | 'Redo') => `${act} ${words}`;
 export class DraftBoard implements PanelBoard {
   #now: Draft;
   drawing: OpenDrawing | null = null;
+  /** Every act here is taken or not at once, so none is ever refused later. */
+  readonly keptDrawings: readonly OpenDrawing[] = [];
   lastType: string | null = null;
   /** A save or a give up on its way. */
   running: 'save' | 'give up' | null = null;
