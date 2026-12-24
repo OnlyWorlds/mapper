@@ -4,6 +4,7 @@ import { newDraft } from '../core/draft';
 import { KeyEnded, MintFailed } from '../net/write';
 import type { DraftStore } from '../net/drafts';
 import { DraftBoard } from '../work/draft-board';
+import { KEY_GONE_LINES } from '../work/save-draft';
 import { SavePanel, WayRefused } from './save-panel';
 
 const PICTURE = new Blob([new Uint8Array([1])], { type: 'image/webp' });
@@ -27,6 +28,10 @@ describe('Let go of this world is offered', () => {
     const at = (s: unknown) => Object.assign(panelOf({ signedIn: false, way: true }), { stop: s }).shutOut();
     expect(at(stopped('refused', new OwApiError(404, 'not_found', 'World not found.', '', null)))).toBe(true);
     expect(at(stopped('key', new OwApiError(401, 'invalid_api_key', 'x', '', null)))).toBe(true);
+    // An account with no PIN yet, and the page's own key no longer taken: the words beside it say what mends that.
+    expect(at(stopped('key', new MintFailed('pin-required')))).toBe(false);
+    for (const words of KEY_GONE_LINES) expect(at({ road: 'save', s: { ok: false, why: 'key', words, error: new OwApiError(401, 'invalid_api_key', 'x', '', null) } }), words).toBe(false);
+    expect(KEY_GONE_LINES).toEqual(['OnlyWorlds no longer takes the key made for this world. Press Save again to make a new one.', 'OnlyWorlds no longer takes the key made for this world. Press Give up again to make a new one.']);
     expect([at(stopped('key', new KeyEnded())), at(stopped('key', new MintFailed('ended'))), at(stopped('key', new MintFailed('lost'))), at(stopped('lost'))]).toEqual([false, false, false, false]);
   });
   it('after a way in that was refused; not after a connection that failed, nor after Stay at the question about another world', async () => {

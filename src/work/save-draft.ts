@@ -173,6 +173,9 @@ interface Road {
   refused: string;
 }
 
+/** The page's own key, no longer taken: the same press makes another. For Save, and for Give up. */
+export const KEY_GONE_LINES = ['Save', 'Give up'].map((press) => `OnlyWorlds no longer takes the key made for this world. Press ${press} again to make a new one.`);
+
 const SAVING: Road = {
   lost: LOST_SAVE_LINE,
   unkept: UNKEPT_LINE,
@@ -180,7 +183,7 @@ const SAVING: Road = {
   pin: 'This world asks for a PIN before it saves.',
   noPin: 'Set a PIN on your OnlyWorlds account to save maps in worlds you help build, then sign in again.',
   noKey: 'OnlyWorlds did not make a key for saving in this world. Press Save again.',
-  keyGone: 'OnlyWorlds no longer takes the key made for this world. Press Save again to make a new one.',
+  keyGone: KEY_GONE_LINES[0],
   mayNot: 'You may not save in this world.',
   day: 'This world has taken all the pictures it takes in a day. Try again tomorrow.',
   room: 'The account has no room left for this picture.',
@@ -198,7 +201,7 @@ const GIVING_UP: Road = {
   pin: 'This world asks for a PIN before anything is taken out.',
   noPin: 'Set a PIN on your OnlyWorlds account to take a map out of a world you help build, then sign in again.',
   noKey: 'OnlyWorlds did not make a key for this world. Press Give up again.',
-  keyGone: 'OnlyWorlds no longer takes the key made for this world. Press Give up again to make a new one.',
+  keyGone: KEY_GONE_LINES[1],
   mayNot: 'You may not take anything out of this world.',
   day: 'OnlyWorlds asks to wait. Press Give up again tomorrow.',
   room: 'OnlyWorlds refused to take the map out: the account has no room left.',

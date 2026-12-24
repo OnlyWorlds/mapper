@@ -16,7 +16,7 @@ import { STORE_WORDS } from '../net/drafts';
 import { KeyEnded, MintFailed, type WriteClient } from '../net/write';
 import type { DraftBoard } from '../work/draft-board';
 import type { NewWorld } from '../work/new-world';
-import { SAVED_ELSEWHERE_LINE, type RowName, type Saved, type SaveStep, type Stopped } from '../work/save-draft';
+import { KEY_GONE_LINES, SAVED_ELSEWHERE_LINE, type RowName, type Saved, type SaveStep, type Stopped } from '../work/save-draft';
 import { PROMOTABLE } from './board';
 import { button, clear, h, typeName } from './dom';
 
@@ -49,8 +49,8 @@ export interface SaveHost {
 
 /** The way to a world was tried, and the person may not save there: no failure that another try would mend. */
 export class WayRefused extends Error {}
-/** A stop at the key that says nothing of who may save there: the sign-in ended, or no answer came. */
-const passes = (e: unknown): boolean => e instanceof KeyEnded || (e instanceof MintFailed && (e.why === 'ended' || e.why === 'closed' || e.why === 'lost'));
+/** A stop at the key that says nothing of who may save there: the sign-in ended, no answer came, the account has no PIN yet, or the page's own key is to be made again. */
+const passes = (s: Stopped): boolean => KEY_GONE_LINES.includes(s.words) || s.error instanceof KeyEnded || (s.error instanceof MintFailed && s.error.why !== 'refused');
 
 const NEW_WORLD = 'new';
 type Road = 'save' | 'give up';
@@ -440,7 +440,7 @@ export class SavePanel {
    */
   private shutOut(): boolean {
     const s = this.stop?.s;
-    return this.refused || this.worldGone() || (this.o.signedIn() && !this.hasWay()) || (s?.why === 'key' && !passes(s.error));
+    return this.refused || this.worldGone() || (this.o.signedIn() && !this.hasWay()) || (s?.why === 'key' && !passes(s));
   }
 
   /** The server knows no such world any more. */

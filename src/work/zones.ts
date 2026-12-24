@@ -134,7 +134,7 @@ interface Job {
 class Moved extends Error {}
 /** Theirs stands on the Zone that was to go: the rest could not be done at another press either. */
 class Held extends Moved {
-  constructor(readonly points: number, readonly links: readonly { name: string }[]) {
+  constructor(readonly points: readonly string[], readonly links: readonly { name: string }[]) {
     super();
   }
 }
@@ -363,9 +363,15 @@ export class ZoneActs {
     this.halves.delete(j.id);
     if (here && !j.stale) this.put(j.to, j.entry);
     if (here && j.from === 'undo' && j.d.create.some((r) => r.id === j.id)) this.sayBack(j);
-    if (j.under) this.host.say(deletedUnderWords(j.name, j.under.points, j.under.links));
+    if (j.under) await this.sayUnder(j, j.under);
     this.close(j, 'landed');
     await this.takeLoose(j);
+  }
+
+  /** Its delete landed under what somebody had put on it: a point of theirs is said to be in the world only where it is. */
+  private async sayUnder(j: Job, under: Held): Promise<void> {
+    const points = under.points.length ? await this.host.client.byIds('marker', [...under.points]).then((rows) => rows.length, () => under.points.length) : 0;
+    this.host.say(deletedUnderWords(j.name, points, under.links));
   }
 
   /** The points a first try left on no region, as this page wrote them, go; one that somebody has changed since stays. */
@@ -406,13 +412,21 @@ export class ZoneActs {
       const seq = j.seqs.get(j.id);
       const now = await this.readAgain(j);
       const gone = now === 'gone';
+      const next = j.sends[j.done.length];
+      // The calling back was not answered, and the page's own delete landed before this read: it is done, and by nobody else.
+      if (gone && e instanceof Held && next && j.unheard.has(nameOfWrite(next))) {
+        this.took(j, next, null);
+        if (j.opening === host.opening()) this.put(j.to, j.entry);
+        await this.sayUnder(j, e);
+        return this.close(j, 'landed');
+      }
       const mayGo = j.unheard.has(`delete ${j.id}`) && j.seqs.get(j.id) === seq;
       // The rest of an undo is kept when it could still be done on the rows as they are now.
       j.stale = gone || e instanceof Held || (now !== 'unread' && !stands(now, restOf(j.d, j.done)));
       const mapGone = !gone && now !== 'unread' && (await this.mapGone(j, now));
       const finish = j.from && !j.stale ? (j.from === 'undo' ? 'Undo' : 'Redo') : null;
       // Its points went and it stays: with no more than a link on it, nothing of it is drawn.
-      const bare = e instanceof Held && (j.heldBack || !e.points) && j.done.length && j.opening === host.opening();
+      const bare = e instanceof Held && (j.heldBack || !e.points.length) && j.done.length && j.opening === host.opening();
       const back = bare ? (j.to === 'undo' ? 'Undo' : 'Redo') : null;
       host.say(
         gone ? (j.deletes ? partlyWords(zoneGoneWords(j.name), part()) : zoneGoneWords(j.name))
@@ -511,12 +525,12 @@ export class ZoneActs {
    * Before a Zone goes: what would be left pointing at nothing, by somebody else's hand since. Its links that
    * are to go are counted, for Undo to say.
    */
-  private leftBehind(j: Job, linking: readonly { id: string; type: string; name: string }[]): { points: number; links: { name: string }[] } {
+  private leftBehind(j: Job, linking: readonly { id: string; type: string; name: string }[]): { points: string[]; links: { name: string }[] } {
     const goes = new Set(j.d.remove.map((r) => r.id));
     const all = linking.filter((r) => !goes.has(r.id));
     const links = all.filter((r) => r.type !== 'marker');
     j.entry = { ...j.entry, zone: { ...j.entry.zone!, links: links.length } };
-    return { points: all.length - links.length, links: j.links ? links.filter((r) => !j.links!.has(r.id)) : [] };
+    return { points: all.filter((r) => r.type === 'marker').map((r) => r.id), links: j.links ? links.filter((r) => !j.links!.has(r.id)) : [] };
   }
 
   /** Its points stand on no map, because the map left the world. */
@@ -609,7 +623,7 @@ export class ZoneActs {
     if (!stands(rows, j.d)) return changed();
     if (j.d.remove.some((r) => r.id === j.id)) {
       const { points, links } = this.leftBehind(j, await this.linking(j.id));
-      if (points) return changed();
+      if (points.length) return changed();
       // A link is no change to the region, and may be this person's own.
       if (links.length) return no(zoneLinkedWords(j.name, links.length, j.from === 'undo' ? 'undone' : j.from ? 'done again' : 'deleted', !j.from && !!j.links?.size));
     }
@@ -691,7 +705,8 @@ export class ZoneActs {
     if (!zone || seq === undefined) return 'unknown';
     try {
       const row = await this.host.client.patch('zone', j.id, { name: zone.name ?? '' }, seq);
-      if (row?.id !== j.id) return 'unknown';
+      // An answer that moved no number stops no delete.
+      if (row?.id !== j.id || seqOf(row) === seq) return 'unknown';
       this.host.world.store.put('zone', [row]);
       this.keepSeq(j, row, 'zone');
     } catch (e) {
@@ -760,7 +775,7 @@ export class ZoneActs {
     if (w.type !== 'zone') return client.delete(w.type, w.id, seq).then(() => null);
     return client.deleteLooked(w.type, w.id, seq, (linking) => {
       const { points, links } = this.leftBehind(j, linking);
-      if (points || links.length) throw new Held(points, links);
+      if (points.length || links.length) throw new Held(points, links);
       onWay(true);
     }, () => onWay(false)).then(() => null);
   }
@@ -883,15 +898,19 @@ export class ZoneActs {
 
   /**
    * A drawing added again after its Zone alone was deleted: its points are in the world still, on no region. They
-   * are made anew under other ids, since a create never writes over a row. False when any is more than such a point.
+   * are made anew under other ids, since a create never writes over a row, whatever somebody has done with them since.
+   * One that is wholly as this page sent it is taken out once the drawing is in; any other is theirs, and stays. False
+   * when anything else of the drawing is there.
    */
   private loosePoints(j: Job, other: readonly SaveItem[], here: ReadonlyMap<string, Row>): boolean {
     const loose = (i: SaveItem) => {
       const row = here.get(i.element.id);
-      return i.type === 'marker' && !!row && !linkId(row.zone) && readsAs({ ...row, zone: i.element.zone, map: i.element.map }, i.element);
+      const on = row && linkId(row.zone);
+      return i.type === 'marker' && !!row && (!on || (on !== j.id && !here.has(j.id)));
     };
     if (j.from || !other.length || !other.every(loose)) return false;
-    j.loose.push(...other.map((i) => here.get(i.element.id)!));
+    const asSent = (i: SaveItem) => stands([here.get(i.element.id)!], { ...j.d, create: [], patch: [], remove: [{ ...i.element, type: 'marker', zone: null } as unknown as Row] });
+    j.loose.push(...other.filter(asSent).map((i) => here.get(i.element.id)!));
     const ids = new Map(other.map((i) => [i.element.id, crypto.randomUUID() as string]));
     const anew = <T extends { id: string }>(r: T): T => (ids.has(r.id) ? { ...r, id: ids.get(r.id)! } : r);
     j.d = { ...j.d, create: j.d.create.map(anew) };

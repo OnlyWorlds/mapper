@@ -206,6 +206,20 @@ describe('a new region is saved only when all of it is there', () => {
     await s.idle();
     expect([s.board.status, s.there(THORN), marker(s, 51), marker(s, 52)?.description, marker(s, 53)]).toEqual([null, POINTS, null, 'three pages', null]);
   });
+  // Before Add is pressed again, so the page has read it: G1 of the third outside read.
+  it.each([
+    ['text', { description: 'three pages' }], ['a name', { name: 'The old gate' }], ['another place', { x: 9 }],
+    ['another map', { map: OTHER }], ['another region', { zone: FEN }],
+  ])('added again once somebody has given a point of the first try %s: the drawing goes in whole, and that point stays as it is', async (_, theirs) => {
+    const s = await waiting();
+    s.keel.deleteDirect(W, 'zone', THORN);
+    await s.again();
+    s.keel.patchDirect(W, 'marker', id(52), theirs);
+    const was = marker(s, 52);
+    thorn(s);
+    await s.idle();
+    expect([s.board.status, s.there(THORN), marker(s, 51), marker(s, 52), marker(s, 53)]).toEqual([null, POINTS, null, was, null]);
+  });
   it('all of it deleted: it is not made again', async () => {
     const s = await waiting();
     for (const n of [51, 52, 53]) s.keel.deleteDirect(W, 'marker', id(n));
@@ -413,6 +427,50 @@ describe('the region’s own delete, and somebody else right before it', () => {
     expect([s.keel.row(W, 'zone', FEN), s.board.status]).toEqual([null, 'The Fen is deleted. Someone added a point to it meanwhile. That point is still in the world, but no region or line has it.']);
     await s.undo();
     expect([s.there()!.length, s.board.undoTop]).toEqual([4, null]);
+  });
+
+  // G2 of the third outside read: the calling back fails, and the delete lands before the page reads again.
+  it.each(['drop', 'lose', 'refused'] as const)('it landed after a calling back that failed (%s): the page’s own delete, never somebody else’s, and Undo brings the region back', async (how) => {
+    const s = setup();
+    unheard(s);
+    let called = false;
+    // Only a calling back that did not get there leaves the delete its number.
+    s.keel.fault({ on: (r) => r.m === 'PATCH' && (called = true), then: how === 'refused' ? fails(403, 'permission_denied') : how === 'drop' ? 'drop' : () => (s.keel.land(), fails(503, 'unavailable')) });
+    s.keel.fault({ on: (r) => called && r.m === 'GET', then: () => (s.keel.land(), null) });
+    s.board.zones.remove(FEN, MAP, s.ask(), []);
+    await s.idle();
+    expect([s.keel.row(W, 'zone', FEN), s.board.status]).toEqual([null, 'The Fen is deleted. Someone added a point to it meanwhile. That point is still in the world, but no region or line has it.']);
+    await s.undo();
+    expect([s.there()!.length, s.board.undoTop]).toEqual([4, null]);
+  });
+
+  it('somebody renames it between the last look and the calling back: their name stands, and so does the region', async () => {
+    const s = setup();
+    unheard(s);
+    s.keel.fault({ on: (r) => r.m === 'PATCH', then: () => (s.keel.patchDirect(W, 'zone', FEN, { name: 'Marsh' }), null) });
+    s.board.zones.remove(FEN, MAP, s.ask(), []);
+    await s.idle();
+    expect(s.board.status).toBe('Someone changed The Fen while you were deleting it, so it stays. The 4 points it had are gone from the world. Undo puts them back.');
+    s.keel.land();
+    expect(s.keel.row(W, 'zone', FEN)!.name).toBe('Marsh');
+  });
+
+  it('they delete it with their point while it is called back: that point is not said to be in the world', async () => {
+    const s = setup();
+    unheard(s);
+    s.keel.fault({ on: (r) => r.m === 'PATCH', then: () => (s.keel.deleteDirect(W, 'marker', id(40)), s.keel.deleteDirect(W, 'zone', FEN), null) });
+    s.board.zones.remove(FEN, MAP, s.ask(), []);
+    await s.idle();
+    expect([marker(s, 40), s.board.status]).toEqual([null, 'The Fen is deleted.']);
+  });
+
+  it('an answer to the calling back that moved no number stops nothing, and nothing is said to stay', async () => {
+    const s = setup();
+    unheard(s);
+    s.keel.fault({ on: (r) => r.m === 'PATCH', then: () => ({ status: 200, headers, body: JSON.stringify(s.keel.row(W, 'zone', FEN)) }) });
+    s.board.zones.remove(FEN, MAP, s.ask(), []);
+    await s.idle();
+    expect(s.board.status).toMatch(/so it may still go/);
   });
 
   it('it landed under a link made since: the element is named where there is one, and counted where there are more', async () => {
