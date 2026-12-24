@@ -56,14 +56,9 @@ export class WorldMaker {
     if (!was && pin !== null && !/^[1-9]\d{3}$/.test(pin)) return { pin: FIRST_PIN_LINE };
     const t: Try = was ?? { key: crypto.randomUUID(), pin, before: new Set(now.map((w) => w.id)) };
     const send = writeFetch({ timeoutMs: this.o.timeoutMs, fetch: this.o.fetch });
-    const keyed: typeof fetch = (input, init) => {
-      const headers = new Headers(init?.headers);
-      headers.set('Idempotency-Key', t.key);
-      return send(input, { ...init, headers });
-    };
-    const client = new OwV2Client({ apiKey: this.o.token, baseUrl: this.o.baseUrl ?? BASE_URL, fetch: keyed, client: 'mapper' });
+    const client = new OwV2Client({ apiKey: this.o.token, baseUrl: this.o.baseUrl ?? BASE_URL, fetch: send, client: 'mapper' });
     try {
-      const { id, name: n, role, public_read } = await client.createAccountWorld({ name, ...(t.pin === null ? {} : { pin: t.pin }) });
+      const { id, name: n, role, public_read } = await client.createAccountWorld({ name, ...(t.pin === null ? {} : { pin: t.pin }), idempotencyKey: t.key });
       return this.done(name, { id, name: n, role, public_read }, t.pin);
     } catch (e) {
       // Refused, but for the one that says the first is still being carried out. A first press refused made nothing.
