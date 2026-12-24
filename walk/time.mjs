@@ -927,7 +927,7 @@ export async function timeWalk({ browser, which, check: count, base, only = null
     check('the bar has one height at all of them', new Set(seen.map((s) => s.height)).size === 1, [...new Set(seen.map((s) => s.height))].join());
     const r = await room(page);
     check('and the map keeps 70% of the height', r.clear >= 0.7, JSON.stringify(r));
-    await goTo(page, 250);
+    await goTo(page, 260);
     await page.click('.go-in-known');
     await shot(page, 'phone-390');
     await ctx.close();
