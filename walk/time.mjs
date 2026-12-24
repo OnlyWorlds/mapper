@@ -47,6 +47,10 @@ const there = (table, d) => Object.keys(table).filter((k) => d === null || table
 /** A calendar of ten months of ten days, its years counted from day 0. */
 const calendar = (era) => ({ version: 1, grain: 'day', bundles: { months: { names: ['Thaw', 'Reed', 'Lamb', 'Hay', 'Sun', 'Corn', 'Wine', 'Leaf', 'Frost', 'Wolf'], lengths: Array(10).fill(10) } }, eras: [{ name: era, start: -100000, restart: false }] });
 
+/** Dates in words longer than a phone's line. */
+const LONG = { version: 1, grain: 'day', bundles: { months: { names: ['Thaw', 'The Long Remembering', 'Reed'], lengths: [10, 30, 10] } }, eras: [{ name: 'After the Falling of the Tower', start: -100000, restart: false }] };
+const longCalendar = (rows) => { rows.construct = [{ id: id(400), name: 'The Tower Count', atlas_calendar: LONG }]; };
+
 export async function timeWalk({ browser, which, check: count, base, only = null, shots = null }) {
   if (shots) mkdirSync(shots, { recursive: true });
   const check = (label, ok, detail = '') => count(`${which} ${label}`, ok, detail);
@@ -116,6 +120,11 @@ export async function timeWalk({ browser, which, check: count, base, only = null
     check('a map that opens reads no calendar where the world has no Construct', !keel.log.some((r) => /construct/.test(r.path)));
     await key(page, 'End');
     check('End is the last mark', (await date(page)) === 320);
+    const press = await page.evaluate(() => {
+      const [all, now, link] = ['.time-all', '.time-first', '.time-all'].map((s) => getComputedStyle(document.querySelector(s)));
+      return { line: all.textDecorationLine, own: link.color !== now.color, seen: all.visibility, state: getComputedStyle(document.querySelector('.time-now')).textDecorationLine };
+    });
+    check('once a date is chosen, All dates looks as a link does', press.line === 'underline' && press.own && press.seen === 'visible' && press.state === 'none', JSON.stringify(press));
     await page.click('.time-all');
     check('D3 one press brings all dates back, the keyboard on the line', (await date(page)) === null && (await pinsNow(page)) === there(PINS, null) && (await page.evaluate(() => document.activeElement?.className)) === 'time-track');
     await goBack(page);
@@ -225,6 +234,21 @@ export async function timeWalk({ browser, which, check: count, base, only = null
     const box = await s.page.locator('.time-track').boundingBox();
     const long = box.width - 24;
     check('one empty stretch longer than all the rest is drawn short, two strokes across', !!t.gap && t.gap.from === 0 && t.gap.to <= 44.5 && (await s.page.locator('.time-cut').count()) === 2 && Math.abs(t.dots.at(-1) - long) < 1, JSON.stringify(t));
+    // Where the line goes on behind it: that date stands under its dot, quiet, and gives way to the handle's.
+    const goesOn = () => s.page.evaluate(() => {
+      const [w, f] = ['.time-after', '.time-first'].map((q) => document.querySelector(q));
+      const track = document.querySelector('.time-track').getBoundingClientRect();
+      if (!w) return null;
+      const r = w.getBoundingClientRect();
+      return { text: w.textContent, seen: getComputedStyle(w).visibility === 'visible', x: r.x + r.width / 2 - track.x - 12, quiet: getComputedStyle(w).color === getComputedStyle(f).color && getComputedStyle(w).fontWeight === getComputedStyle(f).fontWeight, clear: r.x >= f.getBoundingClientRect().right + 5 };
+    });
+    const behind = await goesOn();
+    await key(s.page, 'End');
+    const still = await goesOn();
+    await key(s.page, 'Home', 'ArrowRight');
+    const under = await goesOn();
+    await key(s.page, 'Escape');
+    check('behind the stretch drawn short it says where the line goes on', behind?.text === '100' && behind.seen && behind.quiet && behind.clear && Math.abs(behind.x - t.gap.to) < 1.5 && still.seen && !under.seen, JSON.stringify([behind, still, under]));
     const scale = (long - t.gap.to) / 220;
     const true_ = t.dots.slice(1).every((x) => [100, 200, 201, 202, 210, 250, 260, 280, 320].some((d) => Math.abs(t.gap.to + (d - 100) * scale - x) < 1));
     check('everything else stays to scale', true_, JSON.stringify([scale, t.dots]));
@@ -236,6 +260,7 @@ export async function timeWalk({ browser, which, check: count, base, only = null
       await s.page.keyboard.press('ArrowRight');
     }
     check('the arrows walk through each date of one dot', walked.join() === t.marks.join(), walked.join());
+    await key(s.page, 'Escape');
     await shot(s.page, 'break-1366');
     await s.ctx.close();
   });
@@ -293,11 +318,18 @@ export async function timeWalk({ browser, which, check: count, base, only = null
     check('play begins at the first dot, from all dates', (await date(page)) === -40 && (await text(page, '.time-play')) === 'Pause');
     await until(page, () => window.__mapper.time.date === 100);
     const lit = (await time(page)).lit.sort().join();
+    const light = async (x, y, dx, dy) => Math.min(...(await drawn(page, x, y, dx, dy)).split(',').map(Number));
+    // Out of the outline's foot, over sea and shore, and inside the red region beside a border both share.
+    const band = [await light(450, 250, 0, 3), await light(1050, 250, 0, 3), await light(1050, 250, 0, -3)];
+    await shot(page, 'play-region-1366');
+    check('a region that has just begun has a light band along its edge, on either side', band.every((n) => n >= 225), band.join());
     check('what begins at a stop is lit, and nothing else', lit === [Z.west, Z.march1, Z.east].map((z) => `zone:${z}@${ISLE}`).sort().join(), lit);
     await until(page, () => window.__mapper.time.date === 250, null, 15_000);
     await sleep(120);
     const at250 = (await time(page)).lit;
     const [glow, ground] = [await drawn(page, 750, 430, -11, 0), await drawn(page, 750, 430, -24, 0)];
+    const ring = await Promise.all([[-8, 0], [8, 0], [0, 8], [0, -8]].map(([dx, dy]) => light(750, 430, dx, dy)));
+    check('a Pin that has just begun has a light ring outside its own, in a red region too', ring.every((n) => n >= 225), ring.join());
     check('a moment has its stop, lit and named', at250.join() === `pin:${id(370)}` && glow !== ground && (await page.evaluate(() => window.__mapper.labels.some((l) => l.text === 'The Fight at the Ford'))), JSON.stringify([at250, glow, ground]));
     await shot(page, 'play-1366');
     await until(page, () => !window.__mapper.time.playing, null, 25_000);
@@ -501,6 +533,18 @@ export async function timeWalk({ browser, which, check: count, base, only = null
     await page.press('.zf-from', 'Tab');
     await idle(page);
     check('D8 a word is no date; an empty field is an open side', word === 'Not saved: a date is a whole number. Write one, or leave the field empty.' && span(keel, Z.west) === ' to 300' && (await page.locator('.zf-fault:not([hidden])').count()) === 0, JSON.stringify([word, span(keel, Z.west)]));
+    keel.log.length = 0;
+    const far = [];
+    for (const [f, d] of [['from', '-2147483649'], ['until', '2147483648']]) {
+      await page.fill(`.zf-${f}`, d);
+      await page.press(`.zf-${f}`, 'Enter');
+      await idle(page);
+      far.push(await text(page, '.zf-fault:not([hidden])'), await page.inputValue(`.zf-${f}`));
+      // (Where one was written after all, Escape would close the card.)
+      if (far.at(-2)) await page.press(`.zf-${f}`, 'Escape');
+    }
+    const REACH = 'Not saved: dates go from -2147483648 to 2147483647. Write one of those, or leave the field empty.';
+    check('D8 a date past what the server holds is said at the field, and not sent', far.join('|') === `${REACH}|-2147483649|${REACH}|2147483648` && writes(keel).length === 0 && span(keel, Z.west) === ' to 300', JSON.stringify([far, writes(keel).length]));
     // Both moved past where they were: the first waits for the second, and both go as one act.
     await page.fill('.zf-from', '400');
     await page.press('.zf-from', 'Tab');
@@ -579,14 +623,16 @@ export async function timeWalk({ browser, which, check: count, base, only = null
     };
     const table = [];
     const bad = [];
-    for (const how of ['lose', 'drop', 'late', 'slow']) for (const [what, then] of Object.entries(NEXT)) {
+    for (const how of ['lose', 'drop', 'late', 'slow', 'refused']) for (const [what, then] of Object.entries(NEXT)) {
+      // Refused by the server, and the other date left while it was on its way.
+      if (how === 'refused' && what !== 'a second date typed') continue;
       const s = await isle(OWNER, LAPTOP);
       const { page, keel } = s;
       await westCard(page);
       await goTo(page, 200);
       let let_go;
       const held = new Promise((r) => (let_go = r));
-      keel.fault(how === 'slow' ? { on: patch, until: held } : { on: patch, then: how });
+      keel.fault(how === 'slow' ? { on: patch, until: held } : how === 'refused' ? { on: patch, then: { status: 422, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' }, body: '{"error":{"code":"invalid_request","message":"x"}}', until: held } } : { on: patch, then: how });
       await page.fill('.zf-from', '150');
       await page.press('.zf-from', 'Enter');
       await then(s);
@@ -607,7 +653,9 @@ export async function timeWalk({ browser, which, check: count, base, only = null
       const t = await time(page);
       const wrong = [];
       if (what === 'deleted in another tab' ? world !== null : world === null) wrong.push('the region');
-      const want = { 'a second date typed': '150 to 340', 'changed in another tab': null, 'deleted in another tab': null, 'Undo pressed': null }[what];
+      const refused = how === 'refused';
+      if (refused && (world !== '100 to ' || !/^Westmark was not saved: .* The change you made after it was not saved either\.$/.test(said ?? '') || /somewhere else/.test(said ?? ''))) wrong.push(`${world}, ${said}`);
+      const want = refused ? null : { 'a second date typed': '150 to 340', 'changed in another tab': null, 'deleted in another tab': null, 'Undo pressed': null }[what];
       if (want === undefined && (world !== '150 to ' || said)) wrong.push(`the world has ${world}, ${said}`);
       if (want && (world !== want || said)) wrong.push(`the world has ${world}, ${said}`);
       if (what === 'changed in another tab' && !/ to 700$/.test(world)) wrong.push('theirs is written over');
@@ -635,7 +683,7 @@ export async function timeWalk({ browser, which, check: count, base, only = null
       await s.ctx.close();
     }
     if (process.env.TABLE) console.log(table.join('\n'));
-    check('D8 a save of From cut, late or slow, and each thing done before it is answered: the world, the page and Undo agree', bad.length === 0 && table.length === 32, bad.join(' /// ').slice(0, 1500));
+    check('D8 a save of From cut, late, slow or refused, and each thing done before it is answered: the world, the page and Undo agree', bad.length === 0 && table.length === 33, bad.join(' /// ').slice(0, 1500));
   });
 
   // calendar. The world's own words for a date, where one calendar speaks; numbers until it comes, and where none does.
@@ -732,6 +780,10 @@ export async function timeWalk({ browser, which, check: count, base, only = null
     };
     await region('Old Reach', [[300, 560], [480, 600], [520, 430], [340, 400]]);
     check('on a map in no world the line comes with the first date', !(await time(page)).shown && (await page.locator('.zf-from').isVisible()));
+    await page.fill('.zf-until', '3000000000');
+    await page.press('.zf-until', 'Tab');
+    const far = [await text(page, '.zf-fault:not([hidden])'), (await time(page)).shown];
+    check('a date the server would refuse at Save is refused as it is typed', /^Not saved: dates go from/.test(far[0] ?? '') && !far[1], JSON.stringify(far));
     await page.fill('.zf-until', '320');
     await page.press('.zf-until', 'Tab');
     await sleep(100);
@@ -836,7 +888,6 @@ export async function timeWalk({ browser, which, check: count, base, only = null
     const bar = await page.locator('.time').boundingBox();
     check('its handle is 44 pixels tall, its presses too, and nothing lies on it', (await date(page)) !== null && h.height >= 44 && presses.every((n) => n >= 44) && zoom.y + zoom.height <= bar.y && bar.x >= 0 && bar.x + bar.width <= 390 && bar.y + bar.height <= 844, JSON.stringify([h, presses, zoom, bar]));
     await goTo(page, 210);
-    await shot(page, 'phone-390');
     await page.click('.time-play');
     await sleep(100);
     const p = await at(page, 1050, 300);
@@ -846,6 +897,43 @@ export async function timeWalk({ browser, which, check: count, base, only = null
     await page.click('.card .close');
     check('a sheet opened over it ends play, and closed it stands there again', under.join() === `true,false,zone:${Z.east}@${ISLE}` && (await page.locator('.time').isVisible()), JSON.stringify(under));
     await ctx.close();
+  });
+
+  // words. A date longer than a phone's line is never cut: its words take the bar's width, on rows decided once for the map.
+  await part('words', async () => {
+    const sees = (page) => page.evaluate(() => {
+      const bar = document.querySelector('.time').getBoundingClientRect();
+      const said = [...document.querySelectorAll('.time-words span')].filter((s) => s.textContent && getComputedStyle(s).visibility === 'visible');
+      const box = (s) => s.getBoundingClientRect();
+      const cut = said.filter((s) => s.scrollWidth > s.clientWidth + 1 || box(s).left < bar.left || box(s).right > bar.right || box(s).bottom > bar.bottom + 0.5 || box(s).top < document.querySelector('.time-track').getBoundingClientRect().bottom - 6).map((s) => s.textContent);
+      const cross = said.some((a, i) => said.slice(i + 1).some((b) => box(a).left < box(b).right && box(b).left < box(a).right && box(a).top < box(b).bottom - 1 && box(b).top < box(a).bottom - 1));
+      return { height: Math.round(bar.height * 10) / 10, now: document.querySelector('.time-now').textContent, cut, cross };
+    });
+    const { ctx, page } = await isle(READER, PHONE, dated(-40, longCalendar));
+    await until(page, () => /Tower/.test(document.querySelector('.time-first').textContent));
+    await sleep(200);
+    const seen = [await sees(page)];
+    for (const m of MARKS) {
+      await goTo(page, m);
+      seen.push(await sees(page));
+    }
+    // Between the marks too: days of two figures, in the month with the longest name.
+    const track = await page.locator('.time-track').boundingBox();
+    for (let i = 1; i < 30; i++) {
+      await page.touchscreen.tap(track.x + 12 + ((track.width - 24) * i) / 30, track.y + 20);
+      seen.push(await sees(page));
+    }
+    check('a long date is whole at every date, on a phone, and no two words cross', seen.every((s) => !s.cut.length && !s.cross) && seen.some((s) => /^\d\d The Long Remembering, -?\d+ After the Falling of the Tower$/.test(s.now)), JSON.stringify(seen.filter((s) => s.cut.length || s.cross).slice(0, 3)));
+    check('the bar has one height at all of them', new Set(seen.map((s) => s.height)).size === 1, [...new Set(seen.map((s) => s.height))].join());
+    const r = await room(page);
+    check('and the map keeps 70% of the height', r.clear >= 0.7, JSON.stringify(r));
+    await goTo(page, 250);
+    await page.click('.go-in-known');
+    await shot(page, 'phone-390');
+    await ctx.close();
+    const short = await isle(READER, PHONE);
+    check('a map with short dates keeps the bar it had', (await sees(short.page)).height < 71 && !(await short.page.locator('.time.tall').count()), JSON.stringify(await sees(short.page)));
+    await short.ctx.close();
   });
 
   // shots: the pictures for the eye.
