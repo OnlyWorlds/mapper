@@ -3,7 +3,8 @@
 // WebKit (Playwright's Windows build): it refuses its own stylesheets under style-src 'self' (a <select>'s
 // inner style, and the one Playwright adds for a screenshot; Chromium and Firefox none), and it words a request
 // cut short (a read in flight when the page moves on) as one refused "due to access control checks". Every
-// answer the walks' fake keel gives carries its CORS headers, so on keel's address that line is the cut. It
+// answer the walks' fake keel gives carries its CORS headers, a picture's too, so on keel's address and the
+// media host's that line is the cut. It
 // hands that line as a page error too, split at its first colon ("Fetch API cannot load https" and the rest).
 // A host the fake does not serve, and a script's own throw, still read red.
 //
@@ -12,7 +13,7 @@
 // server), and that such a picture is really drawn is a check of its own in the walks (picture-b.mjs, `list`).
 
 const STYLE = /^Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline'/;
-const CUT = /\/www\.onlyworlds\.com\/api\/.* due to access control checks/;
+const CUT = /\/(www\.onlyworlds\.com\/api|media\.onlyworlds\.com)\/.* due to access control checks/;
 const CUT_BLOB = /^Cannot load blob:(https:\/\/maps\.onlyworlds\.com|http:\/\/(127\.0\.0\.1|localhost):\d+)\/[0-9a-f-]{36} due to access control checks/;
 
 /** A console line that is the engine's own. */
