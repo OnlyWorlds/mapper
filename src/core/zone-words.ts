@@ -68,6 +68,13 @@ export function unsavedDrawingWords(d: { shape: Shape; what: 'drawing' | 'outlin
     : `Your changes to the outline are not saved: they go when you ${act}.`;
 }
 
+/** Leaving the world with one that was sent, refused, and is kept for its map: it was let go of, so it goes by its name. */
+export function keptGoesWords(d: { shape: Shape; what: 'drawing' | 'outline'; name?: string }, act: 'leave' | 'sign out' = 'leave'): string {
+  return d.what === 'drawing'
+    ? `The ${nounOf(d.shape)} you drew${d.name ? `, ${d.name},` : ''} is not saved: it goes when you ${act}.`
+    : `Your changes to the outline${d.name ? ` of ${d.name}` : ''} are not saved: they go when you ${act}.`;
+}
+
 // ---- deleting
 
 /** The read the question rests on did not come. */
@@ -115,10 +122,27 @@ export function couldNotWords(deletes: boolean, shape: Shape): string {
 /** What an act was doing when it was stopped. */
 export type Doing = 'saved' | 'undone' | 'done again' | 'deleted';
 
-/** A region changed by someone while a change to it was half written. `finish`: the press that does the rest. */
-export function halfWayWords(name: string, part: string | null, doing: Doing = 'saved', finish: 'Undo' | 'Redo' | null = null): string {
+/** Its points went and it stays: how they come back. */
+const putsBack = (back: 'Undo' | 'Redo' | null): string => (back ? ` ${back} puts them back.` : '');
+
+/** A region changed by someone while a change to it was half written. `finish`: the press that does the rest; `back`: the one that puts its points back. */
+export function halfWayWords(name: string, part: string | null, doing: Doing = 'saved', finish: 'Undo' | 'Redo' | null = null, back: 'Undo' | 'Redo' | null = null): string {
   const what = doing === 'deleted' ? 'it was being deleted' : `your change was being ${doing}`;
-  return `Someone changed ${name} while ${what}, so the rest was not sent. It is shown as it is now.${part ? ` ${part}` : ''}${finish ? ` Press ${finish} to finish.` : ''}`;
+  return `Someone changed ${name} while ${what}, so the rest was not sent. It is shown as it is now.${part ? ` ${part}` : ''}${finish ? ` Press ${finish} to finish.` : ''}${putsBack(back)}`;
+}
+
+/** Its delete was sent and never answered, somebody has changed it since, and the delete can no longer land. */
+export function keptBackWords(name: string, part: string | null, back: 'Undo' | 'Redo' | null): string {
+  return `Someone changed ${name} while it was being deleted, so it stays. It is shown as it is now.${part ? ` ${part}` : ''}${putsBack(back)}`;
+}
+
+/** Its delete landed after somebody had put points on it, or linked to it: what became of those. */
+export function deletedUnderWords(name: string, points: number, links: number): string {
+  return [
+    `${name} is deleted.`,
+    ...(points ? [points === 1 ? 'A point was added to it meanwhile: it is in the world still, on no region or line.' : `${points} points were added to it meanwhile: they are in the world still, on no region or line.`] : []),
+    ...(links ? [links === 1 ? '1 element linked to it meanwhile: that link is gone.' : `${links} elements linked to it meanwhile: those links are gone.`] : []),
+  ].join(' ');
 }
 
 /** Its delete was sent and never answered, and somebody has changed it since: it may still go. */
@@ -126,9 +150,9 @@ export function mayStillGoWords(name: string, part: string | null): string {
   return `Someone changed ${name} while it was being deleted. The last delete was sent and not answered, so it may still go: open the map again to see.${part ? ` ${part}` : ''}`;
 }
 
-/** Taking it back would take a region from under others' links to it. */
-export function zoneLinkedWords(name: string, links: number, doing: 'undone' | 'done again'): string {
-  return `${name} was not ${doing}: ${links === 1 ? '1 element links' : `${plural(links, 'element')} link`} to it now. Delete on its card says what goes with it.`;
+/** Taking it away would take a region from under others' links to it. `more`: than the question before the delete counted. */
+export function zoneLinkedWords(name: string, links: number, doing: 'undone' | 'done again' | 'deleted', more = false): string {
+  return `${name} was not ${doing}: ${plural(links, more ? 'more element' : 'element')} ${links === 1 ? 'links' : 'link'} to it now. Delete on its card says what goes with it.`;
 }
 
 /** A deleted region put back: what did not come with it. Null when it came back as it was. */

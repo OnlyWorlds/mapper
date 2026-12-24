@@ -42,7 +42,8 @@ function setup() {
   const store = new WorldStore();
   for (const t of ['map', 'character', 'phenomenon', 'zone', 'marker', 'pin']) store.put(t, keel.rows(W, t));
   const world = { store, pinCounts: new Map([[MAP, 1]]), elements: new Map<string, unknown>(), lists: new Map<string, Row[]>([['zone', keel.rows(W, 'zone')]]), meta: { counts: { types: { pin: 1, zone: 1, marker: 4 } as Record<string, unknown> } } };
-  const board = new Board(new WriteClient({ key: OWNER, pin: null, queue: new ReadQueue(), baseUrl: 'https://www.onlyworlds.com/api/v2', fetch, timeoutMs: 2000 }), world);
+  const queue = new ReadQueue();
+  const board = new Board(new WriteClient({ key: OWNER, pin: null, queue, baseUrl: 'https://www.onlyworlds.com/api/v2', fetch, timeoutMs: 2000 }), world);
   board.open();
   const idle = () => board.idle();
   const here = (zone = FEN): Outline => readOutline(store.get(zone)!, store.onMap('marker', MAP), MAP);
@@ -71,7 +72,7 @@ function setup() {
     board.retry();
     await idle();
   };
-  return { keel, net, store, board, idle, here, there, ask, put, point, links, undo, redo, sent, cutOff, again };
+  return { keel, net, queue, store, board, idle, here, there, ask, put, point, links, undo, redo, sent, cutOff, again };
 }
 type S = ReturnType<typeof setup>;
 
@@ -189,9 +190,21 @@ describe('a new region is saved only when all of it is there', () => {
       thorn(s);
       await s.idle();
       expect([s.board.status, s.there(THORN)], String(alone)).toEqual([null, POINTS]);
+      // The points of the first try, on no region since its Zone went, went with it.
+      expect(s.keel.rows(W, 'marker'), String(alone)).toHaveLength(7);
       await s.undo();
       expect([s.board.status, s.keel.row(W, 'zone', THORN)]).toEqual([null, null]);
     }
+  });
+  it('added again after its Zone alone was deleted: a point of the first try that somebody has used since is theirs', async () => {
+    const s = await waiting();
+    s.keel.deleteDirect(W, 'zone', THORN);
+    await s.again();
+    let n = 0;
+    s.keel.fault({ on: (r) => isBulk(r) && ++n === 2, then: () => (s.keel.patchDirect(W, 'marker', id(52), { description: 'three pages' }), null) });
+    thorn(s);
+    await s.idle();
+    expect([s.board.status, s.there(THORN), marker(s, 51), marker(s, 52)?.description, marker(s, 53)]).toEqual([null, POINTS, null, 'three pages', null]);
   });
   it('all of it deleted: it is not made again', async () => {
     const s = await waiting();
@@ -312,7 +325,7 @@ describe('what a delete takes with it', () => {
     s.put('location', { id: id(61), name: 'Mill', zone: FEN });
     s.board.zones.remove(FEN, MAP, s.ask(), links.map((l) => l.id));
     await s.idle();
-    expect([s.board.status, s.there()!.length]).toEqual([elsewhereWords('The Fen', 'deleted'), 4]);
+    expect([s.board.status, s.there()!.length]).toEqual(['The Fen was not deleted: 1 more element links to it now. Delete on its card says what goes with it.', 4]);
     s.board.zones.remove(FEN, MAP, s.ask(), (await s.links()).map((l) => l.id));
     await s.idle();
     expect(s.keel.row(W, 'zone', FEN)).toBeNull();
@@ -327,6 +340,138 @@ describe('what a delete takes with it', () => {
     await s.undo();
     expect(s.board.status).toBe('The Fen is back, as yours now.');
   });
+});
+
+describe('the region’s own delete, and somebody else right before it', () => {
+  const zoneDelete = (r: { m: string; path: string }) => r.m === 'DELETE' && r.path.startsWith('/zone');
+  const zoneDeletes = (s: S) => s.sent().filter((x) => x === 'DELETE zone').length;
+  const look = (r: { m: string; path: string }) => r.path.includes('backlinks');
+  const slowDown = { status: 429, headers: { ...headers, 'RateLimit-Reset': '1', 'Retry-After': '1' }, body: JSON.stringify({ error: { code: 'rate_limited', message: 'x' } }) };
+
+  it('waits out the server’s budget before a second look, never after it', async () => {
+    const s = setup();
+    s.keel.fault({ on: zoneDelete, then: () => (s.point(), slowDown) });
+    s.board.zones.remove(FEN, MAP, s.ask(), []);
+    await s.idle();
+    expect([!!s.keel.row(W, 'zone', FEN), marker(s, 40)!.zone, zoneDeletes(s)]).toEqual([true, FEN, 1]);
+    expect(s.board.status).toMatch(/^Someone changed The Fen while it was being deleted/);
+    // With nobody about, it goes after the wait.
+    const t = setup();
+    t.keel.fault({ on: zoneDelete, then: slowDown });
+    t.board.zones.remove(FEN, MAP, t.ask(), []);
+    await t.idle();
+    expect([t.keel.row(W, 'zone', FEN), t.board.status, zoneDeletes(t)]).toEqual([null, null, 2]);
+  });
+
+  it('is not held behind the page’s own reads after its look', async () => {
+    const s = setup();
+    let read: Promise<boolean> | null = null;
+    // A read of the page queued while the look is on its way: it may wait out the budget, so it takes its turn after the delete.
+    let n = 0;
+    s.keel.fault({ on: (r) => look(r) && ++n === 2, then: () => ((read = s.queue.run(async () => !s.keel.row(W, 'zone', FEN))), null) });
+    s.board.zones.remove(FEN, MAP, s.ask(), []);
+    await s.idle();
+    expect(await read).toBe(true);
+  });
+
+  /** The last delete goes unheard, and lands when it is told to; their point is on the region before it is looked at again. */
+  const unheard = (s: S) => {
+    s.keel.fault({ on: zoneDelete, then: 'late' });
+    s.keel.fault({ on: (r) => look(r) && zoneDeletes(s) === 1, then: () => (s.point(), null) });
+  };
+
+  it('out and unheard with their point on it since, it can land no more: the region stays, and Undo is not undone by it', async () => {
+    const s = setup();
+    unheard(s);
+    s.board.zones.remove(FEN, MAP, s.ask(), []);
+    await s.idle();
+    expect(s.board.status).toBe('Someone changed The Fen while it was being deleted, so it stays. It is shown as it is now. In the world from your change: 4 of 4 removed points. Undo puts them back.');
+    expect(s.keel.row(W, 'zone', FEN)!.name).toBe('The Fen');
+    await s.undo();
+    s.keel.land();
+    expect([!!s.keel.row(W, 'zone', FEN), s.there()!.length, marker(s, 40)!.zone, s.board.status]).toEqual([true, 5, FEN, null]);
+  });
+
+  it('it landed all the same: that is said, what of theirs it left is said, and Undo brings the region back', async () => {
+    const s = setup();
+    unheard(s);
+    s.keel.fault({ on: (r) => r.m === 'PATCH', then: () => (s.keel.land(), null) });
+    s.board.zones.remove(FEN, MAP, s.ask(), []);
+    await s.idle();
+    expect([s.keel.row(W, 'zone', FEN), s.board.status]).toEqual([null, 'The Fen is deleted. A point was added to it meanwhile: it is in the world still, on no region or line.']);
+    await s.undo();
+    expect([s.there()!.length, s.board.undoTop]).toEqual([4, null]);
+  });
+
+  it('where even that goes unheard, it may still go, and the page says so', async () => {
+    const s = setup();
+    unheard(s);
+    s.keel.fault({ on: (r) => r.m === 'PATCH', then: 'drop' });
+    s.board.zones.remove(FEN, MAP, s.ask(), []);
+    await s.idle();
+    expect(s.board.status).toMatch(/^Someone changed The Fen while it was being deleted\. The last delete was sent and not answered, so it may still go/);
+  });
+
+  it('never sent, it is not said to have been: only the look before it was lost', async () => {
+    const s = setup();
+    let n = 0;
+    s.keel.fault({ on: (r) => look(r) && ++n === 2, then: () => ((s.net.off = true), fails(503, 'unavailable')) });
+    s.board.zones.remove(FEN, MAP, s.ask(), []);
+    await s.idle();
+    expect(s.board.statusRetry).toBe(true);
+    s.point();
+    await s.again();
+    // Nothing is out, so there is nothing to call back, and the words say that the rest was not sent.
+    expect([s.sent().filter((x) => x.endsWith(' zone')), !!s.keel.row(W, 'zone', FEN)]).toEqual([[], true]);
+    expect(s.board.status).toBe('Someone changed The Fen while it was being deleted, so the rest was not sent. It is shown as it is now. In the world from your change: 4 of 4 removed points.');
+  });
+
+  it('an element linked since the question stops it, and is not called a change to the region: the person may have placed it', async () => {
+    const s = setup();
+    const asked = s.ask();
+    s.board.place(MAP, { id: FEN, type: 'zone', name: 'The Fen' }, 200, 200);
+    await s.idle();
+    s.board.zones.remove(FEN, MAP, asked, []);
+    await s.idle();
+    expect([s.there()!.length, s.board.status]).toEqual([4, 'The Fen was not deleted: 1 element links to it now. Delete on its card says what goes with it.']);
+    s.board.zones.remove(FEN, MAP, asked, ['another']);
+    await s.idle();
+    expect(s.board.status).toBe('The Fen was not deleted: 1 more element links to it now. Delete on its card says what goes with it.');
+  });
+
+  // Whichever of the points goes as the link is made, the last included: asked right before the region's own delete.
+  it.each([1, 2, 3, 4])('a link made as point %i goes keeps the region, with no point left on it, and the words say how they come back', async (nth) => {
+    const s = setup();
+    let n = 0;
+    s.keel.fault({ on: (r) => r.m === 'DELETE' && ++n === nth, then: () => (s.put('location', { id: id(60), name: 'Inn', zone: FEN }), null) });
+    s.board.zones.remove(FEN, MAP, s.ask(), []);
+    await s.idle();
+    expect([s.keel.row(W, 'location', id(60))!.zone, s.there(), zoneDeletes(s)]).toEqual([FEN, [], 0]);
+    expect(s.board.status).toBe('Someone changed The Fen while it was being deleted, so the rest was not sent. It is shown as it is now. In the world from your change: 4 of 4 removed points. Undo puts them back.');
+    await s.undo();
+    expect([s.there()!.length, s.board.status]).toEqual([4, null]);
+  });
+
+  it('so it is for the undo of a drawing, and there it is Redo that puts them back', async () => {
+    const s = setup();
+    thorn(s);
+    await s.idle();
+    s.keel.fault({ on: (r) => r.m === 'DELETE', then: () => (s.put('location', { id: id(60), name: 'Inn', zone: THORN }), null) });
+    await s.undo();
+    expect([s.there(THORN), s.board.status]).toEqual([[], 'Someone changed Thorn while your change was being undone, so the rest was not sent. It is shown as it is now. Taken back of your change: 3 of 3 new points. Redo puts them back.']);
+    await s.redo();
+    expect(s.there(THORN)).toEqual(POINTS);
+  });
+});
+
+it('what somebody wrote, while an outline waited, on a point it was still to take out stays, and stops it', async () => {
+  const s = setup();
+  s.keel.fault({ on: (r) => r.m === 'POST', then: fails(500, 'internal') });
+  s.board.zones.outline(s.here(), removePoint(insertPoint(s.here(), { x: 200, y: 100 }, FRAME, () => id(90)).outline, id(22)));
+  await s.idle();
+  s.keel.patchDirect(W, 'marker', id(22), { name: 'The old gate', description: 'three pages' });
+  await s.again();
+  expect([marker(s, 22)!.description, s.there()!.length, marker(s, 90), s.board.status]).toEqual(['three pages', 4, null, elsewhereWords('The Fen')]);
 });
 
 describe('an undo can always be finished or passed', () => {
@@ -647,9 +792,10 @@ describe('each call of each act cut, and something happening before the next ste
       if (board.unconfirmed) wrong.push('it still waits');
       if (lack && said) wrong.push(`nothing said, and the world has: ${lack}`);
       if (event === 'nothing' && (lack || !said)) wrong.push(`with nobody about: ${lack || status}`);
-      // Not to be guarded from here: the Zone's own delete, out and unheard, lands after their point is on it. The
-      // server ties a delete to the Zone's seq, which a new point does not move. It is said that it may still go.
-      const open = how === 'late' && event === 'their point added' && i === calls.lastIndexOf('DELETE') && !keel.row(W, 'zone', zone) && /may still go/.test(status ?? '');
+      // Not to be guarded from here: the Zone's own delete, out and unheard, lands after their point is on it and
+      // before the write that would call it back. The server ties a delete to the Zone's seq, which a new point does
+      // not move. What became of their point is said.
+      const open = how === 'late' && event === 'their point added' && i === calls.lastIndexOf('DELETE') && !keel.row(W, 'zone', zone) && /is deleted\. A point was added to it meanwhile/.test(status ?? '');
       if (open) unguarded++;
       const cost = open ? '' : hurt(s, event, ben);
       if (cost) wrong.push(cost);

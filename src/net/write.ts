@@ -8,10 +8,11 @@
 // those exact bytes (keel compares a replay's raw bytes). Requests go through the page's queue, one
 // at a time with the reads. Errors come back whole (a 412's `current`, a 202's `proposal`); an
 // answer that never came (the time limit, the network) is a `LostAnswer`: the write may have landed.
+// One delete never waits out a 429 as it stands: the one that must follow a look (see `deleteLooked`).
 // A picture's upload goes to the media host, not through the queue, with a time limit of its own: it may
 // take minutes on a slow line, and the page's reads go on meanwhile. A batch of rows has a longer limit too:
 // the server may hold it for minutes behind another write to the world.
-import { OwNetworkError, OwV2Client, type OwBacklinkRow, type OwBulkItem, type OwBulkResponse, type OwElement, type OwMe, type OwMediaTicket } from '@onlyworlds/sdk';
+import { OwApiError, OwNetworkError, OwV2Client, type OwBacklinkRow, type OwBulkItem, type OwBulkResponse, type OwElement, type OwMe, type OwMediaTicket } from '@onlyworlds/sdk';
 import { BASE_URL, ReadQueue, TimeLimitError, TIME_LIMIT_MS } from './api';
 import type { Row } from '../core/types';
 
@@ -94,8 +95,34 @@ function isBatch(input: RequestInfo | URL): boolean {
   return /\/bulk\/?(\?|$)/.test(input instanceof Request ? input.url : String(input));
 }
 
-/** The write fetch: the time limit and the budget's 429 wait, no page signal, a key's first body kept. */
-export function writeFetch(o: Pick<WriteOptions, 'timeoutMs' | 'batchTimeoutMs' | 'onWait' | 'fetch'>): typeof fetch & { calls: number } {
+/** How often the budget's 429 is waited out for one request. */
+const WAITS = 3;
+
+/** The seconds the server asks for before the next request. */
+function askedWait(headers: Headers): number {
+  const reset = Number(headers.get('RateLimit-Reset') ?? headers.get('Retry-After') ?? '10');
+  return Math.min(70, Math.max(1, Number.isFinite(reset) ? Math.ceil(reset) : 10));
+}
+
+async function waitOut(seconds: number, onWait: WriteOptions['onWait']): Promise<void> {
+  for (let left = seconds; left > 0; left--) {
+    onWait?.(left);
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  onWait?.(0);
+}
+
+type WriteFetch = typeof fetch & {
+  calls: number;
+  /** With `handBack`: the seconds the last answer asked to wait, null when it asked for none. */
+  asked: number | null;
+};
+
+/**
+ * The write fetch: the time limit and the budget's 429 wait, no page signal, a key's first body kept. `handBack`: that
+ * 429 is given to the caller, and nothing is waited out here.
+ */
+export function writeFetch(o: Pick<WriteOptions, 'timeoutMs' | 'batchTimeoutMs' | 'onWait' | 'fetch'>, handBack = false): WriteFetch {
   const base = o.fetch ?? globalThis.fetch.bind(globalThis);
   const firstBody = new Map<string, BodyInit | null | undefined>();
   const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -122,18 +149,14 @@ export function writeFetch(o: Pick<WriteOptions, 'timeoutMs' | 'batchTimeoutMs' 
       } finally {
         clearTimeout(timer);
       }
-      if (res.status !== 429 || attempt >= 3 || isLongWait(got)) return res;
-      const reset = Number(res.headers.get('RateLimit-Reset') ?? res.headers.get('Retry-After') ?? '10');
-      let left = Math.min(70, Math.max(1, Number.isFinite(reset) ? Math.ceil(reset) : 10));
-      while (left > 0) {
-        o.onWait?.(left);
-        await new Promise((r) => setTimeout(r, 1000));
-        left--;
-      }
-      o.onWait?.(0);
+      const wait = res.status === 429 && !isLongWait(got) ? askedWait(res.headers) : null;
+      f.asked = wait;
+      if (wait === null || attempt >= WAITS || handBack) return res;
+      await waitOut(wait, o.onWait);
     }
-  }) as typeof fetch & { calls: number };
+  }) as WriteFetch;
   f.calls = 0;
+  f.asked = null;
   return f;
 }
 
@@ -153,12 +176,26 @@ function rowsOf<T>(p: { data: T[] }): T[] {
   return p.data;
 }
 
+/** Every page of what links to an element. */
+async function linksTo(page: (o: { limit: number; cursor?: string }) => ReturnType<OwV2Client['backlinks']>): Promise<OwBacklinkRow[]> {
+  const rows: OwBacklinkRow[] = [];
+  let cursor: string | undefined;
+  do {
+    const p = await page({ limit: 1000, ...(cursor ? { cursor } : {}) });
+    rows.push(...rowsOf(p));
+    cursor = p.has_more && p.next_cursor ? p.next_cursor : undefined;
+  } while (cursor);
+  return rows;
+}
+
 export class WriteClient {
   /** The client on the key; null until a signed-in board's key is made, and after the key ends. */
   #client: OwV2Client | null = null;
   readonly #o: WriteOptions;
-  readonly #fetch: typeof fetch & { calls: number };
-  readonly #uploads: typeof fetch & { calls: number };
+  readonly #fetch: WriteFetch;
+  readonly #uploads: WriteFetch;
+  /** For the delete that follows a look: a 429 comes back at once. */
+  readonly #atOnce: WriteFetch;
   #pin: string | null;
   /** The key now, and its id when a sign-in made it. */
   #key: string | null;
@@ -170,12 +207,13 @@ export class WriteClient {
     this.#pin = o.pin;
     this.#fetch = writeFetch(o);
     this.#uploads = writeFetch({ fetch: o.fetch, timeoutMs: o.uploadTimeoutMs ?? UPLOAD_LIMIT_MS });
+    this.#atOnce = writeFetch(o, true);
     this.#key = typeof o.key === 'string' ? o.key : null;
     if (this.#key) this.#client = this.make();
   }
 
-  private make(): OwV2Client {
-    return new OwV2Client({ apiKey: this.#key!, apiPin: this.#pin ?? undefined, baseUrl: this.#o.baseUrl ?? BASE_URL, fetch: this.#fetch, client: 'mapper', pageSize: 1000 });
+  private make(fetch = this.#fetch): OwV2Client {
+    return new OwV2Client({ apiKey: this.#key!, apiPin: this.#pin ?? undefined, baseUrl: this.#o.baseUrl ?? BASE_URL, fetch, client: 'mapper', pageSize: 1000 });
   }
 
   /** A key to write on is held (a pasted one, or one a sign-in made): nothing to make first. */
@@ -224,7 +262,7 @@ export class WriteClient {
 
   /** Requests sent, 429 waits included. */
   get calls(): number {
-    return this.#fetch.calls + this.#uploads.calls;
+    return this.#fetch.calls + this.#uploads.calls + this.#atOnce.calls;
   }
 
   get hasPin(): boolean {
@@ -285,6 +323,32 @@ export class WriteClient {
     return this.run((c) => c.delete(type, id, { ifMatch }));
   }
 
+  /**
+   * A delete that goes only right after a look at everything that links to the element: `may` is given those heads,
+   * and throws to stop it. The two take one turn of the queue, and a 429 of the budget is waited out before another
+   * look, never between the look and the delete: that wait can be a minute.
+   */
+  async deleteLooked(type: string, id: string, ifMatch: number, may: (links: OwBacklinkRow[]) => void): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      this.#atOnce.asked = null;
+      try {
+        return await this.run(async (c) => {
+          may(await linksTo((o) => c.backlinks(type, id, o)).catch((e) => {
+            // It is gone already: nothing links to it, and its delete changes nothing.
+            if (e instanceof OwApiError && (e.status === 404 || e.status === 410)) return [];
+            throw e;
+          }));
+          if (this.#ended) throw new KeyEnded();
+          await this.make(this.#atOnce).delete(type, id, { ifMatch });
+        });
+      } catch (e) {
+        const wait = this.#atOnce.asked;
+        if (wait === null || attempt >= WAITS) throw e;
+        await waitOut(wait, this.#o.onWait);
+      }
+    }
+  }
+
   /** A list's atomic add or remove on keel (`POST /{type}/{id}/links/{field}`), tied to a seq like a patch. */
   editLinks(type: string, id: string, field: string, edit: { add?: string[]; remove?: string[] }, ifMatch: number): Promise<Row> {
     return this.run((c) => c.editLinks(type, id, field, edit, { ifMatch })) as unknown as Promise<Row>;
@@ -315,14 +379,7 @@ export class WriteClient {
 
   /** The head of every element that links to this one, of one type or of any. */
   async backlinks(type: string, id: string, sourceType?: string): Promise<OwBacklinkRow[]> {
-    const rows: OwBacklinkRow[] = [];
-    let cursor: string | undefined;
-    do {
-      const p = await this.run((c) => c.backlinks(type, id, { limit: 1000, ...(sourceType ? { sourceType } : {}), ...(cursor ? { cursor } : {}) }));
-      rows.push(...rowsOf(p));
-      cursor = p.has_more && p.next_cursor ? p.next_cursor : undefined;
-    } while (cursor);
-    return rows;
+    return linksTo((o) => this.run((c) => c.backlinks(type, id, { ...o, ...(sourceType ? { sourceType } : {}) })));
   }
 
   /**

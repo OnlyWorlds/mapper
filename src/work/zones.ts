@@ -21,7 +21,9 @@
 //     answer for a row deleted since;
 //   - an act that waited reads its outline again before it puts another point in;
 //   - a Zone goes only when no point and no link is left on it but those the act was to take: asked again
-//     right before its own delete;
+//     right before its own delete, with no wait between the two;
+//   - that delete, sent and unheard with something of theirs on the Zone since, is taken back by a write to the
+//     Zone: it moves the seq the delete is tied to;
 //   - what was made in batches is held row by row against a last read before it counts as saved.
 import { OwApiError, OwPreconditionFailedError } from '@onlyworlds/sdk';
 import { elsewhereWords, NO_NAME, refusalWords, type NotDone, type UndoEntry } from '../core/board';
@@ -33,7 +35,7 @@ import { readsAs } from '../core/put-back';
 import { linkId, str, withoutUnknown } from '../core/rows';
 import { seqOf } from '../core/store';
 import type { Row } from '../core/types';
-import { couldNotWords, halfWayWords, lostWords, mayStillGoWords, NO_ZONE_NAME, partlyWords, PROGRESS_FROM, savedUnreadWords, savingWords, zoneBackAlreadyWords, zoneBackWords, zoneChangedSinceWords, zoneGoneWords, zoneLinkedWords, zoneMapGoneWords, zoneOnNoMapWords, type Doing, type ZoneWhat } from '../core/zone-words';
+import { couldNotWords, deletedUnderWords, halfWayWords, keptBackWords, lostWords, mayStillGoWords, NO_ZONE_NAME, partlyWords, PROGRESS_FROM, savedUnreadWords, savingWords, zoneBackAlreadyWords, zoneBackWords, zoneChangedSinceWords, zoneGoneWords, zoneLinkedWords, zoneMapGoneWords, zoneOnNoMapWords, type Doing, type ZoneWhat } from '../core/zone-words';
 import { KeyEnded, LostAnswer, type WriteClient } from '../net/write';
 import { goneSeq, isGateway, type Act, type BoardWorld, type OpenDrawing } from './board';
 
@@ -120,12 +122,22 @@ interface Job {
   onEnd?: (end: ZoneEnd, whole: boolean) => void;
   /** It met somebody else's change, or a row it can never be done on. */
   met: boolean;
+  /** The Zone's delete was out and unheard, and can land no more. */
+  heldBack: boolean;
+  /** The Zone's delete landed with this of theirs on it. */
+  under: Held | null;
+  /** Points of a first try, on no region since its Zone went: this act made them anew, and takes them out once it is in. */
+  loose: Row[];
 }
 
 /** Someone else's change met half way. */
 class Moved extends Error {}
 /** Theirs stands on the Zone that was to go: the rest could not be done at another press either. */
-class Held extends Moved {}
+class Held extends Moved {
+  constructor(readonly points: number, readonly links: number) {
+    super();
+  }
+}
 /** Stopped for good, with its words: taking it back or doing it again would be refused too. */
 class Stop extends Error {}
 /** An answer that is not the server's own: what became of the batch is not known. */
@@ -278,7 +290,7 @@ export class ZoneActs {
     const makes = !o.d.patch.length && !o.d.remove.length;
     const j: Job = {
       ...o, sends, done: [], before: o.before ?? null, checked: false, stale: false, deletes: o.d.remove.some((r) => r.type === 'marker') && makesNothing(o.d), seqs: new Map(), keys: new Map(), doubt: false, tries: 0,
-      unheard: new Set(), waited: false, stops: 0, rows: null, tombs: new Map(), links: o.links ?? null, cut: 0, met: false,
+      unheard: new Set(), waited: false, stops: 0, rows: null, tombs: new Map(), links: o.links ?? null, cut: 0, met: false, heldBack: false, under: null, loose: [],
       batches: makes ? batchesOf(o.d.create.map(({ type, ...element }) => ({ type: type as string, element: element as SaveItem['element'] }))) : null, batch: 0,
       entry: o.entry ?? { act: 'zone', pin: o.id, name: o.name || NO_NAME, zone: { what: o.what, map: o.map, shape: o.shape, d: o.d } },
       to: o.to ?? 'undo', from: o.from ?? null, opening: host.opening(), draft: { zone: o.id, map: o.map, d: o.d }, act: null as unknown as Act,
@@ -351,7 +363,23 @@ export class ZoneActs {
     this.halves.delete(j.id);
     if (here && !j.stale) this.put(j.to, j.entry);
     if (here && j.from === 'undo' && j.d.create.some((r) => r.id === j.id)) this.sayBack(j);
+    if (j.under) this.host.say(deletedUnderWords(j.name, j.under.points, j.under.links));
     this.close(j, 'landed');
+    await this.takeLoose(j);
+  }
+
+  /** The points a first try left on no region, as this page wrote them, go; one that somebody has changed since stays. */
+  private async takeLoose(j: Job): Promise<void> {
+    try {
+      for (const r of j.loose) {
+        await this.host.client.delete('marker', r.id, seqOf(r)!).catch((e) => {
+          if (!(e instanceof OwPreconditionFailedError)) throw e;
+        });
+        this.host.world.store.remove(r.id);
+      }
+    } catch {
+      /* they stay where they were: in the world, on no region */
+    }
   }
 
   /** A deleted region put back by Undo: what did not come with it is said. */
@@ -380,12 +408,16 @@ export class ZoneActs {
       j.stale = gone || e instanceof Held || (now !== 'unread' && !stands(now, restOf(j.d, j.done)));
       const mapGone = !gone && now !== 'unread' && (await this.mapGone(j, now));
       const finish = j.from && !j.stale ? (j.from === 'undo' ? 'Undo' : 'Redo') : null;
+      // Its points went and it stays: with no more than a link on it, nothing of it is drawn.
+      const bare = e instanceof Held && (j.heldBack || !e.points) && j.done.length && j.opening === host.opening();
+      const back = bare ? (j.to === 'undo' ? 'Undo' : 'Redo') : null;
       host.say(
         gone ? (j.deletes ? partlyWords(zoneGoneWords(j.name), part()) : zoneGoneWords(j.name))
           : mapGone ? partlyWords(zoneMapGoneWords(j.name, j.notDone), part())
             // Its delete is out and unheard: nothing can call it back, and it takes no notice of a point put there since.
             : mayGo ? mayStillGoWords(j.name, part())
-            : j.done.length ? halfWayWords(j.name, part(), this.doing(j), finish) : elsewhereWords(j.name, j.notDone),
+            : j.heldBack ? keptBackWords(j.name, part(), back)
+            : j.done.length ? halfWayWords(j.name, part(), this.doing(j), finish, back) : elsewhereWords(j.name, j.notDone),
       );
       return this.close(j, 'not');
     }
@@ -476,9 +508,9 @@ export class ZoneActs {
    * Before a Zone goes: what would be left pointing at nothing, by somebody else's hand since. Its links that
    * are to go are counted, for Undo to say.
    */
-  private async leftBehind(j: Job): Promise<{ points: number; links: number }> {
+  private leftBehind(j: Job, linking: readonly { id: string; type: string }[]): { points: number; links: number } {
     const goes = new Set(j.d.remove.map((r) => r.id));
-    const all = (await this.linking(j.id)).filter((r) => !goes.has(r.id));
+    const all = linking.filter((r) => !goes.has(r.id));
     const links = all.filter((r) => r.type !== 'marker');
     j.entry = { ...j.entry, zone: { ...j.entry.zone!, links: links.length } };
     return { points: all.length - links.length, links: j.links ? links.filter((r) => !j.links!.has(r.id)).length : 0 };
@@ -573,9 +605,10 @@ export class ZoneActs {
     }
     if (!stands(rows, j.d)) return changed();
     if (j.d.remove.some((r) => r.id === j.id)) {
-      const { points, links } = await this.leftBehind(j);
-      if (points || (links && !j.from)) return changed();
-      if (links) return no(zoneLinkedWords(j.name, links, j.from === 'undo' ? 'undone' : 'done again'));
+      const { points, links } = this.leftBehind(j, await this.linking(j.id));
+      if (points) return changed();
+      // A link is no change to the region, and may be this person's own.
+      if (links) return no(zoneLinkedWords(j.name, links, j.from === 'undo' ? 'undone' : j.from ? 'done again' : 'deleted', !j.from && !!j.links?.size));
     }
     return true;
   }
@@ -604,15 +637,18 @@ export class ZoneActs {
         }
       }
       let row: Row | null;
+      // A Zone's delete goes on its way only after its look: one that failed at the look was never sent.
+      let out = !(w.op === 'delete' && w.type === 'zone');
       try {
-        if (w.op === 'delete' && w.type === 'zone') {
-          const { points, links } = await this.leftBehind(j);
-          if (points || links) throw new Held();
-        }
-        row = await this.send(j, w);
+        row = await this.send(j, w, () => (out = true));
         // Sent twice, the server repeats its first answer, for a row somebody has deleted since too.
         if (w.op === 'create' && j.unheard.has(nameOfWrite(w)) && !(row = await this.look(w))) throw new Moved();
       } catch (e) {
+        if (e instanceof Held && j.unheard.has(nameOfWrite(w)) && (await this.callBack(j)) === 'gone') {
+          j.under = e;
+          this.took(j, w, null);
+          continue;
+        }
         const now = e instanceof OwPreconditionFailedError ? (e.current as unknown as Row | null | undefined) : null;
         // Refused for its seq, after the same change went unanswered: that one has landed meanwhile.
         if (now && w.op === 'patch' && j.unheard.has(nameOfWrite(w)) && this.landed(j, w, now) === 'landed') {
@@ -631,7 +667,7 @@ export class ZoneActs {
           continue;
         }
         if (!passing(e)) throw e;
-        j.doubt = !isApi(e, 429);
+        j.doubt = out && !isApi(e, 429);
         if (j.doubt) j.unheard.add(nameOfWrite(w));
         if (!lost(e) || j.tries++ >= 2) throw e;
         if (isApi(e, 409)) await sleep(1000);
@@ -640,6 +676,29 @@ export class ZoneActs {
       j.tries = 0;
       this.took(j, w, row);
     }
+  }
+
+  /**
+   * The Zone's delete is out and unheard, and something of theirs is on the Zone: its own name is written to it again,
+   * tied to the seq just read. That moves the seq, so the delete is refused when it lands. `gone`: it landed first.
+   */
+  private async callBack(j: Job): Promise<'held' | 'gone' | 'unknown'> {
+    const zone = this.host.world.store.get(j.id);
+    const seq = j.seqs.get(j.id);
+    if (!zone || seq === undefined) return 'unknown';
+    try {
+      const row = await this.host.client.patch('zone', j.id, { name: zone.name ?? '' }, seq);
+      if (row?.id !== j.id) return 'unknown';
+      this.host.world.store.put('zone', [row]);
+      this.keepSeq(j, row, 'zone');
+    } catch (e) {
+      if (isApi(e, 404) || isApi(e, 410)) return 'gone';
+      // Changed by somebody meanwhile, the seq has moved all the same.
+      if (!(e instanceof OwPreconditionFailedError)) return 'unknown';
+    }
+    j.unheard.delete(`delete ${j.id}`);
+    j.heldBack = true;
+    return 'held';
   }
 
   /**
@@ -680,7 +739,8 @@ export class ZoneActs {
     return true;
   }
 
-  private send(j: Job, w: Write): Promise<Row | null> {
+  /** `onWay`: told right before a Zone's delete is sent, once its look found nothing of anybody's on it. */
+  private send(j: Job, w: Write, onWay: () => void): Promise<Row | null> {
     const { client } = this.host;
     const ours = (row: Row) => {
       if (row?.id !== w.id) throw new Unread();
@@ -694,7 +754,12 @@ export class ZoneActs {
     const seq = j.seqs.get(w.id);
     if (seq === undefined) return Promise.reject(new Stop(refusalWords(j.name, j.notDone, 'version')));
     if (w.op === 'patch') return client.patch(w.type, w.id, w.fields, seq).then(ours);
-    return client.delete(w.type, w.id, seq).then(() => null);
+    if (w.type !== 'zone') return client.delete(w.type, w.id, seq).then(() => null);
+    return client.deleteLooked(w.type, w.id, seq, (linking) => {
+      const { points, links } = this.leftBehind(j, linking);
+      if (points || links) throw new Held(points, links);
+      onWay();
+    }).then(() => null);
   }
 
   /** One row as it is now, or null when it is not there. */
@@ -823,6 +888,7 @@ export class ZoneActs {
       return i.type === 'marker' && !!row && !linkId(row.zone) && readsAs({ ...row, zone: i.element.zone, map: i.element.map }, i.element);
     };
     if (j.from || !other.length || !other.every(loose)) return false;
+    j.loose.push(...other.map((i) => here.get(i.element.id)!));
     const ids = new Map(other.map((i) => [i.element.id, crypto.randomUUID() as string]));
     const anew = <T extends { id: string }>(r: T): T => (ids.has(r.id) ? { ...r, id: ids.get(r.id)! } : r);
     j.d = { ...j.d, create: j.d.create.map(anew) };

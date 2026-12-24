@@ -645,7 +645,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     keel.patchDirect(WORLD, 'pin', id(110), { element_type: 'zone', element_id: FEN });
     await page.click('.zone-delete-yes');
     await idle(page);
-    check('S3 linked by somebody after the question: nothing goes, and it is said', writes(keel).length === 0 && keel.row(WORLD, 'zone', FEN) !== null && /was changed somewhere else/.test(await text(page, '.board-status')), await text(page, '.board-status'));
+    check('S3 linked by somebody after the question: nothing goes, and it is said', writes(keel).length === 0 && keel.row(WORLD, 'zone', FEN) !== null && (await text(page, '.board-status')).startsWith('The Fen was not deleted: 1 more element links to it now.'), await text(page, '.board-status'));
     await openCard(page, 440, 550);
     const two = await asks();
     await page.click('.zone-delete-yes');
