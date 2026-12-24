@@ -372,10 +372,13 @@ export class ZoneActs {
   private async takeLoose(j: Job): Promise<void> {
     try {
       for (const r of j.loose) {
-        await this.host.client.delete('marker', r.id, seqOf(r)!).catch((e) => {
+        const seq = seqOf(r);
+        if (seq === null) continue;
+        const gone = await this.host.client.delete('marker', r.id, seq).then(() => true, (e) => {
           if (!(e instanceof OwPreconditionFailedError)) throw e;
+          return false;
         });
-        this.host.world.store.remove(r.id);
+        if (gone) this.host.world.store.remove(r.id);
       }
     } catch {
       /* they stay where they were: in the world, on no region */
@@ -640,7 +643,7 @@ export class ZoneActs {
       // A Zone's delete goes on its way only after its look: one that failed at the look was never sent.
       let out = !(w.op === 'delete' && w.type === 'zone');
       try {
-        row = await this.send(j, w, () => (out = true));
+        row = await this.send(j, w, (is) => (out = is));
         // Sent twice, the server repeats its first answer, for a row somebody has deleted since too.
         if (w.op === 'create' && j.unheard.has(nameOfWrite(w)) && !(row = await this.look(w))) throw new Moved();
       } catch (e) {
@@ -739,8 +742,8 @@ export class ZoneActs {
     return true;
   }
 
-  /** `onWay`: told right before a Zone's delete is sent, once its look found nothing of anybody's on it. */
-  private send(j: Job, w: Write, onWay: () => void): Promise<Row | null> {
+  /** `onWay`: told right before a Zone's delete is sent, once its look found nothing of anybody's on it; and when it came back unwritten. */
+  private send(j: Job, w: Write, onWay: (is: boolean) => void): Promise<Row | null> {
     const { client } = this.host;
     const ours = (row: Row) => {
       if (row?.id !== w.id) throw new Unread();
@@ -758,8 +761,8 @@ export class ZoneActs {
     return client.deleteLooked(w.type, w.id, seq, (linking) => {
       const { points, links } = this.leftBehind(j, linking);
       if (points || links) throw new Held(points, links);
-      onWay();
-    }).then(() => null);
+      onWay(true);
+    }, () => onWay(false)).then(() => null);
   }
 
   /** One row as it is now, or null when it is not there. */

@@ -363,6 +363,18 @@ describe('the region’s own delete, and somebody else right before it', () => {
     expect([t.keel.row(W, 'zone', FEN), t.board.status, zoneDeletes(t)]).toEqual([null, null, 2]);
   });
 
+  it('and where the second look is lost after that wait, no delete is out, and none is said to be', async () => {
+    const s = setup();
+    s.keel.fault({ on: zoneDelete, then: slowDown });
+    s.keel.fault({ on: (r) => look(r) && zoneDeletes(s) === 1, then: () => ((s.net.off = true), fails(503, 'unavailable')) });
+    s.board.zones.remove(FEN, MAP, s.ask(), []);
+    await s.idle();
+    expect(s.board.statusRetry).toBe(true);
+    s.point();
+    await s.again();
+    expect([s.sent().filter((x) => x === 'PATCH zone'), s.board.status?.includes('so the rest was not sent')]).toEqual([[], true]);
+  });
+
   it('is not held behind the page’s own reads after its look', async () => {
     const s = setup();
     let read: Promise<boolean> | null = null;

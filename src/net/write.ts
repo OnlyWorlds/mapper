@@ -326,9 +326,10 @@ export class WriteClient {
   /**
    * A delete that goes only right after a look at everything that links to the element: `may` is given those heads,
    * and throws to stop it. The two take one turn of the queue, and a 429 of the budget is waited out before another
-   * look, never between the look and the delete: that wait can be a minute.
+   * look, never between the look and the delete: that wait can be a minute. `back`: told of that 429, which wrote
+   * nothing, so that until the next look no delete is out.
    */
-  async deleteLooked(type: string, id: string, ifMatch: number, may: (links: OwBacklinkRow[]) => void): Promise<void> {
+  async deleteLooked(type: string, id: string, ifMatch: number, may: (links: OwBacklinkRow[]) => void, back: () => void): Promise<void> {
     for (let attempt = 0; ; attempt++) {
       this.#atOnce.asked = null;
       try {
@@ -344,6 +345,7 @@ export class WriteClient {
       } catch (e) {
         const wait = this.#atOnce.asked;
         if (wait === null || attempt >= WAITS) throw e;
+        back();
         await waitOut(wait, this.#o.onWait);
       }
     }
