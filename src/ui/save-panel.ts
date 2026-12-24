@@ -10,7 +10,7 @@ import { tied } from '../core/draft-free';
 import { PIN_WRONG_LINE } from '../core/board';
 import { PICTURE_OPEN_LINE } from '../core/draft-save';
 import {
-  CHOOSE_WORLD_LINE, FIRST_PIN_HINT, FIRST_PIN_LABEL, gaveUpWords, GIVE_UP, giveUpWords, NAME_WORLD_LINE, NO_WORLDS_LINE, NOT_YOURS, LET_GO, letGoAsk, letGoHint, mayBeMade, OPEN_AGAIN, PIN_IS_FIRST_LINE, SAVE_TO_WORLD, SIGN_IN_TO_SAVE, standsWords, TAB_KEY_LINE, TAB_LINE, stepWords, TYPES_HEAD, willWriteWords,
+  CHOOSE_WORLD_LINE, FIRST_PIN_HINT, FIRST_PIN_LABEL, gaveUpWords, GIVE_UP, giveUpWords, NAME_WORLD_LINE, NO_WORLDS_LINE, NOT_YOURS, LET_GO, letGoAsk, letGoHint, mayBeMade, OPEN_AGAIN, OTHER_PIN_LINE, SAVE_TO_WORLD, SIGN_IN_TO_SAVE, standsWords, TAB_KEY_LINE, TAB_LINE, stepWords, TYPES_HEAD, willWriteWords,
 } from '../core/draft-words';
 import { STORE_WORDS } from '../net/drafts';
 import type { WriteClient } from '../net/write';
@@ -139,7 +139,7 @@ export class SavePanel {
       const free = this.giveBox.querySelector('#let-go-words');
       if (free) free.textContent = letGoHint(this.draft);
       this.drawWill();
-      if (this.stands.textContent) this.stands.textContent = standsWords(this.draft);
+      if (this.stands.textContent) this.stands.textContent = standsWords(this.draft, this.hasWay());
       const give = this.giveBox.querySelector('#give-up-words');
       if (give) give.textContent = giveUpWords(this.draft, this.o.board.onlyInTab);
     });
@@ -539,7 +539,7 @@ export class SavePanel {
     const first = this.madeWith;
     this.madeWith = null;
     if (first && (await way.checkPin(first)) === PIN_WRONG_LINE) {
-      this.stop = { road, s: { ok: false, draft: this.draft, why: 'pin', words: PIN_IS_FIRST_LINE, notKept: null } };
+      this.stop = { road, s: { ok: false, draft: this.draft, why: 'pin', words: OTHER_PIN_LINE, notKept: null } };
       return null;
     }
     if (before?.s.why === 'pin' && before.road === road) {

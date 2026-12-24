@@ -295,14 +295,14 @@ export class DraftBoard implements PanelBoard {
 
   /**
    * A world chosen for a save that sent nothing is let go again, and with it what the save took for the new
-   * elements: the map is as it was before the press, and can go to another world. One an earlier save left in a
-   * world stays what it is there.
+   * elements: the map is as it was before the press, and can go to another world. A kind the person chose stays,
+   * whenever they chose it, and one an earlier save left in a world stays what it is there.
    */
   unchooseWorld(was: Draft): void {
     const now = this.#now;
     if (!this.takesActs || now.save || !now.world || was.world || now.pins.length || now.location || now.parent) return;
     const types = new Map(was.sketches.map((s) => [s.id, s.type]));
-    this.set({ ...now, world: null, sketches: now.sketches.map((s) => (types.has(s.id) && !now.left?.[s.element] ? { ...s, type: types.get(s.id)! } : s)) });
+    this.set({ ...now, world: null, sketches: now.sketches.map((s) => (types.get(s.id) === null && s.type === 'location' && !now.left?.[s.element] ? { ...s, type: null } : s)) });
   }
 
   /** Its world read again: a private one's name, or whether it is private now. No change to the map. */

@@ -260,6 +260,23 @@ describe('its save', () => {
     expect((await kept())!.world).toBeNull();
   });
 
+  it('gives back only the kinds the save filled in: one chosen after the stop stays', async () => {
+    const { board, client, keel, kept } = await setup({ world: null });
+    (keel.worlds.get(W) as unknown as { pin: string }).pin = '2468';
+    const [mill, fen, inn] = ['Mill', 'Fen', 'Inn'].map((n, i) => board.addSketch('', n, 9 * i, 9)!.id);
+    board.typeSketch(inn, 'object');
+    const was = board.draft;
+    board.chooseWorld({ id: W, name: 'Sikelia', private: false });
+    board.typeRest('location');
+    await board.save({ client });
+    board.typeSketch(mill, 'character');
+    board.typeSketch(inn, 'institution');
+    board.unchooseWorld(was);
+    await board.settled();
+    const kinds = (d: Draft) => [mill, fen, inn].map((id) => d.sketches.find((k) => k.id === id)!.type);
+    expect([kinds(board.draft), kinds((await kept())!)]).toEqual([['character', null, 'institution'], ['character', null, 'institution']]);
+  });
+
   it('once something was sent, keeps the world it was sent to', async () => {
     const { board, keel, client } = await setup({ world: null });
     const was = board.draft;

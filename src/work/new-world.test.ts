@@ -61,6 +61,21 @@ describe('a new world for a map', () => {
     expect(names()).toEqual(['Marshland']);
   });
 
+  it('its repeat refused, is not forgotten: the first lands, and the third press finds it', async () => {
+    // The 429 of the PIN's wall, which is handed back at once and not waited out.
+    for (const status of [403, 429]) {
+      const { maker, names, keel } = setup('2468');
+      keel.fault({ on: made, then: 'late' });
+      expect(await maker.make('Marshland', null)).toEqual({ words: WORLD_LOST_LINE });
+      keel.fault({ on: made, then: { status, headers: { 'content-type': 'application/json', 'retry-after': '900' }, body: JSON.stringify({ error: { type: 'x', code: 'rate_limited', param: 'API-Pin', message: 'Not now.' } }) } as never });
+      expect(await maker.make('Marshland', null)).toEqual({ words: 'OnlyWorlds refused this try: Not now. The first may still have made the world, so press Save again.' });
+      expect(maker.open).toEqual(['Marshland']);
+      keel.land();
+      expect(await maker.make('Marshland', null)).toMatchObject({ world: { name: 'Marshland' } });
+      expect([status, names()]).toEqual([status, ['Marshland']]);
+    }
+  });
+
   it('carried out only after the second press has read the list, is still one world', async () => {
     const { maker, names, keel } = setup('2468');
     keel.fault({ on: made, then: 'late' });

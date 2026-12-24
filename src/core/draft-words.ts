@@ -106,7 +106,7 @@ export function standsWords(d: Draft, way = true): string {
 export const SIGN_IN_TO_SAVE = 'Sign in to save this map in a world you own or build. It stays in this browser meanwhile.';
 /** Where the browser keeps nothing, signing in loses the map: the key stands first, and says so. */
 export const TAB_KEY_LINE = 'This map is only in this tab. A world key saves it from here.';
-export const SAVE_WITH_KEY = 'Save with this key';
+export const USE_THIS_KEY = 'Use this key';
 /** Under the key's field there: whoever has no key yet makes one without leaving the page, and it has to be one that writes. In three parts, the middle one a link that opens a tab of its own. */
 export const TAB_KEY_HINT = ['You need a write key (ow_w_) of a world you own or build. ', 'Make one in a new tab', ', then come back here. Saving also asks for your PIN.'] as const;
 export const KEYS_PAGE = 'https://www.onlyworlds.com/account/';
@@ -122,7 +122,7 @@ export const FIRST_PIN_HINT = 'Your account has no PIN yet. OnlyWorlds asks for 
 export const FIRST_PIN_LINE = 'Type 4 digits, from 1000 to 9999.';
 export const WORLD_LOST_LINE = 'OnlyWorlds did not answer, so it is not known whether the world was made. Press Save again: it is looked for first.';
 export const mayBeMade = (names: readonly string[]): string | null => (names.length ? `${names.length === 1 ? 'A world' : 'Worlds'} called ${names.join(' and ')} may have been made too.` : null);
-export const PIN_IS_FIRST_LINE = 'Your PIN is the one you typed the first time.';
+export const OTHER_PIN_LINE = 'Your account has another PIN than the one you typed here. Type that one.';
 export const TYPES_HEAD = 'What the new elements are';
 
 export const GIVE_UP = 'Give up';

@@ -48,7 +48,7 @@ import { SavePanel } from './ui/save-panel';
 import { newDraft, unnamed, type DraftWorld } from './core/draft';
 import { draftReading, draftSlice, heldUrl } from './core/draft-scene';
 import { apart, freed } from './core/draft-free';
-import { barWords, DELETE_COPY, deleteHereAsk, draftLeaveWords, FIRST_PICTURE_LINE, HAS_PICTURE_LINE, reopenAsk, FROM_PICTURE, FROM_PICTURE_HINT, leftAsTheyAre, LOOK_HERE_LINE, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_HERE_LINE, ofWorldWords, onItWords, OPEN_AGAIN, OPEN_THERE, SAVE_TO_WORLD, savedInWords, signInToName, SIGN_IN_FOR_LIST, SIGN_IN_INSTEAD, SIGN_IN_LOSES, SAVE_WITH_KEY, TAB_KEY_HINT, KEYS_PAGE } from './core/draft-words';
+import { barWords, DELETE_COPY, deleteHereAsk, draftLeaveWords, FIRST_PICTURE_LINE, HAS_PICTURE_LINE, reopenAsk, FROM_PICTURE, FROM_PICTURE_HINT, leftAsTheyAre, LOOK_HERE_LINE, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_HERE_LINE, ofWorldWords, onItWords, OPEN_AGAIN, OPEN_THERE, SAVE_TO_WORLD, savedInWords, signInToName, SIGN_IN_FOR_LIST, SIGN_IN_INSTEAD, SIGN_IN_LOSES, USE_THIS_KEY, TAB_KEY_HINT, KEYS_PAGE } from './core/draft-words';
 import { summaryOf } from './core/draft';
 import { unsavedDrawingWords } from './core/zone-words';
 import { DraftStore } from './net/drafts';
@@ -364,7 +364,12 @@ export class App {
    */
   private askLeave(signOut = false, mapOnly = false): Promise<boolean> {
     const draft = signOut ? null : this.draftLeave();
-    if (draft) return this.asking ?? this.leaveDialog(draft, 'Leave', () => this.letDraftGo()).then((leave) => leave && this.askWorldLeave(false, mapOnly));
+    if (draft) return this.asking ?? this.leaveDialog(draft, 'Leave', () => this.letDraftGo()).then(async (leave) => {
+      const free = leave && (await this.askWorldLeave(false, mapOnly));
+      // Stay to the second question: nothing was left, so the map asks again, and a save that ended meanwhile turns the page.
+      if (leave && !free) this.draftStays();
+      return free;
+    });
     return this.askWorldLeave(signOut, mapOnly);
   }
 
@@ -377,15 +382,26 @@ export class App {
     this.leaveAnswered = true;
   }
 
+  /** The page stays after all: its guards stand again. */
+  private draftStays(): void {
+    if (this.draftPage) this.draftPage.left = false;
+    this.leaveAnswered = false;
+  }
+
   /**
    * The world held is let go for another while the page stays: only what waits in that world is asked about, and the
-   * page's own guard stands as it did, since nothing was left.
+   * page's own guard stands as it did, since nothing was left. Let go, it is held no more, a change nobody confirmed
+   * with it: the next world is the one held, and what is done there is asked about in its turn.
    */
   private async worldFree(): Promise<boolean> {
     if (!this.world?.board?.holdsOnLeave) return true;
     const was = this.leaveAnswered;
     const free = await this.askWorldLeave();
     this.leaveAnswered = was;
+    if (free && this.world) {
+      this.release(this.world.api);
+      this.world = null;
+    }
     return free;
   }
 
@@ -725,8 +741,7 @@ export class App {
       beginSignIn(resume()).catch((err: unknown) => {
         said.textContent = err instanceof Error ? err.message : 'Signing in did not start. Try again.';
         // The page was not left after all: leaving it is asked about again.
-        this.leaveAnswered = false;
-        if (this.draftPage) this.draftPage.left = false;
+        this.draftStays();
       });
     }, attrs);
   }
@@ -1230,7 +1245,7 @@ export class App {
       show.textContent = shown ? 'Hide' : 'Show';
       show.setAttribute('aria-pressed', String(shown));
     }, { class: 'show-key', 'aria-pressed': 'false', 'aria-controls': 'world-key' });
-    const open = h('button', { type: 'button', class: 'open-key' }, saves ? SAVE_WITH_KEY : 'Open with this key');
+    const open = h('button', { type: 'button', class: 'open-key' }, saves ? USE_THIS_KEY : 'Open with this key');
     // The PIN, shown once `/me` says the pasted write key may place pins.
     const pinInput = h('input', { id: 'world-pin', type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-lpignore': 'true', 'data-1p-ignore': 'true' });
     const pinLabel = h('label', { for: 'world-pin', id: 'world-pin-label' }, PIN_OWNER_LABEL);

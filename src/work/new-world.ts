@@ -66,12 +66,15 @@ export class WorldMaker {
       const { id, name: n, role, public_read } = await client.createAccountWorld({ name, ...(t.pin === null ? {} : { pin: t.pin }) });
       return this.done(name, { id, name: n, role, public_read }, t.pin);
     } catch (e) {
-      // Refused, so nothing was made; but for the one that says the first is still being carried out.
+      // Refused, but for the one that says the first is still being carried out. A first press refused made nothing.
+      // A repeat refused says nothing of the first, which may land yet: it stays the try, unless what was refused
+      // is the PIN or the key they share.
       if (e instanceof OwApiError && e.status < 500 && e.code !== 'idempotency_in_flight') {
-        this.tried.delete(name);
+        const over = !was || e.param === 'pin' || e.code === 'idempotency_error';
+        if (over) this.tried.delete(name);
         if (e.param === 'pin') return { pin: e.status === 422 && t.pin === null ? null : 'OnlyWorlds did not take that PIN. Type it again.' };
         if (e.status === 401) return { words: 'Your sign-in ended. Sign in again, then press Save.' };
-        return { words: `OnlyWorlds did not make the world: ${e.message}` };
+        return { words: over ? `OnlyWorlds did not make the world: ${e.message}` : `OnlyWorlds refused this try: ${e.message} The first may still have made the world, so press Save again.` };
       }
       this.tried.set(name, t);
       return { words: WORLD_LOST_LINE };

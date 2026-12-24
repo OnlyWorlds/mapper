@@ -1669,7 +1669,7 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     await openPanel(page);
     const claims = async () => /(stays|is|kept|only) (still )?in this browser|on this computer/i.test((await text(page, 'body')) ?? '');
     const says = await panelSays(page);
-    check('so does the panel, once and first, with the key that saves it from here open under it, and nothing says that the browser has it', says.startsWith('Save to my world|This map is only in this tab. A world key saves it from here.|World key|Show|Save with this key|') && !(await shown(page, '.save-tab')) && (await shown(page, '#world-key')) && !(await claims()), says);
+    check('so does the panel, once and first, with the key that saves it from here open under it, and nothing says that the browser has it', says.startsWith('Save to my world|This map is only in this tab. A world key saves it from here.|World key|Show|Use this key|') && !(await shown(page, '.save-tab')) && (await shown(page, '#world-key')) && !(await claims()), says);
     check('signing in stands under it as a link that says what it costs', says.endsWith('|Sign in instead.|That leaves this page, and this map is lost.|Cancel') && (await page.evaluate(() => {
       const c = getComputedStyle(document.querySelector('.signin-instead'));
       return [c.textDecorationLine, c.backgroundColor, c.borderTopWidth].join('|');
@@ -1713,13 +1713,13 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     const answers = [];
     for (const [what, key, said] of [['none', '', 'does not look like a world key'], ['no key at all', 'open sesame', 'does not look like a world key'], ['a wrong one', 'ow_w_nobody0000000000000000000000099', 'did not take this key'], ['one that only reads', READ_KEY, 'This key only reads']]) {
       const [red, ok, line] = await redWith(key, said);
-      answers.push([what, red === 'Save with this key' && ok && new RegExp(said).test(line), red, line]);
+      answers.push([what, red === 'Use this key' && ok && new RegExp(said).test(line), red, line]);
       if (!ok) break;
     }
     if (answers.every((a) => a[1])) {
       w.keel.fault({ on: (e) => e.m === 'GET' && e.path === '/world/', then: 'drop' });
       const [red, ok, line] = await redWith(KEY, 'OnlyWorlds|connection|reach');
-      answers.push(['one with no answer', red === 'Save with this key' && ok && !!line, red, line]);
+      answers.push(['one with no answer', red === 'Use this key' && ok && !!line, red, line]);
     }
     check('the red press takes the key and never leaves the page: the map is there after every refusal', answers.length === 5 && answers.every((a) => a[1]), answers);
     await page.fill('#world-key', KEY);
