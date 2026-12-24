@@ -30,7 +30,7 @@ import { elsewhereWords, NO_NAME, refusalWords, type NotDone, type UndoEntry } f
 import { batchesOf, readBatch, type SaveItem } from '../core/draft-save';
 import { readOutline, sameOutline, type Outline, type Shape } from '../core/outline';
 import { difference, inverse, isEmpty, stands, unmoved, writes, zoneChanged, zoneMade, zoneRemoved, type Difference, type Write } from '../core/outline-diff';
-import { partOf, partWords, restOf, type ZoneDraft } from '../core/outline-part';
+import { goneWords, partOf, partWords, restOf, type ZoneDraft } from '../core/outline-part';
 import { readsAs } from '../core/put-back';
 import { linkId, str, withoutUnknown } from '../core/rows';
 import { seqOf } from '../core/store';
@@ -134,7 +134,7 @@ interface Job {
 class Moved extends Error {}
 /** Theirs stands on the Zone that was to go: the rest could not be done at another press either. */
 class Held extends Moved {
-  constructor(readonly points: number, readonly links: number) {
+  constructor(readonly points: number, readonly links: readonly { name: string }[]) {
     super();
   }
 }
@@ -400,7 +400,7 @@ export class ZoneActs {
   /** The act met something: it waits, or it ends here with its words. (`trouble` throws where the PIN is asked: the board holds the act.) */
   private async stopped(j: Job, e: unknown): Promise<void> {
     const { host } = this;
-    const part = () => partWords(j.sends, j.done, j.from === 'undo');
+    const part = () => (j.d.remove.some((r) => r.id === j.id) ? goneWords(j.sends, j.done) : partWords(j.sends, j.done, j.from === 'undo'));
     if (e instanceof Moved) {
       j.met = true;
       const seq = j.seqs.get(j.id);
@@ -511,12 +511,12 @@ export class ZoneActs {
    * Before a Zone goes: what would be left pointing at nothing, by somebody else's hand since. Its links that
    * are to go are counted, for Undo to say.
    */
-  private leftBehind(j: Job, linking: readonly { id: string; type: string }[]): { points: number; links: number } {
+  private leftBehind(j: Job, linking: readonly { id: string; type: string; name: string }[]): { points: number; links: { name: string }[] } {
     const goes = new Set(j.d.remove.map((r) => r.id));
     const all = linking.filter((r) => !goes.has(r.id));
     const links = all.filter((r) => r.type !== 'marker');
     j.entry = { ...j.entry, zone: { ...j.entry.zone!, links: links.length } };
-    return { points: all.length - links.length, links: j.links ? links.filter((r) => !j.links!.has(r.id)).length : 0 };
+    return { points: all.length - links.length, links: j.links ? links.filter((r) => !j.links!.has(r.id)) : [] };
   }
 
   /** Its points stand on no map, because the map left the world. */
@@ -611,7 +611,7 @@ export class ZoneActs {
       const { points, links } = this.leftBehind(j, await this.linking(j.id));
       if (points) return changed();
       // A link is no change to the region, and may be this person's own.
-      if (links) return no(zoneLinkedWords(j.name, links, j.from === 'undo' ? 'undone' : j.from ? 'done again' : 'deleted', !j.from && !!j.links?.size));
+      if (links.length) return no(zoneLinkedWords(j.name, links.length, j.from === 'undo' ? 'undone' : j.from ? 'done again' : 'deleted', !j.from && !!j.links?.size));
     }
     return true;
   }
@@ -760,7 +760,7 @@ export class ZoneActs {
     if (w.type !== 'zone') return client.delete(w.type, w.id, seq).then(() => null);
     return client.deleteLooked(w.type, w.id, seq, (linking) => {
       const { points, links } = this.leftBehind(j, linking);
-      if (points || links) throw new Held(points, links);
+      if (points || links.length) throw new Held(points, links);
       onWay(true);
     }, () => onWay(false)).then(() => null);
   }

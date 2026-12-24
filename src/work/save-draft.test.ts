@@ -328,7 +328,7 @@ describe('a save given up', () => {
     expect(slept).toBe(2000);
     const b = await half();
     for (const t of b.keel.tickets.values()) t.reported = false;
-    expect(stopped(await giveUpSave(b.left, { client: b.client, store: b.store, sleep: now }))).toMatchObject({ why: 'wait', words: 'The map is out of the world. OnlyWorlds is still settling its picture: press it again in ten minutes.' });
+    expect(stopped(await giveUpSave(b.left, { client: b.client, store: b.store, sleep: now }))).toMatchObject({ why: 'wait', words: 'The map is out of the world. OnlyWorlds is still settling its picture. Press Give up again in ten minutes.' });
   });
 
   it('a picture the media host refused: given up, it says that the map is not there, never that it was taken out', async () => {
@@ -337,7 +337,7 @@ describe('a save given up', () => {
     keel.fault({ on: (r) => /upload/.test(r.path), then: { status: 413, headers: { 'content-type': 'application/json' }, body: '{"error":{"code":"too_large","message":"No."}}' } });
     stopped(await saveDraft(d, PICTURE, { client, store }));
     const got = stopped(await giveUpSave(kept.get(d.id)!, { client, store, sleep: now }));
-    expect([got.why, got.words]).toEqual(['wait', 'The map is not in the world, and its picture may not be there either. OnlyWorlds is still settling that: press it again in ten minutes.']);
+    expect([got.why, got.words]).toEqual(['wait', 'The map is not in the world. OnlyWorlds is still settling whether its picture is. Press Give up again in ten minutes.']);
     expect(keel.rows(W, 'map').some((m) => m.id === d.id)).toBe(false);
   });
 

@@ -54,9 +54,9 @@ describe('a region refused after its map was left', () => {
     expect(keptLine(board, () => 'Isle')).toBe('The region you drew is not saved. Open Isle to try again.');
     expect(board.unconfirmed).toBe(false);
     expect(board.holdsOnLeave).toBe(true);
-    expect(words(board)).toBe('The region you drew, Thorn, is not saved: it goes when you leave.');
+    expect(words(board)).toBe('The region you drew, Thorn, is not saved. If you leave now, it is lost.');
     await refusedAfter(60, 'Mere');
-    expect(words(board)).toBe('The region you drew, Thorn, is not saved: it goes when you leave. The region you drew, Mere, is not saved: it goes when you leave.');
+    expect(words(board)).toBe('The region you drew, Thorn, is not saved. If you leave now, it is lost. The region you drew, Mere, is not saved. If you leave now, it is lost.');
     // Leave lets go of them, and nothing is asked any more.
     forgetKept(board, null);
     expect([board.holdsOnLeave, words(board)]).toEqual([false, '']);
@@ -67,11 +67,11 @@ describe('a region refused after its map was left', () => {
     await refusedAfter(50, 'Thorn');
     const page = Object.create(App.prototype);
     Object.assign(page, { runs: new Map(), boards: new Set([board]), world: { board } });
-    expect(leaveWords(page.signOutDrops(), 'sign out')).toBe('The region you drew, Thorn, is not saved: it goes when you sign out.');
+    expect(leaveWords(page.signOutDrops(), 'sign out')).toBe('The region you drew, Thorn, is not saved. If you sign out now, it is lost.');
     let asked = '';
     page.asking = null;
     page.leaveDialog = async (w: string) => ((asked = w), false);
-    expect([await page.askLeave(true), asked]).toEqual([false, 'The region you drew, Thorn, is not saved: it goes when you sign out.']);
+    expect([await page.askLeave(true), asked]).toEqual([false, 'The region you drew, Thorn, is not saved. If you sign out now, it is lost.']);
     board.end(SIGN_IN_AGAIN_LINE);
     expect(board.lost).toEqual(['The region you were drawing was not saved.']);
   });
@@ -83,13 +83,13 @@ describe('a region refused after its map was left', () => {
     tools.gone = false;
     tools.state = null;
     board.drawing = tools.openDrawing();
-    expect(words(board)).toBe('The region you are drawing is not saved: it goes when you leave.');
+    expect(words(board)).toBe('The region you are drawing is not saved. If you leave now, it is lost.');
     // Another is being drawn there: leaving the map asks about that one, and the first stays kept.
     board.drawing = { shape: 'line', what: 'drawing' };
     const asked: string[] = [];
     const page = Object.create(App.prototype);
     Object.assign(page, { world: { board }, draftPage: null, asking: null, panel: { mapId: MAP }, leaveDialog: async (w: string, _go: string, onLeave: () => void) => (asked.push(w), onLeave(), true) });
     expect(await page.askLeave(false, true)).toBe(true);
-    expect([asked, board.drawing, keptOn(board, MAP)]).toEqual([['The line you are drawing is not saved: it goes when you leave.'], null, true]);
+    expect([asked, board.drawing, keptOn(board, MAP)]).toEqual([['The line you are drawing is not saved. If you leave now, it is lost.'], null, true]);
   });
 });

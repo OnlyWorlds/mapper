@@ -483,7 +483,7 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
       await page.click('button.signout');
       const out = await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 3000 }).then(() => text(page, '#leave-words'), () => null);
       if (out !== null) await page.click('.leave-stay');
-      check(L('there a reload and Sign out ask before it is dropped'), reload && out === 'The region you drew, Thornmere, is not saved: it goes when you sign out.', JSON.stringify([reload, out]));
+      check(L('there a reload and Sign out ask before it is dropped'), reload && out === 'The region you drew, Thornmere, is not saved. If you sign out now, it is lost.', JSON.stringify([reload, out]));
       await page.click('.map-row');
       const back = await drew(page);
       check(L('the map left before that answer: the world’s page says it is not saved, and the map still has it'), told && back && JSON.stringify((await tool(page)).points) === JSON.stringify(points), JSON.stringify([told, back]));
@@ -725,7 +725,7 @@ export async function boardSigninWalk({ browser, which, vp, opts, check, dist = 
     const asked = await page.waitForSelector('dialog.leave-dialog[open]', { timeout: 3000 }).then(() => true, () => false);
     const words = asked ? await text(page, '#leave-words') : null;
     const press = asked ? await text(page, 'dialog.leave-dialog .leave-go') : null;
-    check(L('Sign out with a sketch and nothing waiting asks first, saying the sketch goes'), asked && words === 'A sketch element is not kept: it goes when you sign out.' && press === 'Sign out', JSON.stringify({ asked, words, press }));
+    check(L('Sign out with a sketch and nothing waiting asks first, saying the sketch goes'), asked && words === 'A sketch element is not kept. If you sign out now, it is lost.' && press === 'Sign out', JSON.stringify({ asked, words, press }));
     if (asked) await page.click('dialog.leave-dialog .leave-stay');
     await sleep(200);
     const stayed = await page.evaluate(() => window.__mapper.signedIn);

@@ -518,7 +518,7 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     check('an act the computer did not keep is said by the bar', /did not let the mapper keep the map\. It is lost/.test((await text(page, '.board-status')) ?? ''), await text(page, '.board-status'));
     await page.click('.back');
     await page.waitForSelector('.leave-dialog');
-    check('leaving then asks first', (await text(page, '#leave-words')) === 'This map is only in this tab: it goes when you leave this page.', await text(page, '#leave-words'));
+    check('leaving then asks first', (await text(page, '#leave-words')) === 'This map is only in this tab. If you leave this page now, it is lost.', await text(page, '#leave-words'));
     await page.click('.leave-stay');
     await page.evaluate(() => (window.full = false));
     await page.click('.board-retry');
@@ -1638,7 +1638,9 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     await openPanel(page);
     await useKey(page);
     await until(page, () => !!document.querySelector('.save-go'));
-    w.keel.fault({ on: (e) => e.path === '/v1/upload', then: 'slow', delayMs: 4000 });
+    // The picture's answer is held back until the page was left, however long that takes a busy machine.
+    let left;
+    w.keel.fault({ on: (e) => e.path === '/v1/upload', until: new Promise((r) => (left = r)) });
     const mine = (await draft(page)).id;
     await next(page, '.save-go');
     await until(page, () => /sending the picture/.test(document.querySelector('.save-step-words')?.textContent ?? ''));
@@ -1650,6 +1652,7 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     await page.waitForSelector('.leave-dialog');
     await page.click('.leave-go');
     await page.waitForSelector(`[data-draft="${mine}"] canvas`);
+    left();
     await until(page, (m) => !!document.querySelector(`[data-draft="${m}"] .draft-open`), mine, 15_000);
     check('a save left running does not write over what another tab drew, though its home has shown the map', (await keepsHere(page)).includes('"Two"') && !w.keel.row(SIK, 'map', mine), [(await keepsHere(page)).includes('"Two"'), w.keel.row(SIK, 'map', mine)]);
     await other.close();
@@ -1762,7 +1765,7 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     for (const answer of ['stay', 'again']) {
       await page.goBack();
       await page.waitForSelector('.leave-dialog');
-      check(`leaving asks, ${answer === 'stay' ? 'after a key was used' : 'and asks again after Stay'}`, (await text(page, '#leave-words')) === 'This map is only in this tab: it goes when you leave this page.', await text(page, '#leave-words'));
+      check(`leaving asks, ${answer === 'stay' ? 'after a key was used' : 'and asks again after Stay'}`, (await text(page, '#leave-words')) === 'This map is only in this tab. If you leave this page now, it is lost.', await text(page, '#leave-words'));
       await page.click('.leave-stay');
       await until(page, () => /draft=/.test(location.search));
       await sleep(520);
@@ -1803,7 +1806,7 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     const words = await text(s.page, '#leave-words');
     await s.page.click('.leave-stay');
     await sleep(300);
-    check('Sign in instead asks, and Stay keeps the map and its panel', words === 'This map is only in this tab: it goes when you leave this page.' && (await draft(s.page))?.id === mine && (await shown(s.page, '.save-dialog #world-key')) && !s.reqs.some((r) => /\/signin\/authorize/.test(r.url)), words);
+    check('Sign in instead asks, and Stay keeps the map and its panel', words === 'This map is only in this tab. If you leave this page now, it is lost.' && (await draft(s.page))?.id === mine && (await shown(s.page, '.save-dialog #world-key')) && !s.reqs.some((r) => /\/signin\/authorize/.test(r.url)), words);
     await next(s.page, '.signin-instead');
     await s.page.waitForSelector('.leave-dialog');
     await s.page.click('.leave-go');
@@ -2034,9 +2037,14 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     for (let i = 0; i < 3; i++) {
       await newFromHome(w, 'Isle of Mist.png');
       names.push((await draft(page)).name);
-      notes.push(await text(page, '.status'));
+      notes.push([await text(page, '.forgets'), await text(page, '.status')]);
+      if (i) continue;
+      await sketch(page, 'One', 300, 300);
+      await kept(page);
+      notes[0].push(await text(page, '.forgets'));
     }
-    check('beside the first map, and no other, the page says how long a browser keeps it', notes[0] === 'A private window forgets this map when it is closed, and Safari does after seven days without a visit here.' && !notes.slice(1).some((n) => /private window/.test(n ?? '')), notes);
+    const FORGETS = `${which === 'webkit' ? 'Safari forgets this map after seven days without a visit here, a private window when you close it.' : 'A private window forgets this map when you close it.'} Save to my world keeps it.`;
+    check('beside where the first map is, and no other, the page says how long a browser keeps it, until the next act', notes[0][0] === FORGETS && !/private window/.test(notes[0][1] ?? '') && !notes[0][2] && !notes.slice(1).flat().some((n) => /private window/.test(n ?? '')), notes);
     check('maps of one name are told apart from the start', names.join() === 'Isle of Mist,Isle of Mist 2,Isle of Mist 3', names);
     check('the browser is asked once to keep what is here, at the first map', (await page.evaluate(() => sessionStorage.getItem('asked'))) === '1', await page.evaluate(() => sessionStorage.getItem('asked')));
     await file(page, 'drop', PARENT, 'Another.png');

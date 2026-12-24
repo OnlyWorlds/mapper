@@ -48,7 +48,7 @@ import { SavePanel, WayRefused } from './ui/save-panel';
 import { newDraft, unnamed, type DraftWorld } from './core/draft';
 import { draftReading, draftSlice, heldUrl } from './core/draft-scene';
 import { apart, freed } from './core/draft-free';
-import { barWords, DELETE_COPY, deleteHereAsk, draftLeaveWords, FIRST_PICTURE_LINE, FORGETS_LINE, HAS_PICTURE_LINE, reopenAsk, FROM_PICTURE, FROM_PICTURE_HINT, leftAsTheyAre, LOOK_HERE_LINE, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_HERE_LINE, ofWorldWords, onItWords, OPEN_AGAIN, OPEN_THERE, SAVE_TO_WORLD, savedInWords, signInToName, SIGN_IN_FOR_LIST, SIGN_IN_INSTEAD, SIGN_IN_LOSES, USE_THIS_KEY, TAB_KEY_HINT, KEYS_PAGE } from './core/draft-words';
+import { barWords, DELETE_COPY, deleteHereAsk, draftLeaveWords, FIRST_PICTURE_LINE, forgetsWords, HAS_PICTURE_LINE, reopenAsk, FROM_PICTURE, FROM_PICTURE_HINT, leftAsTheyAre, LOOK_HERE_LINE, MADE_AT_A_COMPUTER, NEW_FROM_PICTURE, NOT_HERE_LINE, ofWorldWords, onItWords, OPEN_AGAIN, OPEN_THERE, SAVE_TO_WORLD, savedInWords, signInToName, SIGN_IN_FOR_LIST, SIGN_IN_INSTEAD, SIGN_IN_LOSES, USE_THIS_KEY, TAB_KEY_HINT, KEYS_PAGE } from './core/draft-words';
 import { summaryOf } from './core/draft';
 import { unsavedDrawingWords } from './core/zone-words';
 import { DraftStore } from './net/drafts';
@@ -1724,7 +1724,7 @@ export class App {
         this.writer.become({ ...HOME, draft: draft.id, measure: a.measure });
         this.shown = this.writer.state();
         this.teardown();
-        this.drawDraft(new DraftBoard(draft, picture.blob, this.drafts, kept.ok, kept.ok ? null : kept.words), ws, gen, true, [more ? FIRST_PICTURE_LINE : null, first ? FORGETS_LINE : null].filter(Boolean).join(' ') || null);
+        this.drawDraft(new DraftBoard(draft, picture.blob, this.drafts, kept.ok, kept.ok ? null : kept.words), ws, gen, true, more ? FIRST_PICTURE_LINE : null, first);
       });
     });
     this.leave.signal.addEventListener('abort', () => f.close(), { once: true });
@@ -1779,7 +1779,7 @@ export class App {
   }
 
   /** The draft drawn as any map with a picture is, by the same view and the same tools, on a board of its own. */
-  private drawDraft(board: DraftBoard, from: WorldState | null, gen: number, arrives: boolean, said: string | null = null): void {
+  private drawDraft(board: DraftBoard, from: WorldState | null, gen: number, arrives: boolean, said: string | null = null, first = false): void {
     const { signal } = this.leave;
     const { id, width: w, height: hgt } = board.draft;
     let ws = from;
@@ -1825,6 +1825,8 @@ export class App {
       leaveFields();
       save.show();
     }, { class: 'save-map' });
+    // Beside the first map made here, where it says that it is only in this browser: until the next act.
+    const forgets = h('span', { class: 'forgets', hidden: !first }, first ? forgetsWords(navigator.userAgent) : '');
     const again = button(OPEN_AGAIN, () => void this.reopen(), { class: 'retry open-again' });
     const panel = new BoardPanel({
       board,
@@ -1848,7 +1850,7 @@ export class App {
       readZone: (zone) => board.readZone(zone),
       tryAgain: () => undefined,
       letGo: () => undefined,
-      draft: { state: h('span', { class: 'saves-line draft-state' }, where, ' ', press), alone: !board.draft.world, rename: (sketch, name) => void board.renameSketch(sketch, name), behind: () => (board.behind ? again : null) },
+      draft: { state: h('span', { class: 'draft-here' }, h('span', { class: 'saves-line draft-state' }, where, ' ', press), ' ', forgets), alone: !board.draft.world, rename: (sketch, name) => void board.renameSketch(sketch, name), behind: () => (board.behind ? again : null) },
     });
     const save = new SavePanel({
       board,
@@ -1916,7 +1918,10 @@ export class App {
       // Behind another tab too: its panel says so, and has the press that goes on.
       press.disabled = board.over || board.running !== null;
       if (d !== drawn) {
-        if (drawn) note(null);
+        if (drawn) {
+          note(null);
+          forgets.remove();
+        }
         drawn = d;
         mv.setName(d.name);
         mv.setScene(build({ slice: draftSlice(d, (el) => ws?.store.get(el)), reading, ground: null, rung: 'owner', complete: true, pictureSize: null, versionOf: (el) => ws?.store.version(el) ?? 0, keeper: 'owner' }, cache));

@@ -125,9 +125,9 @@ export interface Saved {
 export type GaveUp = { ok: true; draft: Draft; stays: Stays[]; words: string | null; notKept: string | null } | Stopped;
 
 export const LOST_SAVE_LINE = 'The save was cut off before OnlyWorlds answered. Press Save again: nothing is saved twice.';
-export const LOST_GIVE_UP_LINE = 'OnlyWorlds did not answer. Press it again to finish taking out what was saved.';
+export const LOST_GIVE_UP_LINE = 'OnlyWorlds did not answer. Press Give up again to finish taking out what was saved.';
 /** Given up with only the picture ever sent, and perhaps refused: nothing had come into the world to be taken out. */
-export const NOTHING_THERE_LINE = 'The map is not in the world, and its picture may not be there either. OnlyWorlds is still settling that: press it again in ten minutes.';
+export const NOTHING_THERE_LINE = 'The map is not in the world. OnlyWorlds is still settling whether its picture is. Press Give up again in ten minutes.';
 export const UNREAD_LINE = 'The answer that came was not from OnlyWorlds. If this network asks you to sign in, do that first, then press again.';
 export const UNKEPT_LINE = 'This browser cannot keep a note of what is sent to your world. Go on anyway, and leave this page open until it is finished?';
 export const UNKEPT_GIVE_UP_LINE = 'This browser cannot keep a note of what is taken out of your world. Go on anyway, and leave this page open until it is finished?';
@@ -668,7 +668,7 @@ export async function giveUpSave(draft: Draft, o: SaveOptions): Promise<GaveUp> 
       const late = await present(client, mapRows(sent));
       if (late.size && turn < TURNS) continue;
       const waits = Math.max(0, ...(lost ?? []).map((l) => l.at + LANDS_WITHIN_MS - Date.now()));
-      if (late.size || waits > 0) throw new Stop('wait', `What had reached the world is taken out. The last part sent was never answered, and may still arrive: press it again in ${minutes(waits)} to finish.`);
+      if (late.size || waits > 0) throw new Stop('wait', `What had reached the world is taken out. The last part sent was never answered, and may still arrive. Press Give up again in ${minutes(waits)} to finish.`);
       break;
     }
 
@@ -726,7 +726,7 @@ async function takeOut(run: Run, o: SaveOptions, hand: Hand): Promise<void> {
   for (const r of out) {
     o.onStep?.({ at: 'taking out', done: done++, of: out.length });
     const seq = seqOf(here.get(r.id));
-    if (seq === null) throw new Stop('refused', 'OnlyWorlds did not say how this map stands now. Press it again.');
+    if (seq === null) throw new Stop('refused', 'OnlyWorlds did not say how this map stands now. Press Give up again.');
     // Asked once more at the last moment: taking out the rest may have been long.
     const late = r.type === 'map' ? await strangers(client, r, sent) : [];
     if (late.length) throw new Stop('elsewhere', `Something else was put on this map just now, so the map stays in ${world}. What you had put on it is taken out.`, { rows: late });
@@ -751,7 +751,7 @@ async function removePicture(client: WriteClient, key: string, sentRows: boolean
         await sleep((e.retryAfter ?? 2) * 1000);
         continue;
       }
-      throw new Stop('wait', sentRows ? 'The map is out of the world. OnlyWorlds is still settling its picture: press it again in ten minutes.' : NOTHING_THERE_LINE, { error: e });
+      throw new Stop('wait', sentRows ? 'The map is out of the world. OnlyWorlds is still settling its picture. Press Give up again in ten minutes.' : NOTHING_THERE_LINE, { error: e });
     }
   }
 }

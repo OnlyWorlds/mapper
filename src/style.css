@@ -616,6 +616,10 @@ a.back-to { color: var(--text); text-decoration: none; }
 .map-name-edit:focus { border-color: var(--muted); background: var(--surface); }
 .draft-where { display: inline-block; max-width: 18rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; color: var(--muted); }
 .quiet-row .save-map { flex: none; margin: 0.1rem 0.35rem; min-height: 1.8rem; padding: 0.05rem 0.7rem; background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+/* Under where the first map made here is: a row of its own, broken where the bar ends. */
+.draft-here { display: contents; }
+.quiet-row .forgets:not([hidden]) { flex: 0 0 100%; padding-bottom: 0.15rem; }
+.mapview.board .quiet-row:has(.forgets:not([hidden])) { flex-wrap: wrap; }
 .quiet-row .save-map:disabled { opacity: 0.6; cursor: default; }
 @media (hover: hover) { .quiet-row .save-map:hover { border-color: var(--text); } }
 /* While Save is that press, Draw is an ordinary one. */

@@ -18,8 +18,11 @@ export const MADE_AT_A_COMPUTER = 'A map from a picture is made at a computer.';
 
 /** Of several pictures let fall at once, and of one let fall on a map that is open. */
 export const FIRST_PICTURE_LINE = 'Only the first picture was used: a map has one.';
-/** Beside the first map made here: how long a browser keeps it. */
-export const FORGETS_LINE = 'A private window forgets this map when it is closed, and Safari does after seven days without a visit here.';
+/** Beside "Only in this browser", for the first map made here: how long a browser keeps it. Safari's own limit is said in Safari alone. */
+export function forgetsWords(ua: string): string {
+  const safari = /Safari\//.test(ua) && !/Chrome\/|Chromium\/|CriOS\/|FxiOS\/|EdgiOS\/|Edg\/|OPR\/|OPiOS\/|Android/.test(ua);
+  return `${safari ? 'Safari forgets this map after seven days without a visit here, a private window when you close it.' : 'A private window forgets this map when you close it.'} Save to my world keeps it.`;
+}
 export const HAS_PICTURE_LINE = 'This map has its picture. To use another, start a new map.';
 
 // ---- the empty page
@@ -196,7 +199,7 @@ export function draftLeaveWords(p: { drawing: string | null; kept: boolean; savi
   const out = [
     p.drawing,
     p.saving ? 'The map is still being saved. That goes on only while this tab is open.' : null,
-    p.behind ? LAST_CHANGE_LINE : p.kept ? null : 'This map is only in this tab: it goes when you leave this page.',
+    p.behind ? LAST_CHANGE_LINE : p.kept ? null : 'This map is only in this tab. If you leave this page now, it is lost.',
   ].filter(Boolean);
   return out.length ? out.join(' ') : null;
 }

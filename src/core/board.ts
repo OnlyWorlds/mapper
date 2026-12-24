@@ -591,7 +591,7 @@ export function sketchesDroppedWords(n: number, why: 'board' | 'gone' | 'writer'
 
 /** The leave dialog's line for sketches. */
 export function sketchesLeaveWords(n: number, act: 'leave' | 'sign out' = 'leave'): string {
-  return n === 1 ? `A sketch element is not kept: it goes when you ${act}.` : `${n} sketch elements are not kept: they go when you ${act}.`;
+  return n === 1 ? `A sketch element is not kept. If you ${act} now, it is lost.` : `${n} sketch elements are not kept. If you ${act} now, they are lost.`;
 }
 
 // ---- a promote's words (a sketch made an element, then placed)

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { addPin, addSketch, addZone, newDraft, setSketchType, summaryOf, type Draft } from './draft';
 import { STORE_WORDS } from '../net/drafts';
 import * as WORDS from './draft-words';
-import { barWords, changedWords, deleteHereAsk, draftLeaveWords, gaveUpWords, giveUpWords, LAST_CHANGE_LINE, leftAsTheyAre, letGoAsk, letGoHint, mayBeMade, nameOfFile, NOT_YOURS, ofWorldWords, onItWords, reopenAsk, SIGN_IN_LOSES, SIGN_IN_TO_SAVE, standsWords, stepWords, TAB_KEY_LINE, willWriteWords } from './draft-words';
+import { barWords, changedWords, deleteHereAsk, draftLeaveWords, forgetsWords, gaveUpWords, giveUpWords, LAST_CHANGE_LINE, leftAsTheyAre, letGoAsk, letGoHint, mayBeMade, nameOfFile, NOT_YOURS, ofWorldWords, onItWords, reopenAsk, SIGN_IN_LOSES, SIGN_IN_TO_SAVE, standsWords, stepWords, TAB_KEY_LINE, willWriteWords } from './draft-words';
 
 const world = { id: '0195e000-0000-7000-8000-000000000001', name: 'Sikelia', private: false };
 const ADA = '0195e000-0000-7000-8000-000000000003';
@@ -17,6 +17,18 @@ function full(): Draft {
 }
 
 describe('the words of a map in this browser', () => {
+  it('say how long a browser keeps the first map: Safari’s seven days in Safari alone', () => {
+    const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)';
+    const other = 'A private window forgets this map when you close it. Save to my world keeps it.';
+    expect(forgetsWords(`${mac} Version/18.1 Safari/605.1.15`)).toBe('Safari forgets this map after seven days without a visit here, a private window when you close it. Save to my world keeps it.');
+    for (const ua of [
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36',
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 Edg/142.0.0.0',
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:145.0) Gecko/20100101 Firefox/145.0',
+      `${mac} CriOS/142.0.0.0 Mobile/15E148 Safari/604.1`,
+      '',
+    ]) expect(forgetsWords(ua), ua).toBe(other);
+  });
   it('call a map as its file without the ending, and never by nothing', () => {
     expect(['Isle of Mist.png', 'Isle v2.final.webp', ' coast.JPEG ', 'no ending', '.png', '', 'A. Smith’s map'].map(nameOfFile)).toEqual(['Isle of Mist', 'Isle v2.final', 'coast', 'no ending', 'png', 'New map', 'A. Smith’s map']);
   });
@@ -106,7 +118,7 @@ describe('the words of a map in this browser', () => {
 
   it('say what leaving loses, and nothing when it is all kept', () => {
     expect(draftLeaveWords({ drawing: null, kept: true, saving: false })).toBeNull();
-    expect(draftLeaveWords({ drawing: 'A.', kept: false, saving: true })).toBe('A. The map is still being saved. That goes on only while this tab is open. This map is only in this tab: it goes when you leave this page.');
+    expect(draftLeaveWords({ drawing: 'A.', kept: false, saving: true })).toBe('A. The map is still being saved. That goes on only while this tab is open. This map is only in this tab. If you leave this page now, it is lost.');
     // Behind another tab the map itself is kept, as that tab has it: only what was done here goes.
     expect(draftLeaveWords({ drawing: null, kept: false, saving: false, behind: true })).toBe(LAST_CHANGE_LINE);
   });

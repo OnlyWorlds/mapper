@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { movePoint, insertPoint, moveShape, readOutline, removePoint } from './outline';
 import { applied, difference, inverse, stands, writes, zoneRemoved, zoneMade } from './outline-diff';
-import { partOf, partWords, withZoneDrafts } from './outline-part';
+import { goneWords, partOf, partWords, withZoneDrafts } from './outline-part';
 import type { Slice } from './slice';
 import type { Row } from './types';
 
@@ -35,6 +35,13 @@ describe('an act cut short', () => {
     expect(one[0].op).toBe('patch');
     expect(partWords(one, one.slice(0, 1))).toBeNull();
     expect(partWords(one, one)).toBe('In the world from your change: 1 of 1 new point.');
+  });
+  it('of a whole region going, says how many of its points are gone', () => {
+    const all = writes(zoneRemoved(zone, markers, 'm').difference);
+    const gone = (n: number) => all.filter((w) => w.type === 'marker').slice(0, n);
+    expect([0, 1, 3, 4].map((n) => goneWords(all, gone(n)))).toEqual([null, '1 of the 4 points it had is gone from the world.', '3 of the 4 points it had are gone from the world.', 'The 4 points it had are gone from the world.']);
+    const one = gone(1);
+    expect(goneWords(one, one)).toBe('The one point it had is gone from the world.');
   });
 });
 

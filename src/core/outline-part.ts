@@ -61,6 +61,14 @@ export function partWords(all: readonly Write[], done: readonly Write[], undoes 
   return d.made + d.moved + d.gone > 0 && said.length ? `${undoes ? 'Taken back of your change' : 'In the world from your change'}: ${list(said)}.` : null;
 }
 
+/** Of an act that takes the whole region away: how many of its points are gone. Null when none is. */
+export function goneWords(all: readonly Write[], done: readonly Write[]): string | null {
+  const [a, d] = [tally(all).gone, tally(done).gone];
+  if (!d) return null;
+  if (d < a) return `${d} of the ${a} points it had ${d === 1 ? 'is' : 'are'} gone from the world.`;
+  return a === 1 ? 'The one point it had is gone from the world.' : `The ${a} points it had are gone from the world.`;
+}
+
 /** An outline being written, drawn as it will be before the answers come. */
 export interface ZoneDraft {
   zone: string;

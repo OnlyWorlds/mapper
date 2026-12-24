@@ -751,7 +751,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     await page.click('button.back');
     await page.click('.leave-go');
     await page.waitForSelector('.world-page .map-row');
-    check('leaving the map with a drawing on it asks first; Stay keeps it, Leave drops it', ask === 'The region you are drawing is not saved: it goes when you leave.' && kept === 4 && (await nameNow(page)) === null, JSON.stringify([ask, kept]));
+    check('leaving the map with a drawing on it asks first; Stay keeps it, Leave drops it', ask === 'The region you are drawing is not saved. If you leave now, it is lost.' && kept === 4 && (await nameNow(page)) === null, JSON.stringify([ask, kept]));
     // A key that no longer works ends a region's act as it ends a Pin's.
     await openMap(page, ISLE, 'The Low Isles');
     keel.fault({ on: (r) => r.path === '/bulk/', then: NO(401, 'key_revoked') });
@@ -815,7 +815,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
       for (const [how, go] of [['Back', () => page.evaluate(() => history.back())], ['the path', () => page.locator('.path-step').first().click()], ['the way back', () => page.click('button.back')]]) {
         await go();
         await sleep(300);
-        if ((await dialog(page)) !== `The ${name} you are drawing is not saved: it goes when you leave.`) missed.push(`${what}, ${how}`);
+        if ((await dialog(page)) !== `The ${name} you are drawing is not saved. If you leave now, it is lost.`) missed.push(`${what}, ${how}`);
         if (await page.locator('.leave-stay').count()) await page.click('.leave-stay');
         await sleep(200);
         if (!(await tool(page))) { await page.goto(`${base}/`); throw new Error(`${what}: gone by ${how} (${missed.join('; ')})`); }

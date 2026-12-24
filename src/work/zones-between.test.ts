@@ -111,7 +111,7 @@ describe('a region other people have used is not taken from under them', () => {
     await s.idle();
     s.put('location', { id: id(60), name: 'Inn', zone: THORN });
     await s.undo();
-    expect(s.board.status).toBe('Thorn was not undone: 1 element links to it now. Delete on its card says what goes with it.');
+    expect(s.board.status).toBe('Thorn was not undone: 1 element links to it now. Press Delete on its card to see what goes with it.');
     expect([s.keel.row(W, 'location', id(60))!.zone, s.there(THORN)!.length]).toEqual([THORN, 3]);
   });
 
@@ -122,7 +122,7 @@ describe('a region other people have used is not taken from under them', () => {
     s.board.zones.remove(FEN, MAP, s.ask());
     await s.idle();
     expect([marker(s, 40)!.zone, !!s.keel.row(W, 'zone', FEN)]).toEqual([FEN, true]);
-    expect(s.board.status).toBe('Someone changed The Fen while it was being deleted, so the rest was not sent. It is shown as it is now. In the world from your change: 4 of 4 removed points.');
+    expect(s.board.status).toBe('Someone changed The Fen while you were deleting it, so the rest was not sent. It is shown as it is now. The 4 points it had are gone from the world.');
     await s.undo();
     expect(s.there()).toHaveLength(5);
   });
@@ -325,7 +325,7 @@ describe('what a delete takes with it', () => {
     s.put('location', { id: id(61), name: 'Mill', zone: FEN });
     s.board.zones.remove(FEN, MAP, s.ask(), links.map((l) => l.id));
     await s.idle();
-    expect([s.board.status, s.there()!.length]).toEqual(['The Fen was not deleted: 1 more element links to it now. Delete on its card says what goes with it.', 4]);
+    expect([s.board.status, s.there()!.length]).toEqual(['The Fen was not deleted: 1 more element links to it now. Press Delete on its card to see what goes with it.', 4]);
     s.board.zones.remove(FEN, MAP, s.ask(), (await s.links()).map((l) => l.id));
     await s.idle();
     expect(s.keel.row(W, 'zone', FEN)).toBeNull();
@@ -354,7 +354,7 @@ describe('the region’s own delete, and somebody else right before it', () => {
     s.board.zones.remove(FEN, MAP, s.ask(), []);
     await s.idle();
     expect([!!s.keel.row(W, 'zone', FEN), marker(s, 40)!.zone, zoneDeletes(s)]).toEqual([true, FEN, 1]);
-    expect(s.board.status).toMatch(/^Someone changed The Fen while it was being deleted/);
+    expect(s.board.status).toMatch(/^Someone changed The Fen while you were deleting it/);
     // With nobody about, it goes after the wait.
     const t = setup();
     t.keel.fault({ on: zoneDelete, then: slowDown });
@@ -397,7 +397,7 @@ describe('the region’s own delete, and somebody else right before it', () => {
     unheard(s);
     s.board.zones.remove(FEN, MAP, s.ask(), []);
     await s.idle();
-    expect(s.board.status).toBe('Someone changed The Fen while it was being deleted, so it stays. It is shown as it is now. In the world from your change: 4 of 4 removed points. Undo puts them back.');
+    expect(s.board.status).toBe('Someone changed The Fen while you were deleting it, so it stays. The 4 points it had are gone from the world. Undo puts them back.');
     expect(s.keel.row(W, 'zone', FEN)!.name).toBe('The Fen');
     await s.undo();
     s.keel.land();
@@ -410,9 +410,21 @@ describe('the region’s own delete, and somebody else right before it', () => {
     s.keel.fault({ on: (r) => r.m === 'PATCH', then: () => (s.keel.land(), null) });
     s.board.zones.remove(FEN, MAP, s.ask(), []);
     await s.idle();
-    expect([s.keel.row(W, 'zone', FEN), s.board.status]).toEqual([null, 'The Fen is deleted. A point was added to it meanwhile: it is in the world still, on no region or line.']);
+    expect([s.keel.row(W, 'zone', FEN), s.board.status]).toEqual([null, 'The Fen is deleted. Someone added a point to it meanwhile. That point is still in the world, but no region or line has it.']);
     await s.undo();
     expect([s.there()!.length, s.board.undoTop]).toEqual([4, null]);
+  });
+
+  it('it landed under a link made since: the element is named where there is one, and counted where there are more', async () => {
+    for (const [names, words] of [[['Inn'], 'Inn was linked to it meanwhile, and that link is gone too.'], [[''], 'An element was linked to it meanwhile, and that link is gone too.'], [['Inn', 'Mill'], '2 elements were linked to it meanwhile, and those links are gone too.']] as const) {
+      const s = setup();
+      s.keel.fault({ on: zoneDelete, then: 'late' });
+      s.keel.fault({ on: (r) => look(r) && zoneDeletes(s) === 1, then: () => (names.forEach((name, i) => s.put('location', { id: id(60 + i), name, zone: FEN })), null) });
+      s.keel.fault({ on: (r) => r.m === 'PATCH', then: () => (s.keel.land(), null) });
+      s.board.zones.remove(FEN, MAP, s.ask(), []);
+      await s.idle();
+      expect([s.keel.row(W, 'zone', FEN), s.board.status]).toEqual([null, `The Fen is deleted. ${words}`]);
+    }
   });
 
   it('where even that goes unheard, it may still go, and the page says so', async () => {
@@ -421,7 +433,7 @@ describe('the region’s own delete, and somebody else right before it', () => {
     s.keel.fault({ on: (r) => r.m === 'PATCH', then: 'drop' });
     s.board.zones.remove(FEN, MAP, s.ask(), []);
     await s.idle();
-    expect(s.board.status).toMatch(/^Someone changed The Fen while it was being deleted\. The last delete was sent and not answered, so it may still go/);
+    expect(s.board.status).toMatch(/^Someone changed The Fen while you were deleting it\. The last delete was sent and not answered, so it may still go/);
   });
 
   it('never sent, it is not said to have been: only the look before it was lost', async () => {
@@ -435,7 +447,7 @@ describe('the region’s own delete, and somebody else right before it', () => {
     await s.again();
     // Nothing is out, so there is nothing to call back, and the words say that the rest was not sent.
     expect([s.sent().filter((x) => x.endsWith(' zone')), !!s.keel.row(W, 'zone', FEN)]).toEqual([[], true]);
-    expect(s.board.status).toBe('Someone changed The Fen while it was being deleted, so the rest was not sent. It is shown as it is now. In the world from your change: 4 of 4 removed points.');
+    expect(s.board.status).toBe('Someone changed The Fen while you were deleting it, so the rest was not sent. It is shown as it is now. The 4 points it had are gone from the world.');
   });
 
   it('an element linked since the question stops it, and is not called a change to the region: the person may have placed it', async () => {
@@ -445,10 +457,10 @@ describe('the region’s own delete, and somebody else right before it', () => {
     await s.idle();
     s.board.zones.remove(FEN, MAP, asked, []);
     await s.idle();
-    expect([s.there()!.length, s.board.status]).toEqual([4, 'The Fen was not deleted: 1 element links to it now. Delete on its card says what goes with it.']);
+    expect([s.there()!.length, s.board.status]).toEqual([4, 'The Fen was not deleted: 1 element links to it now. Press Delete on its card to see what goes with it.']);
     s.board.zones.remove(FEN, MAP, asked, ['another']);
     await s.idle();
-    expect(s.board.status).toBe('The Fen was not deleted: 1 more element links to it now. Delete on its card says what goes with it.');
+    expect(s.board.status).toBe('The Fen was not deleted: 1 more element links to it now. Press Delete on its card to see what goes with it.');
   });
 
   // Whichever of the points goes as the link is made, the last included: asked right before the region's own delete.
@@ -459,7 +471,7 @@ describe('the region’s own delete, and somebody else right before it', () => {
     s.board.zones.remove(FEN, MAP, s.ask(), []);
     await s.idle();
     expect([s.keel.row(W, 'location', id(60))!.zone, s.there(), zoneDeletes(s)]).toEqual([FEN, [], 0]);
-    expect(s.board.status).toBe('Someone changed The Fen while it was being deleted, so the rest was not sent. It is shown as it is now. In the world from your change: 4 of 4 removed points. Undo puts them back.');
+    expect(s.board.status).toBe('Someone changed The Fen while you were deleting it, so the rest was not sent. It is shown as it is now. The 4 points it had are gone from the world. Undo puts them back.');
     await s.undo();
     expect([s.there()!.length, s.board.status]).toEqual([4, null]);
   });
@@ -470,7 +482,7 @@ describe('the region’s own delete, and somebody else right before it', () => {
     await s.idle();
     s.keel.fault({ on: (r) => r.m === 'DELETE', then: () => (s.put('location', { id: id(60), name: 'Inn', zone: THORN }), null) });
     await s.undo();
-    expect([s.there(THORN), s.board.status]).toEqual([[], 'Someone changed Thorn while your change was being undone, so the rest was not sent. It is shown as it is now. Taken back of your change: 3 of 3 new points. Redo puts them back.']);
+    expect([s.there(THORN), s.board.status]).toEqual([[], 'Someone changed Thorn while your change was being undone, so the rest was not sent. It is shown as it is now. The 3 points it had are gone from the world. Redo puts them back.']);
     await s.redo();
     expect(s.there(THORN)).toEqual(POINTS);
   });
@@ -807,7 +819,7 @@ describe('each call of each act cut, and something happening before the next ste
       // Not to be guarded from here: the Zone's own delete, out and unheard, lands after their point is on it and
       // before the write that would call it back. The server ties a delete to the Zone's seq, which a new point does
       // not move. What became of their point is said.
-      const open = how === 'late' && event === 'their point added' && i === calls.lastIndexOf('DELETE') && !keel.row(W, 'zone', zone) && /is deleted\. A point was added to it meanwhile/.test(status ?? '');
+      const open = how === 'late' && event === 'their point added' && i === calls.lastIndexOf('DELETE') && !keel.row(W, 'zone', zone) && /is deleted\. Someone added a point to it meanwhile/.test(status ?? '');
       if (open) unguarded++;
       const cost = open ? '' : hurt(s, event, ben);
       if (cost) wrong.push(cost);
