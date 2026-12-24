@@ -14,6 +14,7 @@
     "walk:webkit": "node walk/webkit.mjs",
     "walk:look": "node walk/look.mjs",
     "walk:picture": "node walk/picture-a.mjs && node walk/picture-edges.mjs && node walk/picture-c.mjs && node walk/picture-b.mjs",
+    "walk:time": "node walk/time.mjs",
     "walk:unplaced": "node walk/unplaced.mjs chromium && node walk/unplaced.mjs firefox",
     "walk:links3d": "node walk/links3d.mjs chromium && node walk/links3d.mjs firefox"
   },

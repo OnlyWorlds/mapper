@@ -985,6 +985,9 @@ describe('From and Until: each call cut, and something done before the next pres
       for (const [k, v] of Object.entries(n.theirs ?? {})) if (s.keel.row(W, 'zone', FEN)![k] !== v) wrong.push(`theirs is written over: ${k}`);
       if (event === 'nothing' && (said || JSON.stringify(world) !== JSON.stringify(w.to))) wrong.push(`with nobody about: ${at(world)}, ${said}`);
       if (!said && !n.own && !n.theirs?.start_date && !n.theirs?.end_date && !n.gone && JSON.stringify(world) !== JSON.stringify(w.to)) wrong.push(`nothing said, and the world has ${at(world)}`);
+      // Said not to be saved, or not undone, only where it is not: the date this act changed is not in the world.
+      const mine = (['start_date', 'end_date'] as const).filter((_, i) => w.to[i] !== w.back[i]);
+      if (world && /not saved|not undone/.test(said ?? '') && mine.every((k) => (s.keel.row(W, 'zone', FEN)![k] ?? null) === w.to[k === 'start_date' ? 0 : 1] && !(k in (n.theirs ?? {})))) wrong.push('said not to be in the world, and it is');
       const shows = page(s);
       if (how !== 'late' && !said && JSON.stringify(shows) !== JSON.stringify(world) && !(n.theirs && !done)) wrong.push(`the page has ${at(shows)}, the world ${at(world)}`);
       // Undo, once: it takes back its own act, or says that somebody changed the region.

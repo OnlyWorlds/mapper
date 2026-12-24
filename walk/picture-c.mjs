@@ -544,7 +544,7 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     await page.fill('.zf-name', 'Tide Road');
     await page.press('.zf-name', 'Enter');
     await idle(page);
-    check('C5 a line’s card has a name, a kind and a colour and no opacity; one it holds is not drawn and is left alone', strong[0] > strong[1] + 60 && offered.opacity === 0 && offered.labels.join() === 'Name,Kind,Colour' && keel.row(WORLD, 'zone', id(65)).atlas_opacity === 0.1 && keel.row(WORLD, 'zone', id(65)).name === 'Tide Road', JSON.stringify([strong, offered]));
+    check('C5 a line’s card has a name, a kind, a colour and its dates, and no opacity; one it holds is not drawn and is left alone', strong[0] > strong[1] + 60 && offered.opacity === 0 && offered.labels.join() === 'Name,Kind,Colour,From,Until' && keel.row(WORLD, 'zone', id(65)).atlas_opacity === 0.1 && keel.row(WORLD, 'zone', id(65)).name === 'Tide Road', JSON.stringify([strong, offered]));
     check('look: no console errors', errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close();
   });

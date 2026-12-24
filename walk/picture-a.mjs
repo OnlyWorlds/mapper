@@ -108,7 +108,7 @@ function makeKeel(mod = null) {
       [READER]: { world: WORLD, scope: 'read', kind: 'owner', role: 'owner', account: 'acc' },
     },
   };
-  mod?.(spec.worlds[0].rows);
+  mod?.(spec.worlds[0].rows, spec.worlds[0]);
   return playedKeel(spec);
 }
 

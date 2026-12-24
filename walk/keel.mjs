@@ -102,7 +102,7 @@ const REFUSED = new Set(['created_at', 'updated_at', 'change_seq', 'known_of', '
 const envelope = (code, message, extra = {}) => ({ error: { code, message, type: code, ...extra } });
 
 /**
- * worlds: [{ id, name, pin, proposals, owner, members: { account: { role, membership } }, rows: { type: [row] } }]
+ * worlds: [{ id, name, says (keys the World itself carries, such as `x_calendar`), pin, proposals, owner, members: { account: { role, membership } }, rows: { type: [row] } }]
  * keys:   { key: { world, scope, kind, role, account, membership } }
  * accounts: { account: { pin } }  (a person's own PIN; an owner's account holds the wall's count)
  * extraFields: { type: [field] }  (fields the standard gained after the SDK the page is built on)
@@ -114,7 +114,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     let seq = w.seqStart ?? 100;
     for (const t of TYPES) rows.set(t, new Map());
     for (const [t, list] of Object.entries(w.rows ?? {})) for (const r of list) rows.get(t).set(r.id, { changed_by: null, changed_client: null, ...r, type: t, change_seq: r.change_seq ?? ++seq });
-    W.set(w.id, { id: w.id, name: w.name ?? 'Played', pin: w.pin ?? null, proposals: !!w.proposals, public: !!w.public, owner: w.owner ?? null, members: w.members ?? {}, rows, tomb: new Map(), tombBy: new Map(), seq, linkBar: w.linkBar ?? 5000, ticketsPerDay: w.ticketsPerDay ?? 200, imageRoom: w.imageRoom ?? 1024 ** 3 });
+    W.set(w.id, { id: w.id, says: w.says ?? {}, name: w.name ?? 'Played', pin: w.pin ?? null, proposals: !!w.proposals, public: !!w.public, owner: w.owner ?? null, members: w.members ?? {}, rows, tomb: new Map(), tombBy: new Map(), seq, linkBar: w.linkBar ?? 5000, ticketsPerDay: w.ticketsPerDay ?? 200, imageRoom: w.imageRoom ?? 1024 ** 3 });
   }
   const acc = new Map(Object.entries(accounts).map(([k, v]) => [k, { pin: v.pin ?? null, wrong: new Set(), heldUntil: 0 }]));
   const accOf = (name) => {
@@ -698,7 +698,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
       if (!k && !reader && !w.public) return json(404, envelope('not_found', 'World not found.'));
       const types = {};
       for (const t of TYPES) types[t] = w.rows.get(t).size;
-      return json(200, { id: w.id, name: w.name, public_read: !!w.public, counts: { total: Object.values(types).reduce((a, b) => a + b, 0), types } });
+      return json(200, { ...w.says, id: w.id, name: w.name, public_read: !!w.public, counts: { total: Object.values(types).reduce((a, b) => a + b, 0), types } });
     }
     if (parts[0] === 'media' || parts[0] === 'bulk') {
       if (!k) return json(401, envelope('invalid_credentials', 'A key is required.'));
