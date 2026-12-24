@@ -110,8 +110,16 @@ export async function edgesWalk({ browser, which, check: count, base, only = nul
     const charts = (rows) => {
       for (let i = 0; i < 30; i++) rows.map.push({ id: id(700 + i), name: `Aa chart ${i}`, width: 1000, height: 1000, image_url: PIC('town') });
     };
-    for (const width of [800, 1000]) {
-      const { keel, ctx, page } = await session(OWNER, { viewport: { width, height: 900 } }, { mod: charts });
+    // Two presses that a busy machine made further apart than a double press are two presses, and the second one's own: made again.
+    const before = () => addEventListener('pointerdown', (e) => (window.__downs ??= []).push(e.timeStamp), true);
+    const tooFar = async (page, what) => {
+      const apart = Math.round(await page.evaluate(() => window.__downs.at(-1) - window.__downs.at(-2)));
+      if (apart > 480) console.log(`  ${what}: pressed ${apart} ms apart, made again`);
+      return apart > 480;
+    };
+    const widths = [[800, 1], [1000, 1]];
+    for (const [width, turn] of widths) {
+      const { keel, ctx, page } = await session(OWNER, { viewport: { width, height: 900 } }, { mod: charts, before });
       const boxes = (q) => page.evaluate((s) => [...document.querySelectorAll(s)].map((e) => { const r = e.getBoundingClientRect(); return { x0: r.left, y0: r.top, x1: r.right, y1: r.bottom }; }), q);
       const more = page.locator('.part-more button').last();
       // Where the elements stand on a map, and a map's row that stands there on the world's page.
@@ -130,6 +138,11 @@ export async function edgesWalk({ browser, which, check: count, base, only = nul
         if (!spot && x1 - x0 > 20 && y1 - y0 > 12 && y1 < 900) spot = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
       }
       await page.mouse.dblclick(spot.x, spot.y, { delay: 40 });
+      if ((await tooFar(page, `a map's row at ${width}`)) && turn < 5) {
+        widths.push([width, turn + 1]);
+        await ctx.close();
+        continue;
+      }
       await page.waitForSelector('.board-row');
       await settled(page);
       await sleep(800);
@@ -140,8 +153,9 @@ export async function edgesWalk({ browser, which, check: count, base, only = nul
       check(`doors: a map's row double-clicked in a window ${width} wide opens it and chooses no one, and the next press saves nothing`, picked === null && posts(keel).length === 0, JSON.stringify({ spot, picked, posts: posts(keel) }));
       await ctx.close();
     }
-    for (const [how, opts, gap, delayMs] of [['at a desk', DESK, 150, 0], ['at a desk, the answer slow', DESK, 300, 120], ['on a phone', PHONE, 200, 0]]) {
-      const { keel, ctx, page } = await session(OWNER, opts);
+    const undos = [['at a desk', DESK, 150, 0], ['at a desk, the answer slow', DESK, 300, 120], ['on a phone', PHONE, 200, 0]].map((x) => [...x, 1]);
+    for (const [how, opts, gap, delayMs, turn] of undos) {
+      const { keel, ctx, page } = await session(OWNER, opts, { before });
       await openMap(page, ISLE, 'The Low Isles');
       await click(page, 760, 660);
       await sleep(700);
@@ -155,6 +169,11 @@ export async function edgesWalk({ browser, which, check: count, base, only = nul
       for (const wait of [gap, 900]) {
         await page.mouse.click(b.x + 20, b.y + b.height / 2);
         await sleep(wait);
+      }
+      if ((await tooFar(page, how)) && turn < 5) {
+        undos.push([how, opts, gap, delayMs, turn + 1]);
+        await ctx.close();
+        continue;
       }
       check(`doors: Undo double-clicked undoes once, ${how}`, off === 0 && pinsOf(keel, ISLE, C.ada).length === 1 && posts(keel).map((w) => w.split(' ')[0]).join() === 'DELETE,POST' && (await page.locator('.board-bar .redo').isVisible()), posts(keel).join(' | '));
       await ctx.close();
