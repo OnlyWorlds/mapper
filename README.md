@@ -183,6 +183,8 @@ The live sign-in walks (`walk/live-signin.mjs`, `walk/live-board-signin.mjs`, `w
 
 `node walk/demos.mjs` writes the demo worlds' list again from keyless reads, when their maps change. `walk/record.mjs` writes its recording under a name of its own and moves it into place only when the built-in list matches the demo worlds' maps it recorded (otherwise it leaves it beside, unused, and exits 1), and the walks compare each card to the recording (`walk/fixture-counts.mjs`), so a drift is caught at the next recording.
 
+`node walk/live-time.mjs` walks the line of time on the real server, on the practice world or a world of your own (`LIVE_KEY`, `LIVE_PIN`): a region drawn, From and Until given on its card and read back, one before the other refused, the largest date the server holds, an undo, the region there or not at every mark, Play, and nothing written by looking; then everything it made deleted by its id and read back.
+
 `node walk/live-home.mjs [chromium|firefox]` reads the home on maps.onlyworlds.com as a stranger: every demo world card's cover a small copy, loaded and small, its maps and layouts said, no picture read whole, nothing read from the OnlyWorlds API, every cover the same 16:9 box (`LIVE_BASE` points it at another address).
 
 The recorded answers stay out of the repository: they are the worlds' own rows and pictures, and are read again whenever wanted.
