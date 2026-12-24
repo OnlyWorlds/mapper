@@ -331,9 +331,11 @@ export async function timeWalk({ browser, which, check: count, base, only = null
     check('a double press on Play plays', (await time(page)).playing);
     await page.setViewportSize({ width: 900, height: 640 });
     await sleep(250);
-    const small = await time(page);
-    const box = await page.locator('.time-track').boundingBox();
-    const handle = await page.locator('.time-handle').boundingBox();
+    // Read at one moment: play goes on meanwhile.
+    const [small, box, handle] = await page.evaluate(() => {
+      const at = (sel) => { const { x, width } = document.querySelector(sel).getBoundingClientRect(); return { x, width }; };
+      return [window.__mapper.time, at('.time-track'), at('.time-handle')];
+    });
     check('the window made smaller while it plays: it plays on, the line and its handle at their new places', small.playing && Math.abs(small.dots.at(-1) - (box.width - 24)) < 1 && Math.abs(handle.x + handle.width / 2 - (box.x + 12 + small.dots[small.marks.indexOf(small.date)])) < 1.5, JSON.stringify([small, box, handle]));
     // The map left while it plays, and another opened: at all dates, and nothing plays.
     await goBack(page);
