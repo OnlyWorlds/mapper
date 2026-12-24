@@ -1325,7 +1325,15 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
       };
     }), second);
     await page.goto(`${PROD}/`);
-    await until(page, () => document.querySelectorAll('.draft-card canvas').length === 3);
+    const drew = await until(page, () => document.querySelectorAll('.draft-card canvas').length === 3);
+    // Read off the canvas: a card whose picture could not be read keeps its ring, and one drawn empty has a single colour.
+    const colours = await page.evaluate(() => [...document.querySelectorAll('.draft-card canvas')].map((c) => {
+      const { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height);
+      const seen = new Set();
+      for (let i = 0; i < data.length; i += 4 * 97) if (data[i + 3] === 255) seen.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+      return seen.size;
+    }));
+    check('the small picture is really drawn on every card', drew && colours.length === 3 && colours.every((n) => n > 5), [drew, colours]);
     const card = (k) => page.evaluate((x) => [...document.querySelectorAll(`[data-draft="${x}"] :is(.wc-name, .wc-role, .wc-maps, button)`)].map((e) => e.innerText).join(' | '), k);
     await shot(page, 'desk-1689-home-three');
     const cards = [await card(third), await card(second), await card(first)];

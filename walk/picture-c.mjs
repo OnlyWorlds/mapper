@@ -996,11 +996,12 @@ export async function zonesWalk({ browser, which, check: count, base, only = nul
     {
       const { keel, ctx, page } = await session(OWNER, LAPTOP);
       await openMap(page, ISLE, 'The Low Isles');
-      await closed(page, keel, 'Thornmere');
+      // The refusal comes late enough that a slow browser has left the map by then: Close comes after 4 s at the soonest.
+      await closed(page, keel, 'Thornmere', 9000);
       await page.click('button.back');
       await page.waitForSelector('.world-page .map-row');
       await until(page, () => !window.__mapper.board?.queued);
-      await sleep(5000);
+      await sleep(6000);
       await openMap(page, ISLE, 'The Low Isles');
       const back = await again(page);
       check('the map left meanwhile, it is there when the map is opened again', back && JSON.stringify(await form(page)) === FORM, JSON.stringify([back, await form(page)]));

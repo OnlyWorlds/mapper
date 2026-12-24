@@ -38,7 +38,9 @@ export async function edgesWalk({ browser, which, check: count, base, only = nul
     };
     for (const when of ['before', 'after']) {
       const { keel, ctx, page } = await session(OWNER, DESK, { mod: many });
-      keel.fault({ on: (r) => r.m === 'GET' && r.path === '/pin/' && r.q.includes(ISLE), delayMs: 3000 });
+      // The Pins are held back until the press was made, however long that takes a busy machine.
+      let pressed;
+      keel.fault({ on: (r) => r.m === 'GET' && r.path === '/pin/' && r.q.includes(ISLE), until: new Promise((r) => (pressed = r)) });
       await page.click(`button.map-row[data-map="${ISLE}"]`);
       await row(page, 'Ada').waitFor({ timeout: 8000 });
       await row(page, 'Ada').click();
@@ -49,6 +51,7 @@ export async function edgesWalk({ browser, which, check: count, base, only = nul
         await sleep(300);
         check('late: pressed while the Pins arrive, nothing is placed, and the list says why', arrived === 0 && posts(keel).length === 0 && said === WAIT, JSON.stringify({ arrived, said, posts: posts(keel) }));
       }
+      pressed();
       await settled(page);
       await sleep(400);
       if (when === 'after') await click(page, 500, 250);

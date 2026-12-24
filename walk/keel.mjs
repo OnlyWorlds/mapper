@@ -310,6 +310,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
    * A fault { on(req) → bool, then: 'lose' | 'drop' | 'late' | 'hang' | answer | (req) → answer, delayMs } is
    * used once: 'lose' writes and then fails on the way back (the answer is lost, the write landed);
    * 'drop' fails before anything is written; 'late' fails too, and is written at the next `land()`.
+   * `until`: a promise the answer is held back for, where a walk waits for something done and not for a time.
    */
   function handle(req) {
     const u = new URL(req.url);
@@ -336,6 +337,7 @@ export function playedKeel({ worlds = [], keys = {}, accounts = {}, cors = { 'ac
     if (fault?.then === 'lose') return { abort: true, landed: answer };
     // The front's gateway timing out after keel wrote: the write landed, the answer is a 504 page.
     if (fault?.then === 'gateway') return { status: 504, headers: { 'content-type': 'text/html', ...cors }, body: '<html><body>504 Gateway Time-out</body></html>' };
+    if (fault?.until) return { ...answer, until: fault.until };
     return fault?.delayMs ? { ...answer, delayMs: fault.delayMs } : answer;
   }
 
@@ -863,6 +865,7 @@ export function keelFetch(keel, { onLanded } = {}) {
     if (a.hang) {
       return new Promise((_, rej) => init.signal?.addEventListener('abort', () => rej(init.signal.reason ?? new DOMException('aborted', 'AbortError'))));
     }
+    if (a.until) await a.until;
     if (a.delayMs) await new Promise((r) => setTimeout(r, a.delayMs));
     return new Response(a.status === 204 ? null : a.body, { status: a.status, headers: a.headers });
   };
@@ -885,7 +888,8 @@ export async function routeKeel(ctx, keel, { origin = 'https://www.onlyworlds.co
     if (a.abort) return route.abort('failed').catch(() => {});
     if (a.hang) return;
     const go = () => route.fulfill({ status: a.status, headers: a.headers, body: a.body }).catch(() => {});
-    if (a.delayMs) setTimeout(go, a.delayMs);
+    if (a.until) void a.until.then(go);
+    else if (a.delayMs) setTimeout(go, a.delayMs);
     else return go();
   });
 }
