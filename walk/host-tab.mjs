@@ -916,6 +916,9 @@ async function withNone(base) {
   return { out, errors, found };
 }
 
+/** Pages that are to look otherwise than on the build before (now 306f28c: the bar over a 3D layout): of these the requests alone are held against it. Emptied when that build is a later one. */
+const MEANT = ['a layout', 'the layout by links'];
+
 async function web() {
   const now = await serve(DIST, false);
   const got = await withNone(now.base);
@@ -932,7 +935,7 @@ async function web() {
   const then = await serve(process.env.BEFORE, false);
   const was = await withNone(then.base);
   then.close();
-  for (const [i, o] of got.out.entries()) for (const part of ['requests', 'html', 'bar']) {
+  for (const [i, o] of got.out.entries()) for (const part of MEANT.includes(o.name) ? ['requests'] : ['requests', 'html', 'bar']) {
     const [a, b] = [o[part], was.out[i][part]];
     if (part === 'bar') {
       is(`web, against the build before: ${o.name}, its bar's height`, a, b);

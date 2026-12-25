@@ -388,6 +388,8 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
       await page.waitForTimeout(200);
     }
     if (target) {
+      // Where it stands now: the page moves the view where the Pin just selected would lie under its card.
+      Object.assign(target, await page.evaluate((x) => window.__mapper.screenOf(x), target.id));
       await page.mouse.move(target.x, target.y);
       await page.waitForTimeout(250);
       const hovered = (await page.evaluate(() => document.querySelector('canvas.surface-3d').style.cursor)) === 'pointer';

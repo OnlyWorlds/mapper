@@ -181,6 +181,7 @@ label { font-weight: 600; font-size: 0.95rem; }
 .extra:empty, .status:empty, .extra:has(> .board-lines):not(:has(> .board-lines > :not([hidden]))) { display: none; }
 .extra, .status { flex: 0 1 auto; min-height: 0; border-top: 1px solid var(--border); padding: 0.25rem 0.6rem; font-size: 0.85rem; max-height: 30vh; overflow: auto; }
 .status p { margin: 0.15rem 0; }
+.quiet-row button.again3d { min-height: 1.6rem; }
 /* On a phone each note keeps a row of its own. */
 @media (max-width: 640px) { .status .run span { display: block; } .status .run span + span { margin-top: 0.3rem; } }
 .element-head p { margin: 0.1rem 0; }
