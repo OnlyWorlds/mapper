@@ -56,6 +56,8 @@ export interface ViewPass {
   dpr: number;
   selection: ReadonlySet<string>;
   hover: string | null;
+  /** What a finger has lifted, a Pin's id or `sketch:<id>`: ringed wider than a finger. */
+  lifted?: string | null;
   /** The element view's mark: these items are ringed. */
   marked: ReadonlySet<string>;
   hidden: ReadonlySet<ItemKind>;
@@ -93,6 +95,7 @@ export const MAP_SIGN = { x: 9, y: -13, side: 12 };
 /** The rings drawn over the Pins, radius and line width, and the reach of each (what a name keeps clear of). */
 const MARK_RING = { r: 11, w: 2 };
 const SELECT_RING = { r: 7.5, w: 2.5 };
+export const LIFT_RING = { r: 26, w: 3 };
 /**
  * The ring round what has just begun: light, as the Pin's own is and wider, in a rim of the accent, so that one of
  * the two shows on any ground. A Pin's two radii, and the two widths of a line's edge. A region has a light band
@@ -562,6 +565,13 @@ export class Renderer {
       ctx.lineWidth = SKETCH_RIM.w;
       ctx.stroke();
       ctx.setLineDash([]);
+      if (v.lifted === `sketch:${k.id}`) {
+        ctx.beginPath();
+        ctx.arc(on[0], on[1], LIFT_RING.r, 0, Math.PI * 2);
+        ctx.strokeStyle = theme.accent;
+        ctx.lineWidth = LIFT_RING.w;
+        ctx.stroke();
+      }
       if (v.sketchSelected === k.id) {
         ctx.beginPath();
         ctx.arc(on[0], on[1], SKETCH_SELECTED_RING.r, 0, Math.PI * 2);
@@ -573,6 +583,7 @@ export class Renderer {
     for (const id of v.marked) ring(scene.byId.get(id), theme.accent, MARK_RING);
     for (const id of v.selection) ring(scene.byId.get(id), theme.accent, SELECT_RING);
     if (v.hover && !v.selection.has(v.hover)) ring(scene.byId.get(v.hover), theme.hover, SELECT_RING);
+    if (v.lifted) ring(scene.byId.get(v.lifted), theme.accent, LIFT_RING);
     if (v.overlay) drawOverlay(ctx, v.overlay, screen, theme);
     this.lastDrawMs = performance.now() - t0;
   }

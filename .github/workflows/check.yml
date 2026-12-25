@@ -1,6 +1,6 @@
 # The typecheck, the build and the unit tests, on every push and every pull request. It reads the
-# repository and nothing else: no secret. The walks (walk/) play recorded answers from the live
-# server, kept out of the repository, so they run elsewhere.
+# repository and nothing else: no secret. Most walks (walk/) play recorded answers from the live
+# server, kept out of the repository, so they run elsewhere; the board's need none (walk.yml).
 name: check
 on:
   push:

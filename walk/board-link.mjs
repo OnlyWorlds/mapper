@@ -121,6 +121,7 @@ export async function boardLinkWalk({ browser, which, vp, opts, check, base, onl
       const cdp = await page.context().newCDPSession(page);
       const tp = (type, p) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: p.x, y: p.y, id: 1 }] });
       await tp('touchStart', a);
+      await page.waitForTimeout(450); // held still: only then does a finger take the Pin (HOLD_MS, src/ui/modes.ts)
       for (let i = 1; i <= 8; i++) await tp('touchMove', { x: a.x + ((z.x - a.x) * i) / 8, y: a.y + ((z.y - a.y) * i) / 8 });
       await tp('touchEnd', z);
       await cdp.detach();

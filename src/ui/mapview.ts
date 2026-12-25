@@ -289,6 +289,8 @@ export class MapView implements ModeHost {
   private personMoved = false;
   selection = new Set<string>();
   hover: string | null = null;
+  /** The Pin or sketch a finger has lifted. */
+  private lifted: string | null = null;
   marked = new Set<string>();
   private many: string[] = [];
   hidden = new Set<ItemKind>();
@@ -1327,6 +1329,13 @@ export class MapView implements ModeHost {
     return clampDrop(g.from.x + mx - g.down[0], g.from.y + my - g.down[1], s.frame);
   }
 
+  /** A finger has held still on it: a ring wider than the finger says that it goes along now. */
+  lift(id: string): void {
+    this.lifted = id;
+    this.els.tip.hidden = true;
+    this.invalidate();
+  }
+
   dragPin(id: string, cx: number, cy: number): void {
     if (id.startsWith('sketch:')) {
       const at = this.sketchTarget(cx, cy);
@@ -1345,6 +1354,7 @@ export class MapView implements ModeHost {
   }
 
   dropPin(id: string, cx: number, cy: number): void {
+    this.lifted = null;
     if (id.startsWith('sketch:')) {
       const g = this.sketchGrab;
       const at = this.sketchTarget(cx, cy);
@@ -1369,6 +1379,7 @@ export class MapView implements ModeHost {
   }
 
   dragCancel(): void {
+    this.lifted = null;
     this.sketchGrab = null;
     this.grabbed = null;
     this.moves = new Map();
@@ -1943,6 +1954,10 @@ export class MapView implements ModeHost {
     };
     on(c, 'pointerup', end);
     on(c, 'pointercancel', end);
+    // A finger held still on a Pin lifts it: the browser's own menu for a long press stays away.
+    on(c, 'contextmenu', (e: MouseEvent) => {
+      if ((e as PointerEvent).pointerType === 'touch') e.preventDefault();
+    });
     on(c, 'pointerleave', (e: PointerEvent) => {
       if (e.pointerType === 'mouse') this.tool?.hover(null);
       if (e.pointerType === 'mouse' && this.hover) {
@@ -2180,7 +2195,7 @@ export class MapView implements ModeHost {
     const g = this.sketchGrab;
     const sketches = this.sketchList().map((k) => (g?.at && g.id === k.id ? { ...k, x: g.at[0], y: g.at[1] } : k));
     const pending = this.pendingLines();
-    this.renderer.draw({ camera: this.camera, view: this.view, dpr: this.dpr, selection: this.selection, hover: this.hover, marked: this.marked, hidden: this.hidden, labels: this.shownLabels(), names: this.zoneNames, pictures: this.pictures, theme: this.theme, lit: this.lit, savingZones, without: this.tool?.without() ?? null, overlay: this.tool?.overlay() ?? null, saving, moved: this.moves, sketches, sketchSelected: this.sketchSelected, pending });
+    this.renderer.draw({ camera: this.camera, view: this.view, dpr: this.dpr, selection: this.selection, hover: this.hover, lifted: this.lifted, marked: this.marked, hidden: this.hidden, labels: this.shownLabels(), names: this.zoneNames, pictures: this.pictures, theme: this.theme, lit: this.lit, savingZones, without: this.tool?.without() ?? null, overlay: this.tool?.overlay() ?? null, saving, moved: this.moves, sketches, sketchSelected: this.sketchSelected, pending });
     const moving = t - this.lastMove < 200 || this.pointers.size > 0;
     if (moving && this.lastFrameAt && t - this.lastFrameAt < 1000) this.stats.frames.push(t - this.lastFrameAt);
     if (moving) this.stats.draws.push(this.renderer.lastDrawMs);

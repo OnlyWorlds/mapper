@@ -193,13 +193,14 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
     await page.mouse.up();
   }
   /** A Pin dragged by the mouse (or one finger on a phone) from one map point to another. */
-  async function dragPin(page, from, to) {
+  async function dragPin(page, from, to, hold = 450) {
     const a = await screenOf(page, from.x, from.y);
     const z = await screenOf(page, to.x, to.y);
     if (phone) {
       const cdp = await page.context().newCDPSession(page);
       const tp = (type, p) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: p.x, y: p.y, id: 1 }] });
       await tp('touchStart', a);
+      if (hold) await page.waitForTimeout(hold); // held still: only then does a finger take the Pin (HOLD_MS, src/ui/modes.ts)
       for (let i = 1; i <= 8; i++) await tp('touchMove', { x: a.x + ((z.x - a.x) * i) / 8, y: a.y + ((z.y - a.y) * i) / 8 });
       await tp('touchEnd', z);
       await cdp.detach();
@@ -425,6 +426,19 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       check(L('three moved by drag, each patch sent with the seq read'), moved.every((r, k) => r && Math.abs(r.x - moves[k][1]) <= 4 && Math.abs(r.y - moves[k][2]) <= 4), JSON.stringify(moved.map((r) => r && [r.x, r.y])));
       const patches = keel.log.filter((r) => r.m === 'PATCH');
       check(L('each move is one PATCH with a quoted If-Match'), patches.length === 3 && patches.every((r) => /^"\d+"$/.test(r.ifMatch ?? '')), JSON.stringify(patches.map((r) => r.ifMatch)));
+      if (phone) {
+        // A finger that swipes moves the map, also when it begins on a Pin: the Pin stays and nothing is sent.
+        const [x, y] = moves[1].slice(1);
+        const cam = () => page.evaluate(() => window.__mapper.camera);
+        const was = await cam();
+        await dragPin(page, { x, y }, { x: x + 300, y }, 0);
+        await idle(page);
+        const swiped = await cam();
+        const stands = keelPinOf(keel, PLAN, C(1));
+        check(L('a swipe that begins on a Pin moves the map, and the Pin stays'), swiped.cx !== was.cx && Math.abs(stands.x - x) <= 4 && keel.log.filter((r) => r.m === 'PATCH').length === 3, JSON.stringify({ was, swiped, x: stands.x }));
+        await dragPin(page, { x: x + 300, y }, { x, y }, 0);
+        await idle(page);
+      }
       // A press without movement selects; a drag that ends where it began sends nothing.
       const ben = keelPinOf(keel, PLAN, C(1));
       await pressAt(page, ben.x, ben.y);
