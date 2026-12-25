@@ -262,6 +262,19 @@ export class AddressWriter {
     this.log.push({ how: 'replace', url });
   }
 
+  /** This entry is where the page begins: another address, with nothing of the page's before it to go back to. */
+  restart(next: Address): void {
+    this.cancelPending();
+    const url = formatAddress(next);
+    const state: EntryState = { mapper: 1, map: next.map, depth: 0 };
+    try {
+      this.hist.replaceState(state, '', url);
+    } catch {
+      return; // refused by the engine: the page goes on under the old address
+    }
+    this.log.push({ how: 'replace', url });
+  }
+
   /**
    * The page shows a Map on this entry without the address naming it (the element view's first
    * Map): kept on the entry's state, the address unchanged.

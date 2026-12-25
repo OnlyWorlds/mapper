@@ -37,11 +37,11 @@ export interface HoldBackend {
   delete(key: string): Promise<void>;
 }
 
-/** Who reads, for the key: the public, an account by its login, a pasted key by its hash's start. */
-export type Who = { reader: 'public' } | { reader: 'account'; login: string } | { reader: 'key'; hash12: string };
+/** Who reads, for the key: the public, an account by its login, a pasted key by its hash's start, a folder by the app's word for its world. */
+export type Who = { reader: 'public' } | { reader: 'folder'; world: string } | { reader: 'account'; login: string } | { reader: 'key'; hash12: string };
 
 export function holdKey(world: string, rung: ReaderRung, who: Who): string {
-  const w = who.reader === 'public' ? 'public' : who.reader === 'account' ? `account:${who.login}` : `key:${who.hash12}`;
+  const w = who.reader === 'public' ? 'public' : who.reader === 'folder' ? `folder:${who.world}` : who.reader === 'account' ? `account:${who.login}` : `key:${who.hash12}`;
   return `${world}|${rung}|${w}`;
 }
 

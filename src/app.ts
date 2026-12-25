@@ -3,16 +3,18 @@
 // what has arrived as each read lands. A world is held by its reader and its id (the public, a
 // pasted key, or the sign-in's account token), so one reading never stands in for another. Signed
 // in, a world on the account's list is always read with the token, from any row or link; any other
-// world is read as the public reads it.
+// world is read as the public reads it. Held by an app that hands it a folder (host/host.ts), the
+// page shows that folder's world and nothing else, and only looks: no way in, no home, no writes,
+// nothing kept in the browser.
 import { detectKeyKind, ELEMENT_TYPES, OwApiError, type OwAccountWorld, type OwMe, type OwWorldMeta } from '@onlyworlds/sdk';
 import { mountWaymark } from '@onlyworlds/sdk/waymark';
 import { revokeToken, watchKeyEnd, type SignedIn } from './auth/account';
 import { beginSignIn, canSignIn, resumeFrom, signInCallbackLine, type SignInOutcome } from './auth/signin';
-import { AddressWriter, backPlace, fromAddress, type Address, type EntryState } from './core/address';
+import { AddressWriter, backPlace, fromAddress, type Address, type EntryState, type Place } from './core/address';
 import { DEMOS } from './core/demos';
 import { accountOrder, homeOrder, mostMapsOrder, smallPicture, mostMapsWords, nameOrder, roleWords, rungOf, worldCount, type HomeSort, type WorldCount } from './core/home';
 import { encodeHold, flatHold, holdKey, holdsFor, isPublicKey, keepHold, keyHash12, pageHolds, readHold, type HoldRead, type PageHolds, type Who } from './core/hold';
-import { elementMapOrder, partLine, placesUnknown, readMap, takesPins, type MapReading } from './core/kinds';
+import { elementMapOrder, isFileUrl, partLine, placesUnknown, readMap, takesPins, type MapReading } from './core/kinds';
 import { mapName, pathTo } from './core/ways';
 import { mapTree, type Ordered } from './core/map-order';
 import {
@@ -21,6 +23,7 @@ import {
   START_BUTTON, STOPPED_LINE, UNSAVED_LINE, floorWords3d,
 } from './core/links3d';
 import { floorBesideGroups } from './core/floor';
+import { sameLinks } from './core/same-links';
 import { elementTypeOf, isId, linkId, str } from './core/rows';
 import { build, GraphCache, type ReaderRung, type Scene } from './core/scene';
 import { bodiesToRead, chunks, sliceFor, zonesToRead, type Slice } from './core/slice';
@@ -57,6 +60,11 @@ import { DraftStore } from './net/drafts';
 import { DraftBoard } from './work/draft-board';
 import { WorldMaker } from './work/new-world';
 import type { Saved } from './work/save-draft';
+import type { Folder } from './host/folder';
+import { handsOff } from './host/hands';
+import { followHost, pictureInFolder, type HostRead, type OwHost } from './host/host';
+import { FILE_FOR_UNSAFE, HOST_OPENING, HOST_UNREADABLE, mapGoneWords, NO_LAYOUTS, NO_MAPS, NOTHING_TO_LAY_OUT, UNSAFE_ADDRESS, unreadWords } from './host/words';
+import type { AppPicture } from './view/picture';
 
 /** The home's name on a back control: what the home is, a page of worlds. */
 const ALL_WORLDS = 'All worlds';
@@ -88,8 +96,11 @@ interface CountJob {
   key: string;
 }
 
-/** Who a world is read as: the public (no key), a pasted key, or the sign-in's account token. */
-export type Reader = 'public' | 'key' | 'account';
+/**
+ * Who a world is read as: the public (no key), a pasted key, the sign-in's account token, or the owner of a
+ * folder an app handed over.
+ */
+export type Reader = 'public' | 'key' | 'account' | 'folder';
 
 interface WorldState {
   id: string;
@@ -122,6 +133,8 @@ interface WorldState {
   mapAttempt: { name: string; attempt: CreateAttempt } | null;
   /** Said once on the world's page: sketches dropped because the person no longer builds this world. */
   dropped?: string | null;
+  /** The folder it was read from, and the app's own word for which world that is. */
+  folder?: { files: Folder; world: string };
 }
 
 /** A sign-out drops something: acts waiting for the PIN or to be sent, creates not yet confirmed, or sketches. */
@@ -156,6 +169,19 @@ const LEFT_LINE = 'You left the page, so the mapper signed you out.';
 function floorLine(answer: Pick<Links3dAnswer, 'unplaced'>): MapStatus['count'] {
   const text = floorWords3d(answer.unplaced.length);
   return text ? { text, cls: 'note' } : null;
+}
+
+/** The element rows a layout reads, each a copy with its type. */
+function rowsOf(ws: WorldState, types: readonly string[]): Row[] {
+  const rows: Row[] = [];
+  for (const t of types) for (const r of ws.countRows.get(t) ?? []) rows.push({ ...r, type: t });
+  return rows;
+}
+
+/** The Pins held whole, for a layout's plate; null past their ceiling. */
+function platePins(ws: WorldState): Row[] | null {
+  const pins = ws.store.ofType('pin');
+  return pins.length > PIN_CEILING ? null : pins;
 }
 
 function waymarkReader(ws: WorldState): 'member' | 'guest' | 'public' {
@@ -262,7 +288,11 @@ export class App {
   /** Leave was answered: the page's own unload asks nothing more. */
   private leaveAnswered = false;
 
-  constructor(root: HTMLElement) {
+  constructor(
+    root: HTMLElement,
+    /** The app that holds this page and hands it a folder's world; null on the web. */
+    private readonly host: OwHost | null = null,
+  ) {
     this.writer = new AddressWriter(history, () => location.search);
     this.page = h('main', { class: 'page' });
     root.append(this.page);
@@ -493,6 +523,8 @@ export class App {
   }
 
   private teardown(): void {
+    this.again = null;
+    this.hostSaid = null;
     this.leave.abort();
     this.quiet = null;
     if (this.aside) this.release(this.aside.api);
@@ -508,6 +540,162 @@ export class App {
 
   private says(line: string): void {
     this.page.append(h('section', { class: 'intro' }, h('h1', {}, 'OnlyWorlds mapper'), h('p', { class: 'progress', role: 'status' }, line)));
+  }
+
+  // ---- the world an app hands over
+
+  /** The app's word for the world on screen, and the line said in a world's place. */
+  private hostWorld: string | null = null;
+  private hostLine: string | null = HOST_OPENING;
+  /** Names of Maps that left the folder while it was open here: an address that leads to one says which it was. */
+  private goneMaps = new Map<string, string>();
+  /** Said on the world's page: the Map that was open is gone. */
+  private hostSaid: string | null = null;
+  /**
+   * How the page that is open takes a newer reading of its world: it reads what it draws of it first, and
+   * answers with the turn itself, which then changes the page at once. Null: it is drawn anew.
+   */
+  private again: ((next: WorldState) => Promise<() => unknown>) | null = null;
+  /** An app's page asks for one picture at a time. */
+  private readonly pictureTurns = new ReadQueue();
+
+  /** The page follows the folder the app has open, from now on. */
+  follow(): void {
+    void this.route();
+    followHost(this.host!, (read, newest) => this.showHost(read, newest));
+  }
+
+  private async showHost(read: HostRead, newest: () => boolean): Promise<void> {
+    let line = read.state === 'said' ? read.line : null;
+    let next: WorldState | null = null;
+    if (read.state === 'open') {
+      try {
+        next = await this.readFolder(read.folder, read.world);
+      } catch (err) {
+        console.error(err);
+        line = HOST_UNREADABLE;
+      }
+    }
+    let turn: (() => unknown) | null = null;
+    for (;;) {
+      const { gen, again } = this;
+      const same = next && again && this.world && this.hostWorld === next.folder!.world;
+      turn = same ? await again(next!).catch((err) => {
+        if (gen === this.gen) console.error(err);
+        return null;
+      }) : null;
+      await handsOff();
+      if (!newest()) return next?.api.close();
+      // Gone to another page meanwhile: that one's turn is asked for.
+      if (gen === this.gen) break;
+    }
+    const was = this.world;
+    this.world = next;
+    if (was) this.release(was.api);
+    this.hostLine = line;
+    if (!next) return void this.route();
+    const another = this.hostWorld !== null && this.hostWorld !== next.folder!.world;
+    this.hostWorld = next.folder!.world;
+    if (another) {
+      this.goneMaps.clear();
+      this.writer.restart(this.firstPage(next));
+    } else if (was) {
+      for (const m of was.store.ofType('map')) this.goneMaps.set(m.id, mapName(m));
+      for (const m of next.store.ofType('map')) this.goneMaps.delete(m.id);
+    }
+    if (turn) await this.inPlace(turn);
+    else await this.route();
+  }
+
+  /** The folder's world, with its Maps, Pins, Markers and Zones whole: they lie in memory, and every page draws from them. */
+  private async readFolder(files: Folder, world: string): Promise<WorldState> {
+    const api = new Api({ world: null, key: null, folder: files });
+    const meta = await api.world();
+    const ws: WorldState = {
+      id: meta.id, reader: 'folder', api, store: new WorldStore(), meta: { ...meta, name: typeof meta.name === 'string' ? meta.name : '' }, rung: 'owner', account: null, done: new Set(['maps', 'pins']), pinCounts: null, countsNote: null, countRows: new Map(), readAt: Date.now(),
+      graphs: new GraphCache(), elements: new Map(), onWait: () => {}, board: null, lists: new Map(), mapAttempt: null, folder: { files, world },
+    };
+    for (const type of ['map', 'pin', 'marker', 'zone']) ws.store.put(type, await api.all(type, undefined));
+    for (const m of ws.store.ofType('map')) ws.done.add(`markers@${m.id}`);
+    for (const k of ws.store.ofType('marker')) {
+      const zone = linkId(k.zone);
+      if (zone && !ws.store.has(zone)) ws.store.unseen.add(zone);
+    }
+    await this.ensureCounts(ws, new AbortController().signal);
+    return ws;
+  }
+
+  /** What a map draws beyond its own rows, read before the page turns to it, so that nothing on it blinks. */
+  private async readBodies(ws: WorldState, mapId: string): Promise<void> {
+    for (const [type, ids] of bodiesToRead(ws.store, mapId)) {
+      ws.store.put(type, await ws.api.byIds(type, ids));
+      for (const id of ids) if (!ws.store.has(id)) ws.store.unseen.add(id);
+    }
+  }
+
+  /** Where a folder's world opens: its one Map, else its maps, else with none the layout by its links, where there is something to lay out. */
+  private firstPage(ws: WorldState): Address {
+    const maps = ws.store.ofType('map');
+    const at: Address = { ...HOME, world: ws.id, measure: this.writer.current().measure };
+    if (maps.length === 1) return { ...at, map: maps[0].id };
+    const { total } = countPlan(ws.meta.counts?.types as Record<string, unknown> | undefined);
+    return !maps.length && total && total <= COUNT_CEILING ? { ...at, layout: 'by-links-3d' } : at;
+  }
+
+  /** The address, where it names a page of the folder's world; any other becomes the world's first page, in place. */
+  private folderAddress(ws: WorldState): { at: Address; gone: string | null } {
+    const a = this.writer.current();
+    const here = a.world === ws.id && !a.fresh;
+    if (here && (!a.map || ws.store.typeOf(a.map) === 'map')) return { at: a, gone: null };
+    const gone = here ? this.goneMaps.get(a.map!) ?? null : null;
+    if (gone !== null) this.writer.become({ ...HOME, world: ws.id, measure: a.measure });
+    else this.writer.restart(this.firstPage(ws));
+    return { at: this.writer.current(), gone };
+  }
+
+  /** The open page's rows are newer from here on: what still runs for the older ones is let go, and the page stays. */
+  private newer(): number {
+    this.again = null;
+    this.leave.abort();
+    this.leave = new AbortController();
+    return ++this.gen;
+  }
+
+  /** `turn` changes the page under the person: the keyboard and the scroll stay where they were. */
+  private async inPlace(turn: () => unknown): Promise<void> {
+    const nameOf = (el: Element) => `${el.tagName}.${el.className} ${el.getAttribute('data-keep') ?? el.getAttribute('data-map') ?? el.getAttribute('aria-label') ?? el.textContent}`;
+    const on = this.page.contains(document.activeElement) ? document.activeElement : null;
+    const name = on && nameOf(on);
+    const y = window.scrollY;
+    const panel = this.page.querySelector('.panel')?.scrollTop ?? 0;
+    await turn();
+    if (on && !on.isConnected && document.activeElement === document.body) {
+      [...this.page.querySelectorAll<HTMLElement>('a, button, input, canvas, [tabindex]')].find((el) => nameOf(el) === name)?.focus({ preventScroll: true });
+    }
+    if (window.scrollY !== y) window.scrollTo(0, y);
+    const after = this.page.querySelector('.panel');
+    if (after && after.scrollTop !== panel) after.scrollTop = panel;
+  }
+
+  /** Where the picture a scene names is had, on a page an app holds. */
+  private appPicture(ws: WorldState, of: readonly (MapReading | null)[], url: string): AppPicture | null {
+    const r = of.find((x) => x?.picture === url);
+    if (!this.host || !ws.folder || !r) return null;
+    const { host } = this;
+    const { world } = ws.folder;
+    return {
+      address: isFileUrl(url) ? null : url,
+      file: r.pictureFile === null ? null : { key: r.pictureFile, ask: () => pictureInFolder(host, world, r.id) },
+      turn: (go) => this.pictureTurns.run(go),
+    };
+  }
+
+  /** The folder's rows, for the walks: of each kind a map is made of, how many its reader served and how many the page holds. */
+  folderState(): Record<string, { served: number; held: number }> | null {
+    const ws = this.world;
+    const files = ws?.folder?.files;
+    if (!ws || !files) return null;
+    return Object.fromEntries(['map', 'pin', 'zone', 'marker'].map((t) => [t, { served: files.served(t), held: ws.store.ofType(t).length }]));
   }
 
   // ---- the sign-in
@@ -799,6 +987,7 @@ export class App {
     this.shownDepth = this.writer.depth();
     this.leaveAnswered = false;
     this.teardown();
+    if (this.host) return this.hostRoute(gen);
     if (a.draft) return this.openDraft(a.draft, gen, a.save === true);
     if (a.fresh && !a.world) return this.dropPage(null, a, gen);
     if (!a.world) return this.home(gen, null);
@@ -824,6 +1013,24 @@ export class App {
     if (a.map) return this.mapPage(ws, a, gen, null, null);
     if (a.layout) return this.layoutPage(ws, gen);
     if (a.fresh && ws.board && !ws.board.off) return this.dropPage(ws, a, gen);
+    return this.mapsPage(ws, gen);
+  }
+
+  /** A page of the folder's world, or the line said in its place. */
+  private async hostRoute(gen: number): Promise<void> {
+    const ws = this.world;
+    if (!ws || this.hostLine !== null) {
+      document.title = 'OnlyWorlds mapper';
+      this.page.append(h('section', { class: 'intro' }, h('p', { class: 'progress', role: 'status' }, this.hostLine ?? HOST_OPENING)));
+      return;
+    }
+    const { at, gone } = this.folderAddress(ws);
+    this.shown = this.writer.state();
+    this.shownDepth = this.writer.depth();
+    this.hostSaid = gone === null ? null : mapGoneWords(gone);
+    if (at.element) return this.elementPage(ws, at, gen);
+    if (at.map) return this.mapPage(ws, at, gen, null, null);
+    if (at.layout) return this.layoutPage(ws, gen);
     return this.mapsPage(ws, gen);
   }
 
@@ -2104,7 +2311,7 @@ export class App {
       ws.countsNote = 'Pin counts are left out: OnlyWorlds did not say how many pins this world has.';
       return;
     }
-    if (total > ONE_READ) {
+    if (total > ONE_READ && ws.reader !== 'folder') {
       ws.countsNote = 'Pin counts are left out for a world this large.';
       return;
     }
@@ -2127,6 +2334,8 @@ export class App {
     // Open with stands beside the heading, never inside it: the heading holds only the world's name.
     const mark = h('div', { class: 'world-mark' });
     const head = h('div', { class: 'world-title' }, name, mark);
+    // What a folder holds is opened from the app that has the folder.
+    if (ws.folder) return h('div', { class: 'world-title' }, name);
     try {
       mountWaymark(mark, { world: { id: ws.id, name: ws.meta.name || 'World' }, reader: waymarkReader(ws), tool: 'mapper', phone: isPhone() });
       // The globe alone says nothing to a person who does not know it: its name, "Open with", stands
@@ -2148,7 +2357,7 @@ export class App {
     if (this.writer.depth() === 0) return ALL_MAPS;
     const f = fromAddress(this.writer.state());
     if (!f) return null;
-    if (!f.world) return ALL_WORLDS;
+    if (!f.world) return this.host ? null : ALL_WORLDS;
     if (f.world !== ws.id) return null;
     if (f.layout) return LAYOUT_BACK;
     if (f.element) return str(ws.store.get(f.element), 'name');
@@ -2173,9 +2382,11 @@ export class App {
     if (!thumb) b.append(...text);
     else {
       const box = h('span', { class: 'row-thumb', 'aria-hidden': 'true' });
-      const small = r.kind === 'picture' ? smallPicture(r.picture) : null;
+      // An app's page asks for the picture of the map it draws, and for none in a list.
+      const letter = r.kind === 'plan' || !!ws.folder;
+      const small = r.kind === 'picture' && !letter ? smallPicture(r.picture) : null;
       // A plan has no picture: the home's ring with its letter, never an empty tile.
-      if (r.kind === 'plan') box.append(h('span', { class: 'wring' }, initial(r.name)));
+      if (letter) box.append(h('span', { class: 'wring' }, initial(r.name)));
       if (small) {
         const img = h('img', { alt: '', loading: 'lazy', decoding: 'async', width: '480', height: '270', draggable: 'false' });
         img.addEventListener('error', () => img.remove(), { once: true });
@@ -2191,7 +2402,8 @@ export class App {
     return li;
   }
 
-  private async mapsPage(ws: WorldState, gen: number): Promise<void> {
+  /** `stood`: the page is drawn again where the person stands on it, on a newer reading of its world. */
+  private async mapsPage(ws: WorldState, gen: number, stood: Place | null = null): Promise<void> {
     const signal = this.leave.signal;
     document.title = `${ws.meta.name} · OnlyWorlds mapper`;
     const status = h('div', { class: 'status-page', 'aria-live': 'polite' });
@@ -2213,7 +2425,7 @@ export class App {
     // put back only when the history leaves that entry for this page (Back, or Back again after
     // Forward). Come by the way home or a link, the page stands as it first does. A reload of the map
     // keeps the place, since it rides on that entry: Back after it still finds it.
-    const place = backPlace(this.left, ws.id);
+    const place = stood ?? backPlace(this.left, ws.id);
     this.left = null;
     if (place?.open.includes('maps')) open.add(list);
     if (place?.open.includes('layouts')) open.add(layoutList);
@@ -2225,13 +2437,18 @@ export class App {
       draw: !row,
     } });
     // The way home, in the house's back control: an arrow and the name of where it goes.
-    const crumb = h('p', { class: 'crumb' }, this.linkTo({ ...HOME, sort: this.homeSort === 'maps' ? 'maps' : null }, 'back-to', ...backWords(ALL_WORLDS)));
+    // A folder's world has no home to go back to.
+    const crumb = ws.folder ? null : h('p', { class: 'crumb' }, this.linkTo({ ...HOME, sort: this.homeSort === 'maps' ? 'maps' : null }, 'back-to', ...backWords(ALL_WORLDS)));
+    const gone = this.hostSaid;
+    const unread = ws.folder ? unreadWords(ws.folder.files.unread) : null;
     const section = h('section', { class: 'intro world-page column' },
       this.session ? h('div', { class: 'world-head' }, crumb, this.accountBox()) : crumb,
       this.worldHeading(ws),
       this.readerNote(ws),
       this.keyNote && ws.reader === 'key' ? h('p', { class: 'note' }, this.keyNote) : null,
       this.droppedNote(ws),
+      gone ? h('p', { class: 'said', role: 'status' }, gone) : null,
+      unread ? h('p', { class: 'note' }, unread) : null,
       status, countLine,
       // The Layouts first, so they are never under a long Maps part: the saved layouts under the count,
       // then, a line of its own, the press that draws one now.
@@ -2240,6 +2457,13 @@ export class App {
       h('section', { class: 'maps-part', 'aria-labelledby': 'maps-h' },
         h('h2', { id: 'maps-h' }, 'Maps', mapsCount), ws.board && !ws.board.off ? this.newMap(ws, gen) : null, mapsWords, list));
     this.page.append(section);
+    if (ws.folder) this.again = async (next) => () => {
+      const at = keep(null)!.place;
+      const now = this.newer();
+      clear(this.page);
+      this.hostSaid = gone;
+      return this.mapsPage(next, now, { ...at, draw: false });
+    };
     ws.onWait = (l) => {
       clear(status);
       if (l) status.append(h('p', { class: 'wait' }, l));
@@ -2274,7 +2498,7 @@ export class App {
       clear(list);
       clear(layoutList);
       // The rows the home's count takes (a row whose id is not an id is counted on neither).
-      const maps = ws.store.ofType('map').filter((m) => isId(m.id));
+      const maps = ws.store.ofType('map').filter((m) => isId(m.id) || !!ws.folder);
       const readings = maps.map((m) => readMap(m, maps));
       readings.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
       const isLayout = (r: MapReading) => r.kind === 'layout' || r.kind === 'layout3d';
@@ -2282,8 +2506,8 @@ export class App {
       // layouts by name. Layouts come first on the page, above the Maps.
       const parts: [HTMLElement, HTMLElement, Ordered<MapReading>[], string, HTMLElement, 'maps' | 'layouts'][] = [
         // What this reader is served, never the world's whole: the empty lines say so.
-        [layoutList, layoutsCount, readings.filter(isLayout).map((map) => ({ map, depth: 0 })), 'No layouts you can see.', layoutsWords, 'layouts'],
-        [list, mapsCount, mapTree(readings.filter((r) => !isLayout(r))), 'No maps you can see in this world.', mapsWords, 'maps'],
+        [layoutList, layoutsCount, readings.filter(isLayout).map((map) => ({ map, depth: 0 })), ws.folder ? NO_LAYOUTS : 'No layouts you can see.', layoutsWords, 'layouts'],
+        [list, mapsCount, mapTree(readings.filter((r) => !isLayout(r))), ws.folder ? NO_MAPS : 'No maps you can see in this world.', mapsWords, 'maps'],
       ];
       for (const [ul, count, rs, none, words, part] of parts) {
         const said = partLine(part, rs.map((o) => o.map));
@@ -2563,6 +2787,7 @@ export class App {
   private layoutOffer(ws: WorldState, leaving: () => EntryState['back']): HTMLElement {
     const plan = countPlan(ws.meta.counts?.types as Record<string, unknown> | undefined);
     const over = plan.total !== null && plan.total > COUNT_CEILING;
+    if (ws.folder && plan.total === 0) return h('div', { class: 'links3d-offer' }, h('p', { class: 'note' }, NOTHING_TO_LAY_OUT));
     // After the world's saved layouts: the press, then what it does in one line (or why it is not
     // offered); a world large enough to keep a person waiting says so before the press.
     const long = !over ? longWords3d(plan.total) : null;
@@ -2576,6 +2801,7 @@ export class App {
 
   /** Who reads, for the hold's key: never the key itself. */
   private async whoReads(ws: WorldState): Promise<Who> {
+    if (ws.folder) return { reader: 'folder', world: ws.folder.world };
     if (ws.reader === 'account' && this.session) return { reader: 'account', login: this.session.username };
     if (ws.reader === 'key' && this.key) return { reader: 'key', hash12: await keyHash12(this.key) };
     return { reader: 'public' };
@@ -2588,7 +2814,7 @@ export class App {
    */
   private async layoutPage(ws: WorldState, gen: number): Promise<void> {
     document.title = `${HEAD} · ${ws.meta.name} · OnlyWorlds mapper`;
-    const leave = this.leave.signal;
+    let leave = this.leave.signal;
     let ctl: AbortController | null = null;
 
     /** The page's head and its box of lines, drawn again for each press. */
@@ -2611,6 +2837,39 @@ export class App {
       if (this.writer.depth() > 0) history.back();
       else this.go({ ...HOME, world: ws.id });
     };
+    const notesOf = (of: WorldState, pins: Row[] | null): string[] => [...(of.folder && !of.store.ofType('map').length ? [NO_MAPS] : []), UNSAVED_LINE, ...(pins === null ? [NO_PLATE_LINE] : [])];
+
+    /**
+     * A folder's world read again under a layout that is drawn: with every element and link it had, and no
+     * other, it keeps each place; else it is laid out again, holding what is there, in the view that stands.
+     */
+    const readAgain = (was: { rows: Row[]; answer: Links3dAnswer; rounded: Float64Array; holdLine: string | null }) => async (next: WorldState): Promise<() => unknown> => {
+      const anew = () => this.route();
+      const plan = countPlan(next.meta.counts?.types as Record<string, unknown> | undefined);
+      if (!plan.total || plan.total > COUNT_CEILING) return anew;
+      for (const t of plan.types) next.countRows.set(t, await next.api.all(t, undefined));
+      const rows = rowsOf(next, plan.types);
+      const pins = platePins(next);
+      let { answer, rounded, holdLine } = was;
+      if (!sameLinks(was.rows, rows, next.rung)) {
+        answer = await layOutOffPage({ rows, space: spaceOf(next.store.ofType('map'), pins), rung: next.rung, held: { ids: [...answer.ids], xyz: Float64Array.from(rounded) } }, leave);
+        if (!answer.ids.length && !answer.unplaced.length) return anew;
+        rounded = roundPoints(answer.points);
+        holdLine = keptWords(answer.fresh);
+      }
+      return async () => {
+        const view = this.map!;
+        ctl?.abort();
+        ctl = new AbortController();
+        gen = this.newer();
+        leave = this.leave.signal;
+        ws = next;
+        const buildMs = this.drawLayout(ws, rows, answer, rounded, holdLine, notesOf(ws, pins), [readAtWords(new Date(ws.readAt!)), KEPT_PAGE_LINE], () => void run(true), view);
+        this.links3d = { from: 'kept', fresh: answer.fresh, nodes: answer.ids.length, plate: answer.how.filter((x) => x === 'map').length, layoutMs: answer.ms, buildMs, ids: answer.ids, xyz: [...rounded], unplaced: [...answer.unplaced] };
+        this.again = readAgain({ rows, answer, rounded, holdLine });
+        await keepHold(this.holds.open, encodeHold(holdKey(ws.id, ws.rung, await this.whoReads(ws)), answer.ids, rounded, Date.now()));
+      };
+    };
 
     const run = async (fromNothing: boolean): Promise<void> => {
       ctl?.abort();
@@ -2620,6 +2879,7 @@ export class App {
       leave.addEventListener('abort', stopOnLeave, { once: true });
       this.links3d = null;
       this.floor3d = null;
+      this.again = null;
       let box = head();
       let key: string | null = null;
       const live = () => gen === this.gen && ctl === c && !c.signal.aborted;
@@ -2689,7 +2949,7 @@ export class App {
         // The Pins, for the plate: their own read and their own ceiling.
         let pins: Row[] | null;
         const pinTotal = (ws.meta.counts?.types as Record<string, unknown> | undefined)?.pin;
-        if (ws.done.has('pins')) pins = ws.store.ofType('pin');
+        if (ws.done.has('pins')) pins = platePins(ws);
         else if (typeof pinTotal === 'number' && pinTotal > PIN_CEILING) pins = null;
         else if (pinTotal === 0) pins = [];
         else {
@@ -2707,8 +2967,7 @@ export class App {
         const readAt = (ws.readAt ??= Date.now());
 
         // The rows as the count copies them, each with its type; the Maps and Pins as the method reads them.
-        const rows: Row[] = [];
-        for (const t of plan.types) for (const r of ws.countRows.get(t) ?? []) rows.push({ ...r, type: t });
+        const rows = rowsOf(ws, plan.types);
         const maps = ws.store.ofType('map');
         const space = spaceOf(maps, pins);
         n = rows.length;
@@ -2743,8 +3002,7 @@ export class App {
         // Where it is kept is said only where it is: the device's (the public's), this page's (an
         // account's or a key's), or nowhere when there is no storage (its own line says so).
         // The no-plate line says what is left out, so it stays over the map.
-        const notes: string[] = [UNSAVED_LINE];
-        if (pins === null) notes.push(NO_PLATE_LINE);
+        const notes = notesOf(ws, pins);
         const keptLine = !key || hold.state === 'no-store' ? null : isPublicKey(key) ? KEPT_DEVICE_LINE : KEPT_PAGE_LINE;
         const about: string[] = [readAtWords(new Date(readAt)), ...(keptLine ? [keptLine] : [])];
         if (hold.state === 'no-store') about.push(NO_STORE_LINE);
@@ -2753,6 +3011,7 @@ export class App {
           const holdLine = from === 'kept' ? keptWords(answer.fresh) : from === 'old' ? OLD_LINE : from === 'lost' ? LOST_LINE : null;
           buildMs = this.drawLayout(ws, rows, answer, rounded, holdLine, notes, about, () => void run(true));
           if (from === 'old' && key) this.oldDropped.delete(key);
+          if (ws.folder) this.again = readAgain({ rows, answer, rounded, holdLine });
         } catch (err) {
           console.error(err);
           // The drawing may have cleared the page: the head comes back before the line is said.
@@ -2806,7 +3065,7 @@ export class App {
    * no Markers, no Zones, no ground), through `readMap` and `build`. Nothing enters the world store,
    * so the world's maps list and its Pin counts never see it. Answers the builder's milliseconds.
    */
-  private drawLayout(ws: WorldState, rows: Row[], answer: Links3dAnswer, rounded: Float64Array, holdLine: string | null, notes: string[], about: string[], again: () => void): number {
+  private drawLayout(ws: WorldState, rows: Row[], answer: Links3dAnswer, rounded: Float64Array, holdLine: string | null, notes: string[], about: string[], again: () => void, stands: MapView | null = null): number {
     const ids = answer.ids;
     const byId = new Map<string, Row>();
     for (const r of rows) byId.set(r.id, r);
@@ -2824,13 +3083,15 @@ export class App {
     const slice: Slice = { mapId: MADE_UP_MAP, groundId: null, maps, pins: made.pins, markers: [], zones: [], bodies: rows, pinned: [...floor.ids] };
     const scene = build({ slice, reading, ground: null, rung: ws.rung, complete: true, pictureSize: null, versionOf: () => 1 }, new GraphCache());
 
-    this.map?.destroy();
-    clear(this.page);
-    this.page.className = 'page full';
+    if (!stands) {
+      this.map?.destroy();
+      clear(this.page);
+      this.page.className = 'page full';
+    }
     const pinById = new Map<string, Row>();
     for (const p of made.pins) pinById.set(p.id, p);
     const host = {
-      world: { id: ws.id, name: ws.meta.name },
+      world: ws.folder ? null : { id: ws.id, name: ws.meta.name },
       waymarkReader: waymarkReader(ws),
       writer: this.writer,
       measure: this.writer.current().measure,
@@ -2850,7 +3111,8 @@ export class App {
       mapName: (id: string) => mapName(ws.store.get(id)),
       calendar: () => this.calendarOf(ws, this.leave.signal),
     };
-    const mv = new MapView(host, this.page, reading, null, { at: null, element: null, flat: this.writer.current().view === 'flat', unsaved: true });
+    stands?.reads(host, reading, null);
+    const mv = stands ?? new MapView(host, this.page, reading, null, { at: null, element: null, flat: this.writer.current().view === 'flat', unsaved: true });
     this.map = mv;
     // Which picture this is, said only when it is not a fresh one; the press to draw a fresh one stays.
     mv.setExtra(h('p', { class: 'held3d' }, ...(holdLine ? [holdLine, ' '] : []), button(AGAIN_BUTTON, again, { class: 'again3d' })));
@@ -2861,10 +3123,11 @@ export class App {
 
   // ---- one element's maps
 
-  private async elementPage(ws: WorldState, a: Address, gen: number): Promise<void> {
+  /** `stands`: the view of the map it is open on, kept on a newer reading of the world. */
+  private async elementPage(ws: WorldState, a: Address, gen: number, stands: { view: MapView; map: string } | null = null): Promise<void> {
     const signal = this.leave.signal;
     const id = a.element!;
-    const s = this.statusPage('Reading the element');
+    const s = stands ? { line: () => undefined, fail: () => undefined } : this.statusPage('Reading the element');
     ws.onWait = (l) => l && s.line(l, 'wait');
     if (!isId(id)) return s.line('This is not an element id.', 'error');
     if (a.type && !(ELEMENT_TYPES as readonly string[]).includes(a.type)) return s.line(`This address names no element type called “${a.type}”.`, 'error');
@@ -2932,10 +3195,10 @@ export class App {
         all.length ? list : null));
       return;
     }
-    const open = a.map && readings.some((r) => r.id === a.map) ? a.map : readings[0].id;
+    const open = stands?.map ?? (a.map && readings.some((r) => r.id === a.map) ? a.map : readings[0].id);
     if (!a.map) this.writer.markShown(open);
     const nameEl = h('strong', { class: 'el-title' }, name);
-    if (got.body && type) {
+    if (got.body && type && !ws.folder) {
       try {
         mountWaymark(nameEl, { world: { id: ws.id, name: ws.meta.name }, element: { id, type, name }, reader: waymarkReader(ws), tool: 'mapper', phone: isPhone() });
       } catch {
@@ -2961,7 +3224,16 @@ export class App {
       h('p', {}, nameEl, ` · ${typeName(type)} · `, h('span', { class: 'on-maps' }, onMaps), fold),
       others);
     if (got.longWay) header.append(h('p', { class: 'note' }, 'The address has no type, so the element was found the long way, through its pins.'));
-    await this.mapPage(ws, { ...a, map: open }, gen, id, header);
+    const { longWay } = got;
+    await this.mapPage(ws, { ...a, map: open }, gen, id, header, stands && { view: stands.view, said: [], again: true }, async (next) => {
+      const [body = null] = type ? await next.api.byIds(type, [id]) : [];
+      const pins = next.store.ofType('pin').filter((p) => p.element_id === id);
+      // Gone from the world, or off the map it is open on: the page is made anew, and says what there is.
+      if (!body || !pins.some((p) => linkId(p.map) === open)) return () => this.route();
+      next.elements.set(key, { body, type, pins, longWay });
+      await this.readBodies(next, open);
+      return () => this.elementPage(next, a, this.newer(), { view: this.map!, map: open });
+    });
   }
 
   // ---- a Map
@@ -2975,9 +3247,10 @@ export class App {
 
   /**
    * `kept`: this map was only on this computer a moment ago, and its view stands: it is not drawn anew, only its
-   * board and what it stands in change. `said`: what the save had to say beside "saved".
+   * board and what it stands in change. `said`: what the save had to say beside "saved". `again`: it is the same
+   * map on a newer reading of its world. `takes`: how an element's page, whose map this is, takes the next one.
    */
-  private async mapPage(ws: WorldState, a: Address, gen: number, element: string | null, header: HTMLElement | null, kept: { view: MapView; said: string[] } | null = null): Promise<void> {
+  private async mapPage(ws: WorldState, a: Address, gen: number, element: string | null, header: HTMLElement | null, kept: { view: MapView; said: string[]; again?: boolean } | null = null, takes: App['again'] = null): Promise<void> {
     const signal = this.leave.signal;
     const mapId = a.map!;
     if (!element && !kept) {
@@ -3017,7 +3290,9 @@ export class App {
       const what = ground.picture ? 'Its picture, regions and lines are drawn under the pins' : 'It has no picture, so only its regions and lines are drawn';
       about.push(`The map ${ground.name} is placed ${where}. ${what}; its own pins are not drawn.`);
     }
-    if (reading.pictureRefused) notes.push('This map names a picture that is not on a secure (https) address, so it is not drawn.');
+    if (ws.folder) {
+      for (const r of [reading, ground]) if (r?.pictureRefused || r?.fileForUnsafe) notes.push(r.pictureRefused ? UNSAFE_ADDRESS : FILE_FOR_UNSAFE);
+    } else if (reading.pictureRefused) notes.push('This map names a picture that is not on a secure (https) address, so it is not drawn.');
     // Something drawn waits for this map, or a change begun before the tools went off waits for Try again.
     const waits = !!ws.board && (keptOn(ws.board, mapId) || (!!ws.board.off && ws.board.unconfirmed));
     if (!element && takesPins(reading.kind) && ws.board?.off && !waits) notes.push(ws.board.off);
@@ -3034,7 +3309,7 @@ export class App {
 
     let pictureSize: { w: number; h: number } | null = null;
     const host = {
-      world: { id: ws.id, name: ws.meta.name },
+      world: ws.folder ? null : { id: ws.id, name: ws.meta.name },
       waymarkReader: waymarkReader(ws),
       writer: this.writer,
       measure: a.measure,
@@ -3054,11 +3329,25 @@ export class App {
       goIn: (id: string) => this.go({ ...HOME, world: ws.id, map: id }),
       mapName: (id: string) => mapName(ws.store.get(id)),
       calendar: () => this.calendarOf(ws, signal),
+      ...(ws.folder ? { picture: (url: string) => this.appPicture(ws, [reading, ground], url) } : {}),
       ...(boardPage && !ws.board!.off ? { makeMapOf: (el: string) => this.go({ ...HOME, world: ws.id, fresh: 'picture', location: el, parent: mapId }) } : {}),
     };
     const mv = kept?.view ?? new MapView(host, this.page, reading, ground, { at: a.at, element, flat: a.view === 'flat' });
-    kept?.view.becomes(host, reading);
+    if (kept?.again) {
+      mv.reads(host, reading, ground);
+      // The picture that stays has said its size already, and says it no more.
+      pictureSize = (reading.picture && mv.pictures.get(reading.picture)?.natural) || null;
+    } else kept?.view.becomes(host, reading);
     this.map = mv;
+    if (ws.folder) this.again = takes ?? (async (next) => {
+      const row = next.store.typeOf(mapId) === 'map' ? next.store.get(mapId)! : null;
+      const now = row && readMap(row, next.store.ofType('map'));
+      // Gone, or drawn in another way from here on: the page is made anew.
+      if (!now || (now.kind === 'layout3d') !== (reading.kind === 'layout3d')) return () => this.route();
+      await this.readBodies(next, mapId);
+      if (counted(now.layout)) for (const t of countPlan(next.meta.counts?.types as Record<string, unknown> | undefined).types) next.countRows.set(t, await next.api.all(t, undefined));
+      return () => this.mapPage(next, this.writer.current(), this.newer(), null, null, { view: this.map!, said: [], again: true });
+    });
     if (header) mv.setExtra(header);
     // A board: a picture or a plan, on its own page (not an element's), for a writer.
     // Its tools off (a sign-in whose account has no PIN): read as any reader's, with the line that says why;
@@ -3152,7 +3441,7 @@ export class App {
     };
     const markerMaps = [mapId, ...(ground ? [ground.id] : [])];
     // Saved a moment ago, its rows are all here: nothing is read, and nothing on it blinks.
-    const whole = !!kept && (ws.done.has('pins') || ws.done.has(`pins@${mapId}`)) && ws.done.has(`markers@${mapId}`) && !zonesToRead(ws.store, mapId, null).length && !bodiesToRead(ws.store, mapId).size;
+    const whole = !!kept && (ws.done.has('pins') || ws.done.has(`pins@${mapId}`)) && ws.done.has(`markers@${mapId}`) && !zonesToRead(ws.store, mapId, ground?.id ?? null).length && markerMaps.every((m) => ws.done.has(`markers@${m}`)) && !bodiesToRead(ws.store, mapId).size;
     if (whole) for (const st of steps) st.state = 'done';
     let complete = whole;
     let countStarted = false;

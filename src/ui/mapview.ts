@@ -27,7 +27,7 @@ import { notThereWords, thereWords } from '../core/time-words';
 import type { ElementInfo, Item, ItemKind, LabelItem, LineItem, PinItem, Row, ZoneItem } from '../core/types';
 import { DOUBLE_MS, DOUBLE_PX, DoublePress, type Step } from '../core/ways';
 import { countsLine, elementsLine, nameWords, outLine, partialCountsLine, plural, type ReadSoFar } from '../core/words';
-import { Picture, type HeldPicture } from '../view/picture';
+import { Picture, type AppPicture, type HeldPicture } from '../view/picture';
 import { LIT_R, MARK_RING_R, PIN_R, readTheme, Renderer, SELECT_RING_R, MAP_SIGN, SKETCH_R, SKETCH_SELECTED_R, type Theme } from '../view/render';
 import type { Surface3D } from '../view/three3d';
 import { ownDrags } from './own-drags';
@@ -144,6 +144,8 @@ export interface MapViewHost {
   mapName(mapId: string): string;
   /** A picture this page holds, by the name the scene gives it. */
   held?(url: string): HeldPicture | null;
+  /** On a page an app holds: where the picture the scene names is had. */
+  picture?(url: string): AppPicture | null;
   /** What the bar says is on the map, where it is not the scene's own count. */
   counts?(shown: Scene): string;
   /** The calendar this world's dates are said in, or null; undefined while the page has no world to ask. */
@@ -453,7 +455,7 @@ export class MapView implements ModeHost {
     private host: MapViewHost,
     parent: HTMLElement,
     public reading: MapReading,
-    readonly ground: MapReading | null,
+    public ground: MapReading | null,
     opts: { at: At | null; element: string | null; flat?: boolean; unsaved?: boolean; arrives?: boolean },
   ) {
     this.at = opts.at;
@@ -899,6 +901,40 @@ export class MapView implements ModeHost {
       this.sketchSelected = null;
     }
   }
+
+  /**
+   * The same map, read again: the next scene handed in is of newer rows. What the person set stays: the camera,
+   * flat or 3D, the names, the links, the date and what is selected. A picture that is still the one is kept.
+   */
+  reads(host: MapViewHost, reading: MapReading, ground: MapReading | null): void {
+    const was = { host: this.host, reading: this.reading };
+    this.host = host;
+    this.reading = reading;
+    this.ground = ground;
+    this.calendarAsked = false;
+    this.readAgain = true;
+    for (const [url, pic] of this.pictures) {
+      if ((url === reading.picture || url === ground?.picture) && !pic.isOld(host.picture?.(url) ?? null)) continue;
+      this.pictures.delete(url);
+      pic.close();
+    }
+    if (reading.name !== was.reading.name) {
+      this.els.title.textContent = this.els.title.title = reading.name;
+      this.canvas.setAttribute('aria-label', `The map ${reading.name}. The List button lists what it places.`);
+    }
+    if (reading.words !== was.reading.words) this.kindEl.textContent = reading.words;
+    this.syncViewBtn();
+    if (JSON.stringify(host.path ?? []) !== JSON.stringify(was.host.path ?? [])) {
+      this.root.querySelector('.path')?.remove();
+      const path = this.pathRow();
+      if (path) this.els.title.before(path);
+      this.foldPath();
+    }
+    if (host.backName !== was.host.backName) this.root.querySelector('.bar .back')?.replaceWith(backButton(host.backName ?? null, () => this.host.back()));
+  }
+
+  /** The next scene is of the map read again: what a press listed and is gone leaves the list. */
+  private readAgain = false;
 
   /** Whether the list of elements was open when the board was swapped: the next one's stands as it did. */
   private listWas: boolean | null = null;
@@ -1532,12 +1568,14 @@ export class MapView implements ModeHost {
     }
     for (const it of scene.items) {
       if (it.kind !== 'picture' || this.pictures.has(it.url)) continue;
-      const pic = new Picture(it.url, () => this.pictureChanged(pic), () => this.pictureWant(it.url), undefined, this.host.held?.(it.url) ?? null);
+      const pic = new Picture(it.url, () => this.pictureChanged(pic), () => this.pictureWant(it.url), undefined, this.host.held?.(it.url) ?? null, this.host.picture?.(it.url) ?? null);
       this.pictures.set(it.url, pic);
       void pic.load();
     }
     // Keep only selected items the map still holds, there at this date or not.
     for (const id of [...this.selection]) if (!whole.byId.has(id)) this.selection.delete(id);
+    if (this.readAgain) this.many = this.many.filter((id) => whole.byId.has(id));
+    this.readAgain = false;
     // A sketch just made an element: its Pin selected, its card open, as soon as the scene draws it.
     const want = this.selectOnDraw;
     if (want && whole.byId.has(want) && !this.sketchSelected) {
@@ -2385,8 +2423,8 @@ export class MapView implements ModeHost {
       if (pic.state === 'reading') line(`${whose} is being read.`, 'progress');
       else if (pic.state === 'decoding') line(`${whose} is being decoded.`, 'progress');
       else if (pic.state === 'failed') {
-        box.append(h('p', { class: 'failure' }, `${whose} did not load; the map is drawn without it. `, button('Try again', () => this.retryPicture(url), { class: 'retry' })));
-      }
+        box.append(h('p', { class: 'failure' }, pic.said ? `${pic.said} ` : `${whose} did not load; the map is drawn without it. `, pic.again ? button('Try again', () => this.retryPicture(url), { class: 'retry' }) : null));
+      } else if (pic.said) line(pic.said, 'note');
     }
     if (s) {
       const o = outLine(s);
@@ -2435,7 +2473,7 @@ export class MapView implements ModeHost {
   private retryPicture(url: string): void {
     const old = this.pictures.get(url);
     old?.close();
-    const pic = new Picture(url, () => this.pictureChanged(pic), () => this.pictureWant(url), undefined, this.host.held?.(url) ?? null);
+    const pic = new Picture(url, () => this.pictureChanged(pic), () => this.pictureWant(url), undefined, this.host.held?.(url) ?? null, this.host.picture?.(url) ?? null);
     this.pictures.set(url, pic);
     void pic.load();
     this.renderStatus();

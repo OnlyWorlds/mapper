@@ -367,3 +367,14 @@ describe('the address writer', () => {
     expect(h.url).toBe(`?world=${W}&map=${M1}&at=1,2,3`);
   });
 });
+
+describe('a page that begins on this entry', () => {
+  it('is another address with nothing before it to go back to, and the entries before it stay the browser’s', () => {
+    const h = new FakeHistory(`?world=${W}`);
+    const w = new AddressWriter(h, () => h.url, new FakeTimers());
+    w.push({ ...parseAddress(`?world=${W}`), map: M1 });
+    expect(w.depth()).toBe(1);
+    w.restart({ ...parseAddress(`?world=${W}`), map: M2 });
+    expect([h.entries.length, w.depth(), w.shownMap(), w.current().map, fromAddress(w.state())]).toEqual([2, 0, M2, M2, null]);
+  });
+});

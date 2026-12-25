@@ -2,17 +2,27 @@ import '@onlyworlds/sdk/waymark.css';
 import './style.css';
 import { isSignInCallback, startSignInCallback, sweepStaleRecord } from './auth/signin';
 import { App } from './app';
+import { watchHands } from './host/hands';
+import { findHost } from './host/host';
+import { keepOnPageAlone } from './ui/said';
 import { guardSecondHalves } from './ui/second-half';
+
+// Held by an app that hands it a folder's world, the page has no sign-in and leaves nothing in the browser.
+const host = findHost(window);
+if (host) {
+  keepOnPageAlone();
+  watchHands();
+}
 
 // The callback's code leaves the address before any other request to OnlyWorlds, and the first route
 // waits for its outcome; on any other load, a round trip nobody came back from is dropped.
-const callback = isSignInCallback() ? startSignInCallback() : null;
-if (!callback) sweepStaleRecord();
+const callback = !host && isSignInCallback() ? startSignInCallback() : null;
+if (!host && !callback) sweepStaleRecord();
 
 guardSecondHalves();
 
 const root = document.getElementById('app')!;
-const app = new App(root);
+const app = new App(root, host);
 
 // The page is done with the token when it leaves; a page back from the back/forward cache held a
 // token it revoked, so it signs out.
@@ -125,6 +135,10 @@ Object.defineProperty(window, '__mapper', {
     get draft() {
       return app.draftState();
     },
+    /** A folder an app handed over: of Maps, Pins, Zones and Markers, how many its reader served and how many the page holds. */
+    get folder() {
+      return app.folderState();
+    },
     /** Signed in or not: a yes or no, never the token. */
     get signedIn() {
       return app.signedIn;
@@ -140,4 +154,5 @@ Object.defineProperty(window, '__mapper', {
   }),
 });
 
-void app.start(callback);
+if (host) app.follow();
+else void app.start(callback);
