@@ -3,7 +3,10 @@
 // thread in the engines that do it so). The first draw comes first: the source is decoded into the
 // copy that fits the screen, which is drawn at once; the smaller copies are made from that copy;
 // then, when the source holds more, it is decoded once more into the largest copy, and the copies
-// between are made from that. At most two decodes of the source, one after the other, never three.
+// between are made from that. At most two decodes of the source, one after the other, never three
+// (a photo out of a folder has one more, to a few pixels, to see which way up it is).
+import { FILE_FOR_WEB, NOT_IN_FOLDER, NOT_SHOWN, WEB_OFFLINE, WEB_UNREACHED } from '../host/words';
+
 export const PICTURE_LIMIT_MS = 45_000;
 /** The largest copy's longer side: a 3D ground texture's default cap, and the flat view's too. */
 export const MAX_SIDE = 4096;
@@ -80,9 +83,10 @@ function timeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   });
 }
 
-async function sizeOf(src: string): Promise<{ w: number; h: number; img: HTMLImageElement }> {
+async function sizeOf(src: string, cors = false): Promise<{ w: number; h: number; img: HTMLImageElement }> {
   const img = new Image();
   img.decoding = 'async';
+  if (cors) img.crossOrigin = 'anonymous';
   const loaded = new Promise<void>((res, rej) => {
     img.onload = () => res();
     img.onerror = () => rej(new Error('The picture could not be read'));
@@ -116,6 +120,38 @@ export interface HeldPicture {
   h: number;
 }
 
+/** Why a picture an app's page wanted is not there, in the page's words, and whether asking again may bring it. */
+export class PictureSaid extends Error {
+  constructor(
+    readonly words: string,
+    readonly again: boolean,
+  ) {
+    super(words);
+  }
+}
+
+/**
+ * A picture on a page an app holds. Its address is read as an image and by no other road, since such a page may
+ * ask the web for a picture and for nothing else; its file is asked of the app. With both, the file is drawn
+ * where the address cannot be reached.
+ */
+export interface AppPicture {
+  address: string | null;
+  /** `key`: another file has another. `ask` throws a `PictureSaid`. */
+  file: { key: string; ask: () => Promise<HeldPicture> } | null;
+  /** The page asks for one picture at a time: `go` runs when it is this one's turn. */
+  turn: <T>(go: () => Promise<T>) => Promise<T>;
+}
+
+/** Which way up a photo is drawn is written beside its pixels: where its two sides are told the other way round, they are turned. */
+async function upright(p: HeldPicture): Promise<HeldPicture> {
+  if (p.w === p.h || (p.blob.type !== 'image/jpeg' && p.blob.type !== 'image/webp')) return p;
+  const small = await createImageBitmap(p.blob, { resizeWidth: 64 });
+  const turned = small.width !== small.height && small.width > small.height !== p.w > p.h;
+  small.close();
+  return turned ? { blob: p.blob, w: p.h, h: p.w } : p;
+}
+
 export class Picture {
   state: PictureState = 'reading';
   natural: { w: number; h: number } | null = null;
@@ -123,7 +159,12 @@ export class Picture {
   times: PictureTimes = { readMs: null, firstCopyMs: null, allCopiesMs: null };
   /** True when the host sent no CORS header and the picture was read as a plain image. */
   plain = false;
+  /** On a page an app holds: why there is no picture, or why this is the one in the folder. */
+  said: string | null = null;
+  /** Whether Try again may bring it. */
+  again = true;
   private closed = false;
+  private readonly left = new AbortController();
 
   constructor(
     readonly url: string,
@@ -132,10 +173,56 @@ export class Picture {
     private wantPx: () => number = () => 1024,
     private limitMs = PICTURE_LIMIT_MS,
     private readonly held: HeldPicture | null = null,
+    private readonly app: AppPicture | null = null,
   ) {}
 
+  /** Nothing is asked of the web for it. */
   get isHeld(): boolean {
-    return this.held !== null;
+    return this.held !== null || (this.app !== null && !this.app.address);
+  }
+
+  /** Read again with this in hand, it could be another: it failed, or the file it may be drawn from is not the same. */
+  isOld(now: AppPicture | null): boolean {
+    return this.state === 'failed' || this.app?.file?.key !== now?.file?.key;
+  }
+
+  /** `go`, ended at the time limit, and at once when the picture is let go: the next one's turn never waits for it. */
+  private within<T>(go: Promise<T>): Promise<T> {
+    const { signal } = this.left;
+    return timeout(new Promise<T>((res, rej) => {
+      const off = () => rej(new Error('let go'));
+      if (signal.aborted) off();
+      signal.addEventListener('abort', off, { once: true });
+      go.then(res, rej);
+    }), this.limitMs, 'time limit');
+  }
+
+  /** The picture on a page an app holds: its address with leave to use its pixels in 3D, then without, then its file. */
+  private async ofApp(app: AppPicture): Promise<{ source: Blob | HTMLImageElement; w: number; h: number }> {
+    const { address, file } = app;
+    let web: PictureSaid | null = null;
+    if (address) {
+      for (const cors of [true, false]) {
+        try {
+          const { img, w, h } = await this.within(sizeOf(address, cors));
+          this.plain = !cors;
+          return { source: img, w, h };
+        } catch (e) {
+          if (this.closed) throw e;
+          if (e instanceof Error && e.message === 'time limit') break;
+        }
+      }
+      web = new PictureSaid(navigator.onLine ? WEB_UNREACHED : WEB_OFFLINE, true);
+      if (!file) throw web;
+    }
+    try {
+      const got = await this.within(file!.ask());
+      const { blob, w, h } = await upright(got).catch(() => { throw new PictureSaid(NOT_SHOWN, false); });
+      if (web) this.said = FILE_FOR_WEB;
+      return { source: blob, w, h };
+    } catch (e) {
+      throw web ?? (e instanceof PictureSaid ? e : new PictureSaid(NOT_IN_FOLDER, true));
+    }
   }
 
   async load(): Promise<void> {
@@ -145,7 +232,13 @@ export class Picture {
     try {
       let source: Blob | HTMLImageElement;
       let objectUrl: string | null = null;
-      if (this.held) source = this.held.blob;
+      let size: { w: number; h: number } | null = this.held;
+      if (this.app) {
+        const app = this.app;
+        const got = await app.turn(() => (this.closed ? Promise.reject(new Error('let go')) : this.ofApp(app)));
+        source = got.source;
+        size = got;
+      } else if (this.held) source = this.held.blob;
       else try {
         const res = await fetch(this.url, { mode: 'cors', signal: AbortSignal.timeout(this.limitMs) });
         if (!res.ok) throw new Error(String(res.status));
@@ -164,7 +257,7 @@ export class Picture {
       this.onChange();
       const t1 = performance.now();
       // (A held picture's size is known: a `blob:` address is not drawn by every engine under the page's policy.)
-      const size = this.held ?? (objectUrl ? await sizeOf(objectUrl) : { w: (source as HTMLImageElement).naturalWidth, h: (source as HTMLImageElement).naturalHeight });
+      size ??= (objectUrl ? await sizeOf(objectUrl) : { w: (source as HTMLImageElement).naturalWidth, h: (source as HTMLImageElement).naturalHeight });
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       this.natural = { w: size.w, h: size.h };
       // The size is known: said at once, so a Map with no written size takes its frame now, before
@@ -193,15 +286,22 @@ export class Picture {
         this.onChange();
       }
       this.times.allCopiesMs = performance.now() - t1;
-    } catch {
+    } catch (e) {
       if (this.closed) return;
       this.state = this.levels.length ? 'ready' : 'failed';
+      if (this.app && this.state === 'failed') {
+        // It came, and could not be drawn.
+        const why = e instanceof PictureSaid ? e : new PictureSaid(NOT_SHOWN, false);
+        this.said = why.words;
+        this.again = why.again;
+      }
       this.onChange();
     }
   }
 
   close(): void {
     this.closed = true;
+    this.left.abort();
     for (const l of this.levels) l.bitmap.close();
     this.levels = [];
   }
