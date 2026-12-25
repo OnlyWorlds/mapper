@@ -340,6 +340,21 @@ async function opens() {
   await look(world(files('Nothing', { of: [] }), 'f'));
   check('an empty world is its list, and says so', (await seen(page, 'There are no elements to lay out yet. They are made in Atlas.')) && (await seen(page, 'This world has no maps yet. A map is made in Atlas.')) && at(page) === `?world=${W}`);
   is('with nothing to press', await page.locator('a, button, input').count(), 0);
+
+  // No Map, and something that could not be read: nothing is said to be missing, on the list or on the layout.
+  const NONE = ['This world has no maps yet', 'This world has no saved layouts', 'There are no elements'];
+  const denied = async () => { const t = await text(page); return NONE.filter((l) => t.includes(l)); };
+  await look(world(files('Maps unlisted', { of: people }), 'i', { unlisted: ['spatial/map'] }));
+  check('with no Map and a folder not listed, the world opens on its list', (await seen(page, 'Maps unlisted', '.world-name')) && at(page) === `?world=${W}`, page.url());
+  check('which speaks of what could be read', (await seen(page, 'No maps in what could be read.', '.maps')) && (await seen(page, 'No layouts in what could be read.', '.layouts')) && (await seen(page, '1 folder could not be read.', '.world-page')), await text(page));
+  is('and says of nothing that it is not there', await denied(), []);
+  await page.goto(`${app.base}/?world=${W}&layout=by-links-3d`);
+  await page.waitForFunction(() => window.__mapper.links3d, null, { timeout: 15000 });
+  is('nor does the layout, which says the folder', [await denied(), (await lines(page)).includes('1 folder could not be read.')], [[], true]);
+  await look(world([...files('A file broken', { of: people }), ['spatial/map/broken.json', '{']], 'j'));
+  check('a file that could not be read is enough for the list', (await seen(page, 'A file broken', '.world-name')) && (await seen(page, 'No maps in what could be read.', '.maps')) && at(page) === `?world=${W}`, page.url());
+  await look(world(files('Nothing known', { of: [] }), 'k', { unlisted: ['elements'] }));
+  check('with no element read, that is said the same way', (await seen(page, 'No elements to lay out in what could be read.')) && (await denied()).length === 0, await text(page));
   const many = Array.from({ length: 10_001 }, (_, i) => [`elements/character/${i}.json`, { id: `0196b0a5-0000-7000-8000-${String(i).padStart(12, '0')}`, name: `P ${i}` }]);
   await look(world(files('Many', { of: many }), 'g'));
   check('one past a layout’s limit is its list, and says so', (await seen(page, 'too many for the mapper to lay out here.', '.links3d-offer')) && at(page) === `?world=${W}`, page.url());
@@ -515,7 +530,8 @@ async function again() {
   await look(world(files('Salt Coast', { change: { [id(101)]: { x: 150, y: 250 }, [M.web]: { name: 'Isle, let go' } } })));
   check('let go, it is read as it is now', await seen(page, 'Isle, let go', '.map-name'), await text(page, '.map-name'));
 
-  // The Pins' folder could not be listed: the Pins stay. Listed again with one fewer, that one goes.
+  // The Pins' folder could not be listed: the Pins stay. Listed again with one fewer, that one goes: the page did so
+  // before it knew of such folders, too, and what holds that rule is the unit file (src/host/host.test.ts).
   const [still, pins] = [await state(), await mapper(page, (m) => m.pins().length)];
   const now = files('Salt Coast', { change: { [id(101)]: { x: 150, y: 250 }, [M.web]: { name: 'Isle, unlisted' } } });
   await look(world(now.filter(([path]) => !path.startsWith('spatial/pin/')), 'a', { unlisted: ['spatial/pin'] }));
@@ -609,6 +625,21 @@ async function again() {
   is('in the view that stands, as new', [(await laid()).fresh, (await state()).made, await seen(page, 'Dov', '.maplist')], [1, 1, true]);
   await page.locator('.again3d').click();
   check('and it can be laid out from nothing still', await page.waitForFunction(() => window.__mapper.links3d?.from === 'nothing' && window.__mapper.links3d.ids.length > 5, null, { timeout: 15000 }).then(() => true, () => false));
+
+  // A world with one Map opens straight on it: with its Pins' folder not listed the map says so, and no more once it is.
+  const alone = files('One map', { of: FOLDER.filter(([p, b]) => b.id === M.plan || b.map === M.plan || p.startsWith('elements/character/')) });
+  const word = async () => (await lines(page)).filter((l) => /could not be read/.test(l));
+  await look(world(alone.filter(([p]) => !p.startsWith('spatial/pin/')), 'one', { unlisted: ['spatial/pin'] }));
+  await seen(page, 'Cellar', '.map-name');
+  await whole(page);
+  is('a map whose Pins’ folder could not be listed says it', [at(page), await word(), await mapper(page, (m) => m.pins().length)], [`?world=${W}&map=${M.plan}`, ['1 folder could not be read.'], 0]);
+  await look(world(alone, 'one'));
+  await page.waitForFunction(() => window.__mapper.pins().length === 3, null, { timeout: 4000 }).catch(() => undefined);
+  await quiet(page);
+  is('listed, the Pins are there and the line is gone', [await word(), await mapper(page, (m) => m.pins().length)], [[], 3]);
+  await look(world([...alone, ['spatial/pin/broken.json', '{']], 'one'));
+  await quiet(page, 600);
+  is('a file alone is not said on a map', await word(), []);
   is('again: no error, no store', host.errors, []);
   await close();
 }
