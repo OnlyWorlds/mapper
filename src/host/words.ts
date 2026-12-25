@@ -26,7 +26,12 @@ export function mapGoneWords(name: string): string {
   return `The map ${name} is no longer in this folder.`;
 }
 
-/** Files of elements that are not read: a Map among them is missing from the list, and nothing else would say so. */
-export function unreadWords(n: number): string | null {
-  return n > 0 ? `${n.toLocaleString('en-US')} ${n === 1 ? 'file' : 'files'} could not be read.` : null;
+/**
+ * Files of elements that are not read, and folders of them that could not be listed: a Map among them is missing
+ * from the list, and nothing else would say so.
+ */
+export function unreadWords(files: number, folders: number): string | null {
+  const some = (n: number, one: string) => (n > 0 ? [`${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`] : []);
+  const what = [...some(files, 'file'), ...some(folders, 'folder')];
+  return what.length ? `${what.join(' and ')} could not be read.` : null;
 }

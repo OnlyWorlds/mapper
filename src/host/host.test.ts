@@ -41,9 +41,9 @@ describe('an app that holds the page', () => {
     expect(shown).toEqual([HOST_NONE]);
   });
 
-  describe('a file another program holds', () => {
+  describe('a file another program holds, and a folder that could not be listed', () => {
     type Body = object | null;
-    const answer = (files: Record<string, Body>, world = 'a') => ({ state: 'open', world, name: 'x', stamp: String(Math.random()), files: Object.entries({ 'world.json': { id: 'w', name: 'Salt Coast' }, ...files }).map(([path, b]) => ({ path, bytes: b && bytes(b) })) });
+    const answer = (files: Record<string, Body>, world = 'a', unlisted?: unknown) => ({ ...(unlisted === undefined ? {} : { unlisted }), state: 'open', world, name: 'x', stamp: String(Math.random()), files: Object.entries({ 'world.json': { id: 'w', name: 'Salt Coast' }, ...files }).map(([path, b]) => ({ path, bytes: b && bytes(b) })) });
     const M = 'elements/map/m.json';
     const isle = (name: string) => ({ [M]: { id: 'm', name } });
     /** What is shown after each answer: the world's name and its Maps', and how many files were not read; or the line. */
@@ -54,7 +54,7 @@ describe('an app that holds the page', () => {
       followHost({ world: () => new Promise((r) => waiting.push(r as never)), onLook: (cb) => (look = cb) }, async (r) => {
         if (r.state === 'said') return void shown.push(r.line);
         const api = new Api({ world: null, key: null, folder: r.folder });
-        shown.push([(await api.world()).name, (await api.all('map', undefined)).map((m) => m.name), r.folder.unread]);
+        shown.push([(await api.world()).name, (await api.all('map', undefined)).map((m) => m.name), r.folder.unread, ...(r.unlisted ? [r.unlisted] : [])]);
       });
       const settle = () => new Promise((r) => setTimeout(r, 20));
       let asked = 0;
@@ -107,6 +107,58 @@ describe('an app that holds the page', () => {
       p.waiting[1](answer(isle('Older, late')));
       await p.settle();
       expect(await p.next(answer({ [M]: null }))).toEqual(['Salt Coast', ['Newest'], 0]);
+    });
+
+    const N = 'elements/map/n.json';
+    const two = { ...isle('Isle'), [N]: { id: 'n', name: 'Ness' } };
+    const MAPS = ['elements/map'];
+
+    it('a folder not listed keeps what it had, answer after answer; listed again, a file it lacks is gone', async () => {
+      const { next } = play();
+      await next(answer(two));
+      expect(await next(answer({}, 'a', MAPS))).toEqual(['Salt Coast', ['Isle', 'Ness'], 0]);
+      expect(await next(answer({}, 'a', MAPS))).toEqual(['Salt Coast', ['Isle', 'Ness'], 0]);
+      expect(await next(answer(isle('Isle')))).toEqual(['Salt Coast', ['Isle'], 0]);
+      expect(await next(answer({}, 'a', MAPS))).toEqual(['Salt Coast', ['Isle'], 0]);
+    });
+
+    it('with nothing kept of it and no file named, it is counted, once', async () => {
+      const { next } = play();
+      expect(await next(answer({}, 'a', [...MAPS, 'spatial/pin', 'spatial/pin']))).toEqual(['Salt Coast', [], 0, 2]);
+      expect(await next(answer(isle('Isle'), 'a', [...MAPS, 'spatial/pin']))).toEqual(['Salt Coast', ['Isle'], 0, 1]);
+      expect(await next(answer({}, 'a', [...MAPS, 'spatial/pin']))).toEqual(['Salt Coast', ['Isle'], 0, 1]);
+    });
+
+    it('a file that is named is taken as it is given', async () => {
+      const { next } = play();
+      await next(answer(two));
+      expect(await next(answer(isle('Isle, new'), 'a', MAPS))).toEqual(['Salt Coast', ['Isle, new', 'Ness'], 0]);
+    });
+
+    it('its path covers what is under it at any depth, and no neighbour of a longer name', async () => {
+      const { next } = play();
+      await next(answer(two));
+      expect(await next(answer({}, 'a', ['elements']))).toEqual(['Salt Coast', ['Isle', 'Ness'], 0]);
+      expect(await next(answer({}, 'a', ['elements/ma']))).toEqual(['Salt Coast', [], 0, 1]);
+    });
+
+    it('nothing is kept of it for another world, nor past an answer that is no world', async () => {
+      const { next } = play();
+      await next(answer(two));
+      expect(await next(answer({}, 'b', MAPS))).toEqual(['Salt Coast', [], 0, 1]);
+      await next(answer(two));
+      await next({ state: 'gone' });
+      expect(await next(answer({}, 'a', MAPS))).toEqual(['Salt Coast', [], 0, 1]);
+    });
+
+    it('a list of another shape is none, and an entry that is no word is passed over', async () => {
+      const { next } = play();
+      for (const odd of ['elements/map', 7, null, { 0: 'elements/map', length: 1 }]) {
+        await next(answer(two));
+        expect(await next(answer({}, 'a', odd))).toEqual(['Salt Coast', [], 0]);
+      }
+      await next(answer(two));
+      expect(await next(answer({}, 'a', [7, null, ['elements/map']]))).toEqual(['Salt Coast', [], 0]);
     });
   });
 

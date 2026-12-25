@@ -25,7 +25,7 @@ An app that shows this page in a view of its own can hand it the world of the fo
 
 | `window.owHost` | what it answers |
 |---|---|
-| `world()` | `{ state: 'open', world, name, stamp, files: [{ path, bytes }] }`, or `{ state }` alone: `none`, `gone` or `unreadable`. `world` is the app's own word for which world it is: another value is another world. `files` are `world.json` and the `.json` files under `elements/` and `spatial/`, each path from the folder, with forward slashes. A file named with `bytes: null` is one another program holds just now: the page goes on with it as it last read it in that world. |
+| `world()` | `{ state: 'open', world, name, stamp, files: [{ path, bytes }], unlisted }`, or `{ state }` alone: `none`, `gone` or `unreadable`. `world` is the app's own word for which world it is: another value is another world. `files` are `world.json` and the `.json` files under `elements/` and `spatial/`, each path from the folder, with forward slashes. A file named with `bytes: null` is one another program holds just now: the page goes on with it as it last read it in that world. `unlisted`, left out when there are none, names folders that are there and could not be listed just now (`elements/character`, or `elements` for all of it): what the page last had of them stays, and where it had nothing the world's page says that a folder could not be read. |
 | `onLook(cb)` | calls back when the world may have changed; the page then asks `world()` again. |
 | `picture(world, id)` | the picture a Map has in the folder: `{ state: 'ok', type, w, h, bytes }`, or `{ state }` alone: `none`, `refused` or `gone`. `w` and `h` are the picture's sides as a browser draws it, a photo's turn counted in. An app may leave it out. |
 

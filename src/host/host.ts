@@ -12,8 +12,11 @@ export interface HostFile {
 }
 
 export type HostAnswer =
-  /** `world` says which world it is, in the host's own word: another value is another world, whatever its name or id. */
-  | { state: 'open'; world: string; name: string; stamp: string; files: HostFile[] }
+  /**
+   * `world` says which world it is, in the host's own word: another value is another world, whatever its name or id.
+   * `unlisted`: folders that are there and could not be listed just now, so `files` may lack what is in them.
+   */
+  | { state: 'open'; world: string; name: string; stamp: string; files: HostFile[]; unlisted?: string[] }
   | { state: 'none' | 'gone' | 'unreadable' };
 
 export type HostPictureAnswer = { state: 'ok'; type: string; w: number; h: number; bytes: Uint8Array } | { state: 'none' | 'refused' | 'gone' };
@@ -26,8 +29,8 @@ export interface OwHost {
   picture?(world: string, id: string): Promise<HostPictureAnswer>;
 }
 
-/** What the page shows of an answer: the world, or one line in its place. */
-export type HostRead = { state: 'open'; world: string; folder: Folder } | { state: 'said'; line: string };
+/** What the page shows of an answer: the world, with how many of its folders nothing is known of, or one line in its place. */
+export type HostRead = { state: 'open'; world: string; folder: Folder; unlisted: number } | { state: 'said'; line: string };
 
 export function findHost(on: unknown): OwHost | null {
   const host = (on as { owHost?: Partial<OwHost> | null }).owHost;
@@ -45,11 +48,12 @@ export interface HadFiles {
 /**
  * The host's answer, read, and its files as the next answer may need them (null where it is no world's). It never
  * throws: a host that fails to answer is a folder that cannot be reached. `had`: a file named with no bytes is
- * held by another program and not gone, so it is read as it last was in this world.
+ * held by another program and not gone, and one not named may be in a folder that could not be listed; each is
+ * read as it last was in this world.
  */
 export async function readHost(host: OwHost, had: HadFiles | null = null): Promise<{ read: HostRead; files: HadFiles | null }> {
   const none = (line: string) => ({ read: said(line), files: null });
-  let a: { state?: unknown; world?: unknown; files?: unknown } | null;
+  let a: { state?: unknown; world?: unknown; files?: unknown; unlisted?: unknown } | null;
   try {
     a = (await host.world()) as typeof a;
   } catch (err) {
@@ -69,13 +73,25 @@ export async function readHost(host: OwHost, had: HadFiles | null = null): Promi
     if (got) bytes.set(f.path, got);
     return [{ path: f.path, bytes: got ?? new Uint8Array() }];
   });
+  const named = new Set(files.map((f) => f.path));
+  let unlisted = 0;
+  for (const path of new Set(Array.isArray(a.unlisted) ? a.unlisted.filter((p): p is string => typeof p === 'string') : [])) {
+    const under = (file: string) => file.startsWith(`${path}/`);
+    for (const [file, was] of last ?? []) {
+      if (!under(file) || named.has(file)) continue;
+      named.add(file);
+      bytes.set(file, was);
+      files.push({ path: file, bytes: was });
+    }
+    if (![...named].some(under)) unlisted++;
+  }
   const answer = (read: HostRead) => ({ read, files: { world, bytes } });
   if (!files.some((f) => f.path === 'world.json')) return answer(said(HOST_GONE));
   try {
     // Read in an app alone: the mapper on the web never asks for this part of its code.
     const { Folder } = await import('./folder');
     const folder = await Folder.open(files);
-    return answer(folder ? { state: 'open', world, folder } : said(HOST_UNREADABLE));
+    return answer(folder ? { state: 'open', world, folder, unlisted } : said(HOST_UNREADABLE));
   } catch (err) {
     console.warn('the app handed over a world that did not open', err);
     return answer(said(HOST_UNREADABLE));

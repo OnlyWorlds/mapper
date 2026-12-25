@@ -133,8 +133,8 @@ interface WorldState {
   mapAttempt: { name: string; attempt: CreateAttempt } | null;
   /** Said once on the world's page: sketches dropped because the person no longer builds this world. */
   dropped?: string | null;
-  /** The folder it was read from, and the app's own word for which world that is. */
-  folder?: { files: Folder; world: string };
+  /** The folder it was read from, the app's own word for which world that is, and how many folders in it could not be listed. */
+  folder?: { files: Folder; world: string; unlisted: number };
 }
 
 /** A sign-out drops something: acts waiting for the PIN or to be sent, creates not yet confirmed, or sketches. */
@@ -570,7 +570,7 @@ export class App {
     let next: WorldState | null = null;
     if (read.state === 'open') {
       try {
-        next = await this.readFolder(read.folder, read.world);
+        next = await this.readFolder({ files: read.folder, world: read.world, unlisted: read.unlisted });
       } catch (err) {
         console.error(err);
         line = HOST_UNREADABLE;
@@ -608,12 +608,12 @@ export class App {
   }
 
   /** The folder's world, with its Maps, Pins, Markers and Zones whole: they lie in memory, and every page draws from them. */
-  private async readFolder(files: Folder, world: string): Promise<WorldState> {
-    const api = new Api({ world: null, key: null, folder: files });
+  private async readFolder(folder: NonNullable<WorldState['folder']>): Promise<WorldState> {
+    const api = new Api({ world: null, key: null, folder: folder.files });
     const meta = await api.world();
     const ws: WorldState = {
       id: meta.id, reader: 'folder', api, store: new WorldStore(), meta: { ...meta, name: typeof meta.name === 'string' ? meta.name : '' }, rung: 'owner', account: null, done: new Set(['maps', 'pins']), pinCounts: null, countsNote: null, countRows: new Map(), readAt: Date.now(),
-      graphs: new GraphCache(), elements: new Map(), onWait: () => {}, board: null, lists: new Map(), mapAttempt: null, folder: { files, world },
+      graphs: new GraphCache(), elements: new Map(), onWait: () => {}, board: null, lists: new Map(), mapAttempt: null, folder,
     };
     for (const type of ['map', 'pin', 'marker', 'zone']) ws.store.put(type, await api.all(type, undefined));
     for (const m of ws.store.ofType('map')) ws.done.add(`markers@${m.id}`);
@@ -2440,7 +2440,7 @@ export class App {
     // A folder's world has no home to go back to.
     const crumb = ws.folder ? null : h('p', { class: 'crumb' }, this.linkTo({ ...HOME, sort: this.homeSort === 'maps' ? 'maps' : null }, 'back-to', ...backWords(ALL_WORLDS)));
     const gone = this.hostSaid;
-    const unread = ws.folder ? unreadWords(ws.folder.files.unread) : null;
+    const unread = ws.folder ? unreadWords(ws.folder.files.unread, ws.folder.unlisted) : null;
     const section = h('section', { class: 'intro world-page column' },
       this.session ? h('div', { class: 'world-head' }, crumb, this.accountBox()) : crumb,
       this.worldHeading(ws),
