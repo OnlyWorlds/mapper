@@ -5,8 +5,11 @@
 // starts. Nothing here writes: a board's writes go through net/write.ts, which takes no page's
 // signal and shares this queue. Reads on an account token that answer 401
 // are the sign-in ending, said once by the page, never a world's failure.
+// A folder an app handed over is read here too, from its files in place of the server: the same reads, one
+// at a time and stopped as any other, with no time limit and nothing to wait out.
 import { OwApiError, OwNetworkError, OwV2Client, type OwAccountWorld, type OwElement, type OwMe, type OwWorldMeta } from '@onlyworlds/sdk';
 import type { Row } from '../core/types';
+import type { Folder } from '../host/folder';
 
 export const TIME_LIMIT_MS = 30_000;
 export const BASE_URL = 'https://www.onlyworlds.com/api/v2';
@@ -19,9 +22,10 @@ export class TimeLimitError extends Error {
 
 /**
  * Why a read failed. Only `network` sends a person to check the connection: `unreadable` is an
- * answer that came but could not be read, `page` an error in this page's own code.
+ * answer that came but could not be read, `page` an error in this page's own code, `folder` a read of
+ * a folder's files that did not answer.
  */
-export type FailureKind = 'timeout' | 'network' | 'not-found' | 'refused' | 'server' | 'stopped' | 'unreadable' | 'page' | 'ended';
+export type FailureKind = 'folder' | 'timeout' | 'network' | 'not-found' | 'refused' | 'server' | 'stopped' | 'unreadable' | 'page' | 'ended';
 
 export class ReadFailure extends Error {
   constructor(
@@ -54,6 +58,8 @@ export function failureWords(f: ReadFailure, what: string): string {
       return `The ${what} read failed inside this page, not on the way.`;
     case 'ended':
       return ENDED_LINE;
+    case 'folder':
+      return `The ${what} could not be read from this folder.`;
   }
 }
 
@@ -77,6 +83,11 @@ export function asFailure(e: unknown): ReadFailure {
   console.error(e);
   if (e instanceof SyntaxError) return new ReadFailure('unreadable', null, e.message);
   return new ReadFailure('page', null, e instanceof Error ? e.message : String(e));
+}
+
+/** The same, of a read that never left the page: nothing about a server or a connection is true of it. */
+function ofFolder(f: ReadFailure): ReadFailure {
+  return f.kind === 'stopped' || f.kind === 'not-found' || f.kind === 'page' ? f : new ReadFailure('folder', f.status, f.message);
 }
 
 const stopped = () => new DOMException('stopped', 'AbortError');
@@ -113,6 +124,8 @@ export interface ApiOptions {
   /** Called while a 429 is waited out, with the seconds left (0 when reading again). */
   onWait?: (seconds: number) => void;
   fetch?: typeof globalThis.fetch;
+  /** A world's folder, read in the server's place: with it no world, key or token is named, and `fetch` is not used. */
+  folder?: Folder;
 }
 
 const sleep = (ms: number, signals: readonly AbortSignal[]) =>
@@ -142,6 +155,8 @@ export class Api {
   private active: AbortSignal | undefined;
   /** Requests sent, 429 retries included. */
   calls = 0;
+  /** A folder's types read whole, by type. */
+  private readonly whole = new Map<string, Promise<Row[]>>();
 
   constructor(o: ApiOptions) {
     this.#o = o;
@@ -183,7 +198,10 @@ export class Api {
       }
     };
     const common = { pageSize: 1000, baseUrl: o.baseUrl ?? BASE_URL, fetch: timed, client: 'mapper' };
-    this.#client = o.token
+    // The SDK reads a folder keyless and with no world only through the folder's own fetch, so that one is never wrapped.
+    this.#client = o.folder
+      ? new OwV2Client({ pageSize: 1000, baseUrl: common.baseUrl, fetch: o.folder.fetch })
+      : o.token
       ? new OwV2Client({ ...common, apiKey: o.token, world: o.world ?? undefined })
       : o.key
         ? new OwV2Client({ ...common, apiKey: o.key })
@@ -206,12 +224,16 @@ export class Api {
     const go = () => {
       if (signal?.aborted || this.stop.signal.aborted) return Promise.reject(stopped());
       this.active = signal;
-      return fn().finally(() => {
+      return fn().then((got) => {
+        // A folder answers whether or not anybody still waits: a read stopped meanwhile ends as one cut short does.
+        if (this.#o.folder && (signal?.aborted || this.stop.signal.aborted)) throw stopped();
+        return got;
+      }).finally(() => {
         this.active = undefined;
       });
     };
     return this.queue.run(go).catch((e) => {
-      const f = asFailure(e);
+      const f = this.#o.folder ? ofFolder(asFailure(e)) : asFailure(e);
       // On the token, a 401 is the sign-in ending: said once by the page, and nothing more is read.
       if (this.#o.token && f.status === 401) {
         if (!this.ended) {
@@ -249,6 +271,12 @@ export class Api {
     return this.run(() => this.#client.get(type, id), signal);
   }
 
+  /** Rows as this reader has them: a folder's Maps with the key of their picture's file. */
+  private rows(type: string, data: unknown): Row[] {
+    const got = data as Row[];
+    return type === 'map' && this.#o.folder ? this.#o.folder.withPictures(got) : got;
+  }
+
   /** Every page of a list, each page its own request, `onPage` after each. */
   async all(type: string, filter: Record<string, string> | undefined, onPage?: (rows: Row[], page: number) => void, expand?: string[], signal?: AbortSignal): Promise<Row[]> {
     const rows: Row[] = [];
@@ -256,7 +284,7 @@ export class Api {
     let page = 0;
     do {
       const p = await this.run(() => this.#client.list(type, { limit: 1000, cursor, filter, expand }), signal);
-      const got = p.data as unknown as Row[];
+      const got = this.rows(type, p.data);
       rows.push(...got);
       page++;
       onPage?.(got, page);
@@ -304,6 +332,20 @@ export class Api {
   /** Bodies by id, in calls of at most 200 (one type a call). */
   async byIds(type: string, ids: readonly string[], onCall?: (rows: Row[]) => void, signal?: AbortSignal): Promise<Row[]> {
     const out: Row[] = [];
+    if (this.#o.folder) {
+      // A folder may hold an id the server would not take in a list of ids: the type is read whole, once, and
+      // the ids looked up in it as they are written.
+      const ask = new Set(ids);
+      if (!this.whole.has(type)) this.whole.set(type, this.all(type, undefined));
+      const all = await this.whole.get(type)!.catch((e) => {
+        this.whole.delete(type);
+        throw e;
+      });
+      if (signal?.aborted) throw new ReadFailure('stopped', null, 'stopped');
+      out.push(...all.filter((r) => ask.has(r.id)));
+      onCall?.(out);
+      return out;
+    }
     for (let i = 0; i < ids.length; i += 200) {
       const part = ids.slice(i, i + 200);
       const p = await this.run(() => this.#client.list(type, { ids: part, limit: 1000 }), signal);

@@ -17,10 +17,14 @@ export interface MapReading {
   kind: MapKind;
   /** The list's words for the kind. */
   words: string;
-  /** The picture's address when it is `https:`, else null. */
+  /** What the drawn picture is called: its address when it is `https:`, else its file in the folder (`fileUrl`), else null. */
   picture: string | null;
-  /** True when the Map names a picture that is not on an `https:` address (never drawn). */
+  /** True when the Map names a picture that is not on an `https:` address (never drawn), and has no file to draw in its place. */
   pictureRefused: boolean;
+  /** The key of the picture's file, in a folder an app handed over; null for every Map read from the server. */
+  pictureFile: string | null;
+  /** True when the file is drawn because the address is not an `https:` one. */
+  fileForUnsafe: boolean;
   width: number | null;
   height: number | null;
   /** A whole, positive depth, else null. */
@@ -79,14 +83,32 @@ export function partLine(part: 'maps' | 'layouts', rs: readonly Pick<MapReading,
   return { line: 'Each is laid out from the world’s links.', kindSaid: k === 'layout' };
 }
 
+/**
+ * Where a Map read from a folder carries the key of its picture's file. A symbol, so no word in a world's own
+ * JSON can ever stand for it, and a Map read from the server never has it.
+ */
+export const PICTURE_FILE = Symbol('the file of a Map’s picture');
+
+const FILE = 'folder:';
+/** What a picture in the folder is called where another has an address: another file is another name. It is never asked for as an address. */
+export const fileUrl = (map: string, key: string): string => `${FILE}${encodeURIComponent(map)}/${encodeURIComponent(key)}`;
+export const isFileUrl = (url: string): boolean => url.startsWith(FILE);
+
+/** Which picture a Map is drawn on, as Atlas picks: its address when it says one, else its file. An address that is not a secure one is never asked, so there the file is drawn. */
+export function pickPicture(map: Row): Pick<MapReading, 'picture' | 'pictureRefused' | 'pictureFile' | 'fileForUnsafe'> {
+  const raw = map.image_url;
+  const address = httpsUrl(raw);
+  const unsafe = !address && typeof raw === 'string' && raw.trim() !== '';
+  const file = (map as { [PICTURE_FILE]?: string })[PICTURE_FILE] ?? null;
+  return { picture: address ?? (file !== null ? fileUrl(map.id, file) : null), pictureRefused: unsafe && file === null, pictureFile: file, fileForUnsafe: unsafe && file !== null };
+}
+
 export function readMap(map: Row, maps: readonly Row[], pins: readonly Row[] = []): MapReading {
   const lo = layoutOf(map, maps, pins);
-  const raw = map.image_url;
-  const picture = httpsUrl(raw);
-  const pictureRefused = !picture && typeof raw === 'string' && raw.trim() !== '';
+  const from = pickPicture(map);
   const d = whole(map.depth);
   const depth = d !== null && d > 0 ? d : null;
-  const kind: MapKind = lo.layout !== null ? (depth !== null ? 'layout3d' : 'layout') : picture ? 'picture' : 'plan';
+  const kind: MapKind = lo.layout !== null ? (depth !== null ? 'layout3d' : 'layout') : from.picture ? 'picture' : 'plan';
   let margin: number | null = null;
   let groundZ: number | null = null;
   if (lo.layout !== null) {
@@ -99,8 +121,7 @@ export function readMap(map: Row, maps: readonly Row[], pins: readonly Row[] = [
     name: str(map, 'name') ?? 'A map with no name',
     kind,
     words: KIND_WORDS[kind],
-    picture,
-    pictureRefused,
+    ...from,
     width: whole(map.width),
     height: whole(map.height),
     depth,
