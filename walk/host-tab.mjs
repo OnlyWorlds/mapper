@@ -125,7 +125,7 @@ const files = (name = 'Salt Coast', { change = {}, drop = [], more = [], of = FO
   ...of.filter(([, b]) => !drop.includes(b.id)).map(([path, b]) => [path, { ...b, ...change[b.id] }]),
   ...more,
 ];
-const world = (list, key = 'a') => ({ state: 'open', world: key, name: 'x', stamp: String(Math.random()), files: list });
+const world = (list, key = 'a', more = {}) => ({ state: 'open', world: key, name: 'x', stamp: String(Math.random()), files: list, ...more });
 const PICTURES = { [M.file]: png(120, 80, BLUE), [M.both]: png(120, 80, BLUE), [M.unsafeFile]: png(120, 80, BLUE), [M.town]: png(200, 150, BLUE) };
 const SIZES = { [M.town]: [200, 150] };
 const inFolder = (map) => (PICTURES[map] ? { state: 'ok', type: 'image/png', w: SIZES[map]?.[0] ?? 120, h: SIZES[map]?.[1] ?? 80, bytes: PICTURES[map].toString('base64') } : { state: 'none' });
@@ -270,6 +270,11 @@ async function opens() {
   }
   await look(world([...files(), ['spatial/map/broken.json', '{']]));
   check('a file that cannot be read is said', await seen(page, '1 file could not be read.'));
+
+  // A first answer with a folder that could not be listed: what is in it is not known, and that is said.
+  const noPins = files().filter(([path]) => !path.startsWith('spatial/pin/'));
+  await look(world(noPins, 'h', { unlisted: ['spatial/pin'] }));
+  check('a folder that could not be listed is said', await seen(page, '1 folder could not be read.', '.world-page'), await text(page));
 
   // The lines in a world's place; and nothing beside them.
   for (const [state, line] of [
@@ -509,6 +514,17 @@ async function again() {
   is('and the Map stays open as it was, with nothing said', [await state(), at(page).includes(M.web), await text(page, '.map-name'), await page.locator('.said').count(), /no longer|could not/.test(await text(page))], [stood, true, 'Isle', 0, false]);
   await look(world(files('Salt Coast', { change: { [id(101)]: { x: 150, y: 250 }, [M.web]: { name: 'Isle, let go' } } })));
   check('let go, it is read as it is now', await seen(page, 'Isle, let go', '.map-name'), await text(page, '.map-name'));
+
+  // The Pins' folder could not be listed: the Pins stay. Listed again with one fewer, that one goes.
+  const [still, pins] = [await state(), await mapper(page, (m) => m.pins().length)];
+  const now = files('Salt Coast', { change: { [id(101)]: { x: 150, y: 250 }, [M.web]: { name: 'Isle, unlisted' } } });
+  await look(world(now.filter(([path]) => !path.startsWith('spatial/pin/')), 'a', { unlisted: ['spatial/pin'] }));
+  await seen(page, 'Isle, unlisted', '.map-name');
+  await quiet(page);
+  is('with the Pins’ folder not listed, every Pin stays, and the camera', [await text(page, '.map-name'), await mapper(page, (m) => m.pins().length), await pinAt(101), await state()], ['Isle, unlisted', pins, [150, 250], still]);
+  await look(world(now.filter(([, body]) => body.id !== id(103))));
+  check('listed again with one fewer, that one goes', await page.waitForFunction((n) => window.__mapper.pins().length === n, pins - 1, { timeout: 4000 }).then(() => true, () => false));
+  is('and it alone', [await pinAt(103), await pinAt(101)], [null, [150, 250]]);
 
   // The date on the line of time.
   await map(page, M.plan);
