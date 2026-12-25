@@ -192,6 +192,13 @@ async function hosted(next, { cors = true, viewport = { width: 1200, height: 800
       const real = Object.getOwnPropertyDescriptor(window, name) ?? Object.getOwnPropertyDescriptor(Window.prototype, name);
       if (real?.get) Object.defineProperty(window, name, { configurable: true, get() { window.__heard(`${name} opened`); return real.get.call(window); } });
     }
+    // A link that opens a window, or one that has the browser fetch from the web ahead of any press: heard whenever it is there.
+    new MutationObserver(() => {
+      for (const el of document.querySelectorAll('[target], link[href]')) {
+        if (el.matches('[target]')) window.__heard(`a target: ${el.outerHTML.slice(0, 80)}`);
+        else if (new URL(el.href).origin !== location.origin) window.__heard(`a link element to ${el.href}`);
+      }
+    }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['target', 'href', 'rel'] });
     for (const [on, name] of [[window, 'open'], [navigator, 'sendBeacon'], [window, 'WebSocket'], [window, 'EventSource'], [window, 'fetch'], [URL, 'createObjectURL']]) {
       const real = on[name];
       on[name] = function (...a) { window.__heard(`${name} ${String(a[0]).slice(0, 80)}`); return new.target ? new real(...a) : real.apply(on, a); };
@@ -395,20 +402,29 @@ async function pictures() {
   await whole(page);
   await isColour('put back, Try again brings it', page, 100, 70, BLUE);
 
-  // A photo whose camera lay on its side: its frame is as it is drawn, whichever way the app measured it.
+  // A photo whose camera lay on its side: 60 by 30 as it is written, red then blue, and turned as it is drawn, red
+  // over blue. The app tells its sides as drawn, and its Pin stands on it there.
   const photo = await page.evaluate(async () => {
     const c = Object.assign(document.createElement('canvas'), { width: 60, height: 30 });
-    c.getContext('2d').fillRect(0, 0, 60, 30);
-    const raw = new Uint8Array(await (await new Promise((r) => c.toBlob(r, 'image/jpeg'))).arrayBuffer());
+    const g = c.getContext('2d');
+    for (const [at, colour] of [[0, 'rgb(200, 60, 60)'], [30, 'rgb(60, 60, 200)']]) {
+      g.fillStyle = colour;
+      g.fillRect(at, 0, 30, 30);
+    }
+    const raw = new Uint8Array(await (await new Promise((r) => c.toBlob(r, 'image/jpeg', 1))).arrayBuffer());
     const turn = [0xff, 0xe1, 0, 34, 69, 120, 105, 102, 0, 0, 77, 77, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0];
     return btoa(String.fromCharCode(raw[0], raw[1], ...turn, ...raw.slice(2)));
   });
-  for (const [w, h] of [[60, 30], [30, 60]]) {
-    host.picture = () => ({ state: 'ok', type: 'image/jpeg', w, h, bytes: photo });
-    await map(page, M.file);
-    await whole(page);
-    is(`a turned photo told as ${w} by ${h} is a frame 30 by 60`, await mapper(page, (m) => [m.scene.frame.w, m.scene.frame.h]), [30, 60]);
-  }
+  host.picture = () => ({ state: 'ok', type: 'image/jpeg', w: 30, h: 60, bytes: photo });
+  host.next = world(files('Salt Coast', { change: { [id(110)]: { x: 15, y: 50 } } }));
+  await map(page, M.file);
+  await whole(page);
+  is('a turned photo is a frame as it is drawn', await mapper(page, (m) => m.scene.frame), { w: 30, h: 60, from: 'picture' });
+  await isColour('the right way up: its head', page, 5, 45, RED);
+  await isColour('and its foot', page, 5, 15, BLUE);
+  const [stood, meant] = [await mapper(page, (m, p) => m.screenOf(p), `pin:${id(110)}`), await mapper(page, (m) => [m.pointOf(0, 60, 0), m.pointOf(30, 0, 0)])];
+  is('and its Pin stands at its place on it', [(stood.x - meant[0].x) / (meant[1].x - meant[0].x), (stood.y - meant[0].y) / (meant[1].y - meant[0].y)].map((v) => Math.round(v * 60)), [30, 10]);
+  host.next = world(files());
   host.picture = inFolder;
 
   // As a layout's ground, in 3D and flat.

@@ -27,7 +27,7 @@ An app that shows this page in a view of its own can hand it the world of the fo
 |---|---|
 | `world()` | `{ state: 'open', world, name, stamp, files: [{ path, bytes }] }`, or `{ state }` alone: `none`, `gone` or `unreadable`. `world` is the app's own word for which world it is: another value is another world. `files` are `world.json` and the `.json` files under `elements/` and `spatial/`, each path from the folder, with forward slashes. |
 | `onLook(cb)` | calls back when the world may have changed; the page then asks `world()` again. |
-| `picture(world, id)` | the picture a Map has in the folder: `{ state: 'ok', type, w, h, bytes }`, or `{ state }` alone: `none`, `refused` or `gone`. An app may leave it out. |
+| `picture(world, id)` | the picture a Map has in the folder: `{ state: 'ok', type, w, h, bytes }`, or `{ state }` alone: `none`, `refused` or `gone`. `w` and `h` are the picture's sides as a browser draws it, a photo's turn counted in. An app may leave it out. |
 
 - **It shows that world and nothing else, and only looks**, as the folder's owner: hidden elements are drawn. There is no sign-in, no key, no home, no board, no Open with and no map from a picture, and an address that names another world, or any of these, is the world's first page. Nothing is kept in the browser: a layout by links is kept while the page is open.
 - **The first page** is the world's maps. A world with one Map opens on it. A world with none opens on the layout by its links, and says that a map is made in Atlas; an empty world, or one too large for that layout, opens on its list.

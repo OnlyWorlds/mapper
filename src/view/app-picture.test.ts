@@ -8,8 +8,6 @@ let asked: string[] = [];
 /** How an address answers: with leave for its pixels, without it, not at all, or never. */
 let web: 'cors' | 'plain' | 'none' | 'never' = 'cors';
 let online = true;
-/** The size the engine decodes a held picture to. */
-let real = { w: 40, h: 20 };
 
 class PlayedImage {
   crossOrigin: string | null = null;
@@ -27,11 +25,10 @@ beforeEach(() => {
   asked = [];
   web = 'cors';
   online = true;
-  real = { w: 40, h: 20 };
   vi.stubGlobal('Image', PlayedImage);
   vi.stubGlobal('navigator', { get onLine() { return online; } });
   vi.stubGlobal('fetch', () => { asked.push('fetch'); return Promise.reject(new Error('refused')); });
-  vi.stubGlobal('createImageBitmap', async (_: unknown, o: { resizeWidth: number; resizeHeight?: number }) => ({ width: o.resizeWidth, height: o.resizeHeight ?? Math.ceil((o.resizeWidth * real.h) / real.w), close() {} }));
+  vi.stubGlobal('createImageBitmap', async (_: unknown, o: { resizeWidth: number; resizeHeight: number }) => ({ width: o.resizeWidth, height: o.resizeHeight, close() {} }));
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -76,10 +73,9 @@ describe('a picture on a page an app holds', () => {
     expect((await load(app(null, async () => held()))).said).toBe(NOT_SHOWN);
   });
 
-  it('a photo that lies on its side is measured as it is drawn', async () => {
-    real = { w: 20, h: 40 };
-    expect((await load(app(null, async () => held('image/jpeg', 40, 20)))).natural).toEqual({ w: 20, h: 40 });
+  it('its size is the one the app gives, never turned or measured again', async () => {
     expect((await load(app(null, async () => held('image/jpeg', 20, 40)))).natural).toEqual({ w: 20, h: 40 });
+    expect((await load(app(null, async () => held('image/jpeg', 40, 20)))).natural).toEqual({ w: 40, h: 20 });
   });
 
   it('let go, it gives up its turn at once', async () => {

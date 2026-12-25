@@ -3,8 +3,7 @@
 // thread in the engines that do it so). The first draw comes first: the source is decoded into the
 // copy that fits the screen, which is drawn at once; the smaller copies are made from that copy;
 // then, when the source holds more, it is decoded once more into the largest copy, and the copies
-// between are made from that. At most two decodes of the source, one after the other, never three
-// (a photo out of a folder has one more, to a few pixels, to see which way up it is).
+// between are made from that. At most two decodes of the source, one after the other, never three.
 import { FILE_FOR_WEB, NOT_IN_FOLDER, NOT_SHOWN, WEB_OFFLINE, WEB_UNREACHED } from '../host/words';
 
 export const PICTURE_LIMIT_MS = 45_000;
@@ -143,15 +142,6 @@ export interface AppPicture {
   turn: <T>(go: () => Promise<T>) => Promise<T>;
 }
 
-/** Which way up a photo is drawn is written beside its pixels: where its two sides are told the other way round, they are turned. */
-async function upright(p: HeldPicture): Promise<HeldPicture> {
-  if (p.w === p.h || (p.blob.type !== 'image/jpeg' && p.blob.type !== 'image/webp')) return p;
-  const small = await createImageBitmap(p.blob, { resizeWidth: 64 });
-  const turned = small.width !== small.height && small.width > small.height !== p.w > p.h;
-  small.close();
-  return turned ? { blob: p.blob, w: p.h, h: p.w } : p;
-}
-
 export class Picture {
   state: PictureState = 'reading';
   natural: { w: number; h: number } | null = null;
@@ -216,8 +206,8 @@ export class Picture {
       if (!file) throw web;
     }
     try {
-      const got = await this.within(file!.ask());
-      const { blob, w, h } = await upright(got).catch(() => { throw new PictureSaid(NOT_SHOWN, false); });
+      // Its sides are told as a browser draws it: a photo that says it lies on its side is turned already.
+      const { blob, w, h } = await this.within(file!.ask());
       if (web) this.said = FILE_FOR_WEB;
       return { source: blob, w, h };
     } catch (e) {
