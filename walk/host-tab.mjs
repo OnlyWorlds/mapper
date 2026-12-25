@@ -7,6 +7,7 @@
 // Parts: opens (the first page, what is counted, the lines in a world's place, addresses that are none of this
 // world's); pictures (a Map's address, its file, both, neither, and what is said of each); again (the world changed
 // under the person: the camera, flat and in 3D, the date, the names, the links, who is chosen, a layout's places);
+// looks (dark whatever the computer is set to);
 // presses (every press on every page, and none leaves, writes or keeps); web (the page with no host).
 import { chromium, webkit } from '@playwright/test';
 import { createServer } from 'node:http';
@@ -140,8 +141,8 @@ const watchdog = setTimeout(() => {
 }, 12 * 60_000);
 
 /** A page whose host answers what `host.next` says (it may be a promise) and gives pictures by `host.picture`. */
-async function hosted(next, { cors = true, viewport = { width: 1200, height: 800 }, noPicture = false } = {}) {
-  const ctx = await browser.newContext({ viewport });
+async function hosted(next, { cors = true, scheme = 'light', viewport = { width: 1200, height: 800 }, noPicture = false } = {}) {
+  const ctx = await browser.newContext({ viewport, colorScheme: scheme });
   const page = await ctx.newPage();
   page.setDefaultTimeout(8000);
   const host = { next, asked: 0, picture: inFolder, files: [], web: [], asking: 0, most: 0, reach: true, errors: [], ways: [] };
@@ -644,6 +645,45 @@ async function again() {
   await close();
 }
 
+async function looks() {
+  // Dark whatever the computer is set to, before a map, over it and in its canvas, and when that setting changes.
+  const seenIn = [];
+  for (const scheme of ['light', 'dark']) {
+    const { page, host, close } = await hosted(world(files()), { scheme });
+    const css = (sel, what = 'backgroundColor') => page.evaluate(([s, w]) => getComputedStyle(document.querySelector(s))[w], [sel, what]);
+    await page.goto(`${app.base}/`);
+    await seen(page, 'Isle', '.maps');
+    const all = { ground: await css('body'), row: await css('.map-row'), words: await css('body', 'color'), scheme: await css('html', 'colorScheme') };
+    await map(page, M.plan);
+    await whole(page);
+    const pin = await mapper(page, (m, p) => m.screenOf(p), `pin:${id(120)}`);
+    await page.mouse.click(pin.x, pin.y);
+    await quiet(page);
+    const flat = async () => ({ card: await css('.panel'), bar: await css('.top'), around: await colour(page, -60, 500), frame: await colour(page, 100, 300) });
+    all.flat = await flat();
+    await page.emulateMedia({ colorScheme: scheme === 'light' ? 'dark' : 'light' });
+    await quiet(page);
+    is(`${scheme}: the computer's setting changed under a map changes nothing`, await flat(), all.flat);
+    await page.emulateMedia({ colorScheme: scheme });
+    await map(page, M.deep);
+    await whole(page);
+    await page.waitForFunction(() => window.__mapper.view3d?.state === 'on');
+    await quiet(page, 600);
+    const corner = async () => { const s = decodePng(await page.screenshot({ clip: { x: 20, y: 400, width: 1, height: 1 } })); return [...s.data.subarray(0, 3)]; };
+    all.deep = await corner();
+    await page.emulateMedia({ colorScheme: scheme === 'light' ? 'dark' : 'light' });
+    await quiet(page);
+    is(`${scheme}: nor in 3D`, await corner(), all.deep);
+    seenIn.push(all);
+    is(`${scheme}: no error`, host.errors, []);
+    await close();
+  }
+  is('on a light computer the page is as on a dark one', seenIn[0], seenIn[1]);
+  const { ground, flat, deep, scheme } = seenIn[0];
+  is('and that is the dark one', [ground, scheme, flat.around, flat.frame, deep], ['rgb(19, 20, 23)', 'dark', [15, 16, 18], [26, 28, 32], [15, 16, 18]]);
+
+}
+
 /** What may not be on a page that only looks: a field, a link out, or one of the presses that sign in, make, draw, save or open elsewhere. */
 const wayIn = (page) => page.evaluate(() => {
   const at = document.querySelector('input, textarea, [contenteditable], iframe, form, .ow-waymark, .home, .signin, .signout, .new-map, .key-form, .save-map, .board-toggle, .take-off, .link-to, .map-of-location, .zones-press, dialog');
@@ -730,14 +770,20 @@ async function presses() {
   if (!process.env.PAGES) check('dozens of presses were made', pressed > 60, String(pressed));
 }
 
-/** The page with no host: what it shows and asks for, at each of its pages. */
-async function withNone(base) {
-  const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+/** The page with no host over a played server that has the same world, public; its pictures are of one colour. */
+async function onTheWeb(scheme = 'light', picture = RED) {
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 }, colorScheme: scheme });
   const rows = {};
   for (const [path, body] of FOLDER) if (path !== 'spatial/map/both.json') (rows[path.split('/')[1]] ??= []).push(Object.fromEntries(Object.entries(body).filter(([k]) => k !== 'image_media_id')));
   await routeKeel(ctx, playedKeel({ worlds: [{ id: W, name: 'Salt Coast', public: true, rows }] }));
-  await ctx.route('https://pictures.example/**', (r) => r.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: png(160, 120, RED) }));
+  await ctx.route('https://pictures.example/**', (r) => r.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: png(160, 120, picture) }));
   await ctx.route(/^https:\/\/(media|maps)\.onlyworlds\.com\//, (r) => r.fulfill({ status: 404, body: '' }));
+  return ctx;
+}
+
+/** What it shows and asks for, at each of its pages. */
+async function withNone(base) {
+  const ctx = await onTheWeb();
   const page = await ctx.newPage();
   const errors = [];
   let requests = [];
@@ -798,7 +844,7 @@ async function web() {
   }
 }
 
-for (const [name, run] of Object.entries({ opens, pictures, again, presses, web })) {
+for (const [name, run] of Object.entries({ opens, pictures, again, looks, presses, web })) {
   if (only && !only.includes(name)) continue;
   const [had, bad, t0] = [checks, fails.length, Date.now()];
   await run().catch((e) => check(`${name} ran to its end`, false, String(e.stack).split('\n').slice(0, 4).join(' ')));

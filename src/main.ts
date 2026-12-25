@@ -2,14 +2,17 @@ import '@onlyworlds/sdk/waymark.css';
 import './style.css';
 import { isSignInCallback, startSignInCallback, sweepStaleRecord } from './auth/signin';
 import { App } from './app';
+import { alwaysDark } from './host/dark';
 import { watchHands } from './host/hands';
 import { findHost } from './host/host';
 import { keepOnPageAlone } from './ui/said';
 import { guardSecondHalves } from './ui/second-half';
 
-// Held by an app that hands it a folder's world, the page has no sign-in and leaves nothing in the browser.
+// Held by an app that hands it a folder's world, the page is dark as the app is, has no sign-in and leaves
+// nothing in the browser.
 const host = findHost(window);
 if (host) {
+  alwaysDark(document.styleSheets);
   keepOnPageAlone();
   watchHands();
 }
