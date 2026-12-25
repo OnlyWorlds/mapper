@@ -1,7 +1,8 @@
 # Walks in a browser that need no recorded answers, by hand or on a push to a branch named walk-...: they play
 # the server, or the app that holds the page, in memory. It reads the repository and nothing else: no secret.
-# By hand, `walks` names others than the usual ones (a JSON list), and `before` a commit whose build the page
-# with no app around it is held against, request for request.
+# By hand, `walks` names others than the usual ones (a JSON list), and `before` an older commit: host-tab holds
+# the page with no app around it against that commit's build, request for request, and any other walk walks that
+# build in this one's place, which tells whether something red is new.
 name: walk
 on:
   workflow_dispatch:
@@ -10,7 +11,7 @@ on:
         description: 'Which walks, as a JSON list of their names'
         default: '["board", "board-link", "host-tab"]'
       before:
-        description: 'A commit (its full sha) to hold the page on the web against, in host-tab'
+        description: 'An older commit (its full sha): host-tab compares with its build, any other walk walks it'
         default: ''
   push:
     branches: ['walk-**']
@@ -32,14 +33,15 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - if: ${{ inputs.before && matrix.walk == 'host-tab' }}
+      - if: ${{ inputs.before }}
         run: |
           git fetch --depth 1 origin "$COMMIT"
           git worktree add .scratch/before "$COMMIT"
           cd .scratch/before && npm ci && npm run build
-          echo "BEFORE=.scratch/before/dist" >> "$GITHUB_ENV"
+          echo "$NAME=.scratch/before/dist" >> "$GITHUB_ENV"
         env:
           COMMIT: ${{ inputs.before }}
+          NAME: ${{ matrix.walk == 'host-tab' && 'BEFORE' || 'MAPPER_DIST' }}
       - run: npx playwright install --with-deps chromium
       - run: node walk/${{ matrix.walk }}.mjs chromium
         env:
