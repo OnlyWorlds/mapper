@@ -42,6 +42,7 @@ const TOUCH_EMPTY = 'Press Elements, choose an element and press the map.';
 const LEAVE_HELD = 'A change waiting for the PIN is not saved if you leave.';
 const MAP_BEHIND = 'A change on a map is waiting for the PIN.';
 const elsewhere = (n, takeOut = false) => `${n} was changed somewhere else since this page read it (another tab, Atlas or someone else). It is shown as it is now; ${takeOut ? 'it was not taken off.' : 'your change was not saved.'}`;
+const PLAIN = 'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsMtpEkMY2gi+hcEKLNXzWgQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQELgv92eE8Jow5RQAAAABJRU5ErkJggg=='; // a 64 by 64 PNG of one colour
 const PICTURE = 'https://media.onlyworlds.com/worlds/moppetopia/maps/moppetopia.webp';
 
 const bid = (n) => `0196b0a2-0000-7000-8000-${String(n).padStart(12, '0')}`;
@@ -130,7 +131,8 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
     await routeKeel(ctx, keel);
     await ctx.route('https://media.onlyworlds.com/**', (route) => {
       const m = fx.media[PICTURE];
-      if (!m) return route.fulfill({ status: 404, body: '' });
+      // With no recording at hand (GitHub), a plain square stands in for the picture.
+      if (!m) return route.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: Buffer.from(PLAIN, 'base64') });
       return route.fulfill({ status: 200, contentType: m.type, headers: { 'access-control-allow-origin': '*' }, body: readFileSync(`.scratch/fixtures/media/${m.file}`) });
     });
     const page = await ctx.newPage();
@@ -426,19 +428,6 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       check(L('three moved by drag, each patch sent with the seq read'), moved.every((r, k) => r && Math.abs(r.x - moves[k][1]) <= 4 && Math.abs(r.y - moves[k][2]) <= 4), JSON.stringify(moved.map((r) => r && [r.x, r.y])));
       const patches = keel.log.filter((r) => r.m === 'PATCH');
       check(L('each move is one PATCH with a quoted If-Match'), patches.length === 3 && patches.every((r) => /^"\d+"$/.test(r.ifMatch ?? '')), JSON.stringify(patches.map((r) => r.ifMatch)));
-      if (phone) {
-        // A finger that swipes moves the map, also when it begins on a Pin: the Pin stays and nothing is sent.
-        const [x, y] = moves[1].slice(1);
-        const cam = () => page.evaluate(() => window.__mapper.camera);
-        const was = await cam();
-        await dragPin(page, { x, y }, { x: x + 300, y }, 0);
-        await idle(page);
-        const swiped = await cam();
-        const stands = keelPinOf(keel, PLAN, C(1));
-        check(L('a swipe that begins on a Pin moves the map, and the Pin stays'), swiped.cx !== was.cx && Math.abs(stands.x - x) <= 4 && keel.log.filter((r) => r.m === 'PATCH').length === 3, JSON.stringify({ was, swiped, x: stands.x }));
-        await dragPin(page, { x: x + 300, y }, { x, y }, 0);
-        await idle(page);
-      }
       // A press without movement selects; a drag that ends where it began sends nothing.
       const ben = keelPinOf(keel, PLAN, C(1));
       await pressAt(page, ben.x, ben.y);
@@ -1259,7 +1248,15 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await dragPin(page, { x: 1000, y: 1000 }, { x: 1150, y: 900 });
       await idle(page);
       const gus = keelPinOf(keel, PLAN, GUS);
-      check(L('one finger on a Pin moves it'), Math.abs(gus.x - 1150) <= 8 && Math.abs(gus.y - 900) <= 8, JSON.stringify([gus.x, gus.y]));
+      check(L('one finger held still on a Pin moves it'), Math.abs(gus.x - 1150) <= 8 && Math.abs(gus.y - 900) <= 8, JSON.stringify([gus.x, gus.y]));
+      // A swipe that begins on the Pin, with no hold: the map moves, the Pin stays and nothing is sent.
+      const sent = keel.writes.length;
+      const camA = await page.evaluate(() => window.__mapper.camera);
+      await dragPin(page, { x: 1150, y: 900 }, { x: 1300, y: 1000 }, 0);
+      await idle(page);
+      const camB = await page.evaluate(() => window.__mapper.camera);
+      const stays = keelPinOf(keel, PLAN, gus.element_id);
+      check(L('a swipe that begins on a Pin moves the map, and the Pin stays'), keel.writes.length === sent && stays.x === gus.x && stays.y === gus.y && (camA.cx !== camB.cx || camA.cy !== camB.cy), JSON.stringify({ camA, camB, gus: [stays.x, stays.y], wrote: keel.writes.length - sent }));
       const writes = keel.writes.length;
       await dragPin(page, { x: 200, y: 200 }, { x: 400, y: 300 });
       await sleep(300);
