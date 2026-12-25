@@ -6,6 +6,8 @@ The mapper reads a world's maps. Signed in, or with a world's write key and its 
 
 It can also start a map from a picture of your own, with no world and no account: the map stays in your browser until you press Save.
 
+An app on a computer can hold the page and hand it the world of a folder: then it shows that world, and only looks (see In an app, below).
+
 ## Open a world
 
 The first page is a home of worlds, a grid of cards (as many columns as fit, one on a phone). A world's card leads with a small copy of its first pictured map (one width, 480 pixels, made by the media host at media.onlyworlds.com; a picture on any other host is not shown on the home), or the world's initial in a ring where it has none or the small copy cannot be had (the ring stands under the picture while it loads); then its name, what it is to you, and what it holds as you can see it: its maps (pictures and plans someone made) and its layouts (worked out from the world's links) counted apart, always in one shape, "3 maps · 2 layouts", "2 maps · 0 layouts", "0 maps · 0 layouts". One press on a card opens the world's page. Sort all worlds puts every section's cards A to Z (the default; case and accents aside, numbers in number order) or Most maps first (maps, then layouts, then A to Z; a world whose read failed last); Most maps waits until every card in a section has its count, so the order changes once, and a focus on a card stays on it and is brought into view. Find a world is kept through a world opened and Back, as the sort is. With more than twelve of your worlds, Find a world keeps the cards whose name holds what you type.
@@ -16,6 +18,23 @@ The first page is a home of worlds, a grid of cards (as many columns as fit, one
 - **One element's maps.** `?world=<world id>&type=<type>&element=<element id>` opens every map the element has a Pin on, the first one with the element centred, selected and ringed. On a phone the element's card opens as one line (Details opens it whole) and its other maps fold behind one button, so the map keeps the screen. The first is a pictured map if there is one, then a plan, then a layout. Without `type` it still works, by reading the element's Pins first, and says so.
 
 An id that is not an id is said at once. A world that is not public, or not there, answers the same to a visitor, so the page says: "No public world has this id. It may be mistyped, or private: paste a key to open it." On maps.onlyworlds.com it also offers Sign in with OnlyWorlds, and comes back to that world. An element no Pin places keeps its line, with the world's maps listed under it, one press into any.
+
+### In an app
+
+An app that shows this page in a view of its own can hand it the world of the folder it has open: one object, `window.owHost`, put there before the page's code runs. The page looks for it once, at its start; without it, everything is as it is on the web.
+
+| `window.owHost` | what it answers |
+|---|---|
+| `world()` | `{ state: 'open', world, name, stamp, files: [{ path, bytes }] }`, or `{ state }` alone: `none`, `gone` or `unreadable`. `world` is the app's own word for which world it is: another value is another world. `files` are `world.json` and the `.json` files under `elements/` and `spatial/`, each path from the folder, with forward slashes. |
+| `onLook(cb)` | calls back when the world may have changed; the page then asks `world()` again. |
+| `picture(world, id)` | the picture a Map has in the folder: `{ state: 'ok', type, w, h, bytes }`, or `{ state }` alone: `none`, `refused` or `gone`. An app may leave it out. |
+
+- **It shows that world and nothing else, and only looks**, as the folder's owner: hidden elements are drawn. There is no sign-in, no key, no home, no board, no Open with and no map from a picture, and an address that names another world, or any of these, is the world's first page. Nothing is kept in the browser: a layout by links is kept while the page is open.
+- **The first page** is the world's maps. A world with one Map opens on it. A world with none opens on the layout by its links, and says that a map is made in Atlas; an empty world, or one too large for that layout, opens on its list.
+- **A Map's picture** is its address (`image_url`), as Atlas has it, else its file in the folder (`image_media_id`), asked of the app. An address out of reach, or one that is not `https:`, gives way to the file where there is one, and the page says so. The address is read as an image, first with leave to use its pixels, which the 3D view needs, then without, so that the app can shut every other road to the web. One picture is asked for at a time, and only for the map that is open: a list shows letters.
+- **When the world changes** the open page takes its new rows and stays as it is: the camera, flat or 3D, the links and names shown, the date, and what is selected. A layout by links keeps every place while no element and no link came or went; else it is laid out again around what is there. A change that comes while a pointer is down waits until it is up. A Map that is gone leads to the list, which says its name.
+
+A file replaced in the folder under its own name is not seen until something else in the world changes.
 
 ## What it shows
 
@@ -98,6 +117,9 @@ src/net/     reads: one at a time (a page that reads several worlds shares one q
              picture's upload on a limit of its own; the maps made in this browser, in an
              IndexedDB of their own (drafts.ts); the calendar a world's dates are said in
              (calendar.ts)
+src/host/    the page in an app: the app's answer, checked (host.ts), the folder's files as the
+             source of the reads (folder.ts: the SDK's folder source, and the picture's file a Map
+             names), when a newer reading may change the page (hands.ts), and its words (words.ts)
 src/work/    the board's writes on a world's state (board.ts): one at a time, tied to the seq
              read, a lost answer settled by one read, Undo, the first write held for the PIN;
              its sketches (page memory only), a sketch made an element then placed, a link
@@ -136,6 +158,10 @@ src/app.ts   the pages: the home, a world's maps, an element's maps, a map; the 
 ### The host
 
 maps.onlyworlds.com serves `dist` as static assets (`wrangler.jsonc`) with no single-page fallback: an unknown path is the 404 page. Sign in with OnlyWorlds returns to `/signin/callback`, which the host serves from a real file, `dist/signin/callback.html` (the same page as `/`, built from `signin/callback.html`), by its `auto-trailing-slash` handling. `public/_headers` keeps that path out of every cache and sends no Referer from it, and the page replaces its address with `/` (or where you were) before anything else.
+
+### The archive for an app
+
+`bash scripts/app-archive.sh` packs `dist` as `mapper-app.tar.gz`, with its sha256 beside it: the built page, less what only its web host has a use for (`_headers`, `404.html`, `signin/`). The same `dist` always makes the same bytes. A tag `app-*` builds it on GitHub and puts both files on a release (`.github/workflows/app.yml`). The app gives the page an origin and a policy of its own; the page needs scripts, styles, a worker and images from itself, and images from `https:` addresses.
 
 ### Walks
 
@@ -182,6 +208,8 @@ The played walk's section `board-link` (`walk/board-link.mjs`, also run alone: `
 The live sign-in walks (`walk/live-signin.mjs`, `walk/live-board-signin.mjs`, `walk/live-board-link.mjs`, each taking the account's letter) sign in as one of the team's test accounts, read from the environment: `CREW_WALK_<X>_LOGIN` (the account's name), `CREW_WALK_<X>_PASSWORD` and, where the board asks, `CREW_WALK_<X>_PIN`, X the letter in upper case. The values come from outside the repository and are never printed; a walk missing one stops and names it.
 
 `node walk/live-board.mjs` walks the board's done-when on a world of your own, with a write key made for it and its PIN (`LIVE_KEY`, `LIVE_PIN`, never printed; `LIVE_BASE` the page, `LIVE_KEEL` where its own direct calls go): New map, five placed and moved, an undo that deletes a Pin, a reload with the key and PIN pasted again, a Pin moved by a second hand and then refused on the board; it deletes everything it made by id and reads it back gone. `LIVE_PLAYED=1` walks the same steps against the played keel and the local build.
+
+`node walk/host-tab.mjs [chromium|webkit]` walks the page in an app, with a planted `owHost` and under the policy such an app gives it, on a folder of its own: the first page and the lines in a world's place, addresses that are none of this world's, each kind of picture and what is said of it, the world changed under the person, and every press on every page, with every request, window and browser store heard. Its last part is the page with no host; with `BEFORE=<a built page>` that is held against another build, page for page and request for request. It needs no recording and runs on GitHub (`.github/workflows/walk.yml`), where `before` names a commit to hold it against.
 
 `node walk/demos.mjs` writes the demo worlds' list again from keyless reads, when their maps change. `walk/record.mjs` writes its recording under a name of its own and moves it into place only when the built-in list matches the demo worlds' maps it recorded (otherwise it leaves it beside, unused, and exits 1), and the walks compare each card to the recording (`walk/fixture-counts.mjs`), so a drift is caught at the next recording.
 
