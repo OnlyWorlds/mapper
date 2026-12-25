@@ -116,7 +116,8 @@ label { font-weight: 600; font-size: 0.95rem; }
 .surface { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
 .mapview.in-3d .surface-flat { visibility: hidden; }
 .labels3d { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-.label3d { position: absolute; transform: translateY(-50%); font: 12px var(--font, system-ui, sans-serif); color: var(--label); white-space: nowrap; text-shadow: 0 0 2px var(--halo), 0 0 2px var(--halo), 0 0 3px var(--halo); }
+/* The edge a name has in the flat view (view/render.ts), as wide and in the same colour: a soft shadow is lost on a dark picture. */
+.label3d { position: absolute; transform: translateY(-50%); font: 12px var(--font, system-ui, sans-serif); color: var(--label); white-space: nowrap; -webkit-text-stroke: 3px var(--halo); paint-order: stroke fill; }
 .label3d.on { color: var(--accent); }
 /* A selected Pin's focus: the names it does not reach step back with their points. */
 .label3d.dim { opacity: 0.22; }

@@ -7,7 +7,7 @@
 // Parts: opens (the first page, what is counted, the lines in a world's place, addresses that are none of this
 // world's); pictures (a Map's address, its file, both, neither, and what is said of each); again (the world changed
 // under the person: the camera, flat and in 3D, the date, the names, the links, who is chosen, a layout's places);
-// looks (dark whatever the computer is set to; the bar's name with a card open);
+// looks (dark whatever the computer is set to; the bar's name with a card open; a name in 3D over a picture);
 // presses (every press on every page, and none leaves, writes or keeps); web (the page with no host).
 import { chromium, webkit } from '@playwright/test';
 import { createServer } from 'node:http';
@@ -645,6 +645,18 @@ async function again() {
   await close();
 }
 
+/** How many of a 3D name's pixels are its edge's colour, laid over a picture of this one. */
+async function edge(page, name, halo, share, picture) {
+  const want = halo.map((v, i) => v * share + picture[i] * (1 - share));
+  await page.waitForFunction(() => window.__mapper.view3d?.picture && document.querySelector('.label3d'), null, { timeout: 15000 });
+  await quiet(page, 700);
+  const clip = await page.locator('.label3d', { hasText: name }).first().evaluate((e) => { const r = e.getBoundingClientRect(); return { x: Math.floor(r.x) - 2, y: Math.floor(r.y) - 1, width: Math.ceil(r.width) + 4, height: Math.ceil(r.height) + 2 }; });
+  const { w, h, data } = decodePng(await page.screenshot({ clip }));
+  let n = 0;
+  for (let i = 0; i < w * h; i++) if (want.every((v, k) => Math.abs(data[4 * i + k] - v) < 16)) n++;
+  return n;
+}
+
 async function looks() {
   // Dark whatever the computer is set to, before a map, over it and in its canvas, and when that setting changes.
   const seenIn = [];
@@ -708,6 +720,22 @@ async function looks() {
   is('and the name stands under the presses, each word whole', [small.words, small.cut, small.under], [[1, 1, 1], false, true]);
   await close();
 
+  // A name in 3D over the ground's picture has a solid edge, in the dark and, on the web, in the light.
+  const deep3 = await hosted(world(files()));
+  await map(deep3.page, M.deep);
+  const dark = await edge(deep3.page, 'Ada', [15, 16, 18], 0.88, RED);
+  check('a name in 3D has its edge, in the dark', dark > 25, `${dark} pixels`);
+  await deep3.close();
+  const now = await serve(DIST, false);
+  const NIGHT = [30, 20, 60];
+  const ctx = await onTheWeb('light', NIGHT);
+  const lit = await ctx.newPage();
+  await lit.goto(`${now.base}/?world=${W}&map=${M.deep}`);
+  const light = await edge(lit, 'Ada', [250, 249, 245], 0.9, NIGHT);
+  check('and in the light, over a dark picture', light > 25, `${light} pixels`);
+  is('on the web the page is still as the computer is set', await lit.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(244, 243, 239)');
+  await ctx.close();
+  now.close();
 }
 
 /** What may not be on a page that only looks: a field, a link out, or one of the presses that sign in, make, draw, save or open elsewhere. */
