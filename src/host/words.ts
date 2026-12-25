@@ -18,8 +18,12 @@ export const FILE_FOR_UNSAFE = "This picture's address isn't a secure one. This 
 // ---- the world's maps
 
 export const NO_MAPS = 'This world has no maps yet. A map is made in Atlas.';
-export const NO_LAYOUTS = 'This world has no saved layouts.';
-export const NOTHING_TO_LAY_OUT = 'There are no elements to lay out yet. They are made in Atlas.';
+
+/** The empty parts of the world's page. With something of the folder unread, nothing is said not to be there: only that it is not in what was read. */
+export function noneWords(part: 'maps' | 'layouts' | 'elements', unread: boolean): string {
+  if (unread) return `No ${part === 'elements' ? 'elements to lay out' : part} in what could be read.`;
+  return { maps: NO_MAPS, layouts: 'This world has no saved layouts.', elements: 'There are no elements to lay out yet. They are made in Atlas.' }[part];
+}
 
 /** The Map that was open, or that Back led to, has left the folder. */
 export function mapGoneWords(name: string): string {

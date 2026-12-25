@@ -63,7 +63,7 @@ import type { Saved } from './work/save-draft';
 import type { Folder } from './host/folder';
 import { handsOff } from './host/hands';
 import { followHost, pictureInFolder, type HostRead, type OwHost } from './host/host';
-import { FILE_FOR_UNSAFE, HOST_OPENING, HOST_UNREADABLE, mapGoneWords, NO_LAYOUTS, NO_MAPS, NOTHING_TO_LAY_OUT, UNSAFE_ADDRESS, unreadWords } from './host/words';
+import { FILE_FOR_UNSAFE, HOST_OPENING, HOST_UNREADABLE, mapGoneWords, NO_MAPS, noneWords, UNSAFE_ADDRESS, unreadWords } from './host/words';
 import type { AppPicture } from './view/picture';
 
 /** The home's name on a back control: what the home is, a page of worlds. */
@@ -169,6 +169,16 @@ const LEFT_LINE = 'You left the page, so the mapper signed you out.';
 function floorLine(answer: Pick<Links3dAnswer, 'unplaced'>): MapStatus['count'] {
   const text = floorWords3d(answer.unplaced.length);
   return text ? { text, cls: 'note' } : null;
+}
+
+/** Something of the folder could not be read: what is not in the rows may still be in the folder. */
+const partly = (ws: WorldState): boolean => !!ws.folder && ws.folder.files.unread + ws.folder.unlisted > 0;
+
+/** Said over a map or a layout too: a folder nothing is known of, whose Pins or elements would else be missing without a word. */
+function unlistedNote(ws: WorldState): string[] {
+  const { folder } = ws;
+  const line = folder && folder.unlisted > 0 ? unreadWords(folder.files.unread, folder.unlisted) : null;
+  return line ? [line] : [];
 }
 
 /** The element rows a layout reads, each a copy with its type. */
@@ -633,13 +643,13 @@ export class App {
     }
   }
 
-  /** Where a folder's world opens: its one Map, else its maps, else with none the layout by its links, where there is something to lay out. */
+  /** Where a folder's world opens: its one Map, else its maps, else with none the layout by its links, where there is something to lay out and the whole folder was read. */
   private firstPage(ws: WorldState): Address {
     const maps = ws.store.ofType('map');
     const at: Address = { ...HOME, world: ws.id, measure: this.writer.current().measure };
     if (maps.length === 1) return { ...at, map: maps[0].id };
     const { total } = countPlan(ws.meta.counts?.types as Record<string, unknown> | undefined);
-    return !maps.length && total && total <= COUNT_CEILING ? { ...at, layout: 'by-links-3d' } : at;
+    return !maps.length && !partly(ws) && total && total <= COUNT_CEILING ? { ...at, layout: 'by-links-3d' } : at;
   }
 
   /** The address, where it names a page of the folder's world; any other becomes the world's first page, in place. */
@@ -2506,8 +2516,8 @@ export class App {
       // layouts by name. Layouts come first on the page, above the Maps.
       const parts: [HTMLElement, HTMLElement, Ordered<MapReading>[], string, HTMLElement, 'maps' | 'layouts'][] = [
         // What this reader is served, never the world's whole: the empty lines say so.
-        [layoutList, layoutsCount, readings.filter(isLayout).map((map) => ({ map, depth: 0 })), ws.folder ? NO_LAYOUTS : 'No layouts you can see.', layoutsWords, 'layouts'],
-        [list, mapsCount, mapTree(readings.filter((r) => !isLayout(r))), ws.folder ? NO_MAPS : 'No maps you can see in this world.', mapsWords, 'maps'],
+        [layoutList, layoutsCount, readings.filter(isLayout).map((map) => ({ map, depth: 0 })), ws.folder ? noneWords('layouts', partly(ws)) : 'No layouts you can see.', layoutsWords, 'layouts'],
+        [list, mapsCount, mapTree(readings.filter((r) => !isLayout(r))), ws.folder ? noneWords('maps', partly(ws)) : 'No maps you can see in this world.', mapsWords, 'maps'],
       ];
       for (const [ul, count, rs, none, words, part] of parts) {
         const said = partLine(part, rs.map((o) => o.map));
@@ -2787,7 +2797,7 @@ export class App {
   private layoutOffer(ws: WorldState, leaving: () => EntryState['back']): HTMLElement {
     const plan = countPlan(ws.meta.counts?.types as Record<string, unknown> | undefined);
     const over = plan.total !== null && plan.total > COUNT_CEILING;
-    if (ws.folder && plan.total === 0) return h('div', { class: 'links3d-offer' }, h('p', { class: 'note' }, NOTHING_TO_LAY_OUT));
+    if (ws.folder && plan.total === 0) return h('div', { class: 'links3d-offer' }, h('p', { class: 'note' }, noneWords('elements', partly(ws))));
     // After the world's saved layouts: the press, then what it does in one line (or why it is not
     // offered); a world large enough to keep a person waiting says so before the press.
     const long = !over ? longWords3d(plan.total) : null;
@@ -2837,7 +2847,7 @@ export class App {
       if (this.writer.depth() > 0) history.back();
       else this.go({ ...HOME, world: ws.id });
     };
-    const notesOf = (of: WorldState, pins: Row[] | null): string[] => [...(of.folder && !of.store.ofType('map').length ? [NO_MAPS] : []), UNSAVED_LINE, ...(pins === null ? [NO_PLATE_LINE] : [])];
+    const notesOf = (of: WorldState, pins: Row[] | null): string[] => [...(of.folder && !partly(of) && !of.store.ofType('map').length ? [NO_MAPS] : []), ...unlistedNote(of), UNSAVED_LINE, ...(pins === null ? [NO_PLATE_LINE] : [])];
 
     /**
      * A folder's world read again under a layout that is drawn: with every element and link it had, and no
@@ -3292,6 +3302,7 @@ export class App {
     }
     if (ws.folder) {
       for (const r of [reading, ground]) if (r?.pictureRefused || r?.fileForUnsafe) notes.push(r.pictureRefused ? UNSAFE_ADDRESS : FILE_FOR_UNSAFE);
+      notes.push(...unlistedNote(ws));
     } else if (reading.pictureRefused) notes.push('This map names a picture that is not on a secure (https) address, so it is not drawn.');
     // Something drawn waits for this map, or a change begun before the tools went off waits for Try again.
     const waits = !!ws.board && (keptOn(ws.board, mapId) || (!!ws.board.off && ws.board.unconfirmed));
