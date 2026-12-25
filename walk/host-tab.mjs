@@ -229,6 +229,14 @@ const isColour = async (label, page, x, y, want) => {
   const got = await colour(page, x, y);
   check(label, got.every((v, i) => Math.abs(v - want[i]) < 12), `${got} for ${want}`);
 };
+/** Where a Pin stands on the picture as it lies on the screen: from its left and its top, in parts of its sides. */
+const onPicture = (page, n) => mapper(page, (m, p) => {
+  const [pic] = m.pictures();
+  if (!pic) return null;
+  const [x, y, w, h] = pic.rect;
+  const [a, b, at] = [m.pointOf(x, y + h, 0), m.pointOf(x + w, y, 0), m.screenOf(p)];
+  return [(at.x - a.x) / (b.x - a.x), (at.y - a.y) / (b.y - a.y)].map((v) => Math.round(v * 100) / 100);
+}, `pin:${id(n)}`);
 const lines = (page) => page.evaluate(() => [...document.querySelectorAll('.status p')].map((p) => p.textContent.trim()));
 
 // ---- the parts
@@ -348,8 +356,7 @@ async function pictures() {
   await isColour('a picture in the folder is drawn', page, 100, 70, BLUE);
   is('asked of the app by its Map, and nothing of the web', [host.files, host.web], [[M.file], []]);
   is('a map with no written size takes the picture’s', await mapper(page, (m) => m.scene.frame), { w: 120, h: 80, from: 'picture' });
-  const [p, c] = await mapper(page, (m, pin) => [m.screenOf(pin), m.pointOf(60, 40, 0)], `pin:${id(110)}`);
-  is('its Pin stands in its middle', [Math.round(p.x), Math.round(p.y)], [Math.round(c.x), Math.round(c.y)]);
+  is('its Pin stands in its middle', await onPicture(page, 110), [0.5, 0.5]);
 
   // An address and a file: the address, as Atlas has it; out of reach, the file, and it is said.
   host.files.length = 0;
@@ -420,10 +427,9 @@ async function pictures() {
   await map(page, M.file);
   await whole(page);
   is('a turned photo is a frame as it is drawn', await mapper(page, (m) => m.scene.frame), { w: 30, h: 60, from: 'picture' });
+  is('and its Pin stands in its middle, a sixth from its top', await onPicture(page, 110), [0.5, 0.17]);
   await isColour('the right way up: its head', page, 5, 45, RED);
   await isColour('and its foot', page, 5, 15, BLUE);
-  const [stood, meant] = [await mapper(page, (m, p) => m.screenOf(p), `pin:${id(110)}`), await mapper(page, (m) => [m.pointOf(0, 60, 0), m.pointOf(30, 0, 0)])];
-  is('and its Pin stands at its place on it', [(stood.x - meant[0].x) / (meant[1].x - meant[0].x), (stood.y - meant[0].y) / (meant[1].y - meant[0].y)].map((v) => Math.round(v * 60)), [30, 10]);
   host.next = world(files());
   host.picture = inFolder;
 
