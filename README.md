@@ -241,4 +241,4 @@ The recorded answers stay out of the repository: they are the worlds' own rows a
 
 ## License and contributions
 
-MIT. Issues and pull requests are read and answered here. What we ask at the door, and what you can expect: the [code of conduct](https://github.com/OnlyWorlds/OnlyWorlds/blob/main/CODE_OF_CONDUCT.md).
+MIT. The built page carries the licences of what it holds of others: `licenses.txt`, written by the build (three.js), and `licenses-icons.txt` (the element types' icons, Material Symbols by Google, Apache 2.0). Issues and pull requests are read and answered here. What we ask at the door, and what you can expect: the [code of conduct](https://github.com/OnlyWorlds/OnlyWorlds/blob/main/CODE_OF_CONDUCT.md).
