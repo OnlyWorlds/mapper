@@ -215,6 +215,9 @@ function load3d(limitMs: number): Promise<typeof import('../view/three3d')> {
   });
 }
 
+/** The person has turned, zoomed or moved a 3D view on this page: how it is done is said no more, on any map, until a reload. */
+let moved3dOnce = false;
+
 /** The page asks something over the map: whether to leave, or the PIN. */
 function questionOpen(): boolean {
   return !!document.querySelector('dialog[open]') || !!document.activeElement?.closest('.pin-ask');
@@ -579,7 +582,7 @@ export class MapView implements ModeHost {
     // view it described (the 3D camera is never in the address).
     this.host.writer.cancelPending();
     if (this.host.writer.current().at) this.host.writer.setView(this.reading.id, false);
-    this.line3d = { text: isPhone() ? 'In 3D: one finger turns, two fingers zoom and move.' : 'In 3D: drag to turn, the wheel or two fingers to zoom, right- or middle-drag to move.', cls: 'note', retry: null };
+    this.line3d = moved3dOnce ? null : { text: isPhone() ? 'In 3D: one finger turns, two fingers zoom and move.' : 'In 3D: drag to turn, the wheel or two fingers to zoom, right- or middle-drag to move.', cls: 'note', retry: null };
     this.root.classList.add('in-3d');
     this.labelBox.hidden = false;
     const hadFocus = document.activeElement === this.canvas;
@@ -714,6 +717,11 @@ export class MapView implements ModeHost {
       return;
     }
     this.moved3d = true;
+    if (!moved3dOnce) {
+      moved3dOnce = true;
+      if (this.line3d?.cls === 'note') this.line3d = null;
+      this.renderStatus();
+    }
     this.lastMove = performance.now();
     this.holdClear = false;
     this.focusHeld = false;
@@ -1772,7 +1780,8 @@ export class MapView implements ModeHost {
   private goInNote: HTMLElement | null = null;
 
   private renderGoInNote(): void {
-    const want = !!this.whole?.items.some((it) => it.kind === 'pin' && it.opens) && !goInSaid();
+    // Not over the layout by links, whose bar is to be short: it is said on the next map with such a place.
+    const want = !this.unsaved && !!this.whole?.items.some((it) => it.kind === 'pin' && it.opens) && !goInSaid();
     if (want === !!this.goInNote) return;
     this.goInNote?.remove();
     this.goInNote = null;
@@ -2393,10 +2402,29 @@ export class MapView implements ModeHost {
     if (node) this.els.extra.append(node);
   }
 
+  /** On an unsaved layout: what it was made from, said before the notes; null when it is a fresh one. */
+  private heldLine: string | null = null;
+
+  /**
+   * The press that lays the picture out anew, with what this one was made from: the press in the quiet row, the
+   * words first among the notes. On a phone, whose quiet row has no room, the two share a row of their own.
+   */
+  setAgain(words: string | null, press: HTMLButtonElement): void {
+    if (isPhone()) return this.setExtra(h('p', { class: 'held3d' }, ...(words ? [words, ' '] : []), press));
+    this.heldLine = words;
+    press.classList.add('quiet');
+    this.els.quiet.querySelector('.again3d')?.remove();
+    this.els.quiet.append(press);
+  }
+
   private renderStatus(): void {
     const box = this.els.lines;
     clear(box);
     const line = (text: string, cls = '') => box.append(h('p', { class: cls }, text));
+    // Over a layout with a depth, plain sentences run on in one paragraph, under every line that waits or asks.
+    const run = this.reading.kind === 'layout3d' ? h('p', { class: 'run' }) : null;
+    const note = (text: string, cls: string) => (run ? run.append(...(run.firstChild ? [' '] : []), h('span', { class: cls }, text)) : line(text, cls));
+    if (this.heldLine) note(this.heldLine, 'note held3d');
     const s = this.scene;
     // Until every read has landed the count line says it is partial: a Zone or a link not read yet is not none.
     const counts = !s ? '' : this.host.counts ? this.host.counts(s) : this.unsaved ? elementsLine(s.counts) : s.complete ? countsLine(s.counts) : partialCountsLine(s.counts, this.status.read ?? { pins: false, zones: false, stopped: false });
@@ -2406,7 +2434,7 @@ export class MapView implements ModeHost {
       if (l.retry) box.append(h('p', { class: `${l.cls} line3d`, role: 'alert' }, l.text + ' ', button(l.retry, () => this.retry3d(l.how === 'reload'), { class: 'retry' })));
       else line(l.text, `${l.cls} line3d`);
     }
-    if (this.is3d) for (const n of this.notes3d) line(n, 'note line3d');
+    if (this.is3d) for (const n of this.notes3d) note(n, 'note line3d');
     if (this.status.progress) line(this.status.progress, 'progress');
     if (this.status.long) line(this.status.long, 'progress');
     if (this.status.wait) line(this.status.wait, 'wait');
@@ -2424,18 +2452,20 @@ export class MapView implements ModeHost {
       else if (pic.state === 'decoding') line(`${whose} is being decoded.`, 'progress');
       else if (pic.state === 'failed') {
         box.append(h('p', { class: 'failure' }, pic.said ? `${pic.said} ` : `${whose} did not load; the map is drawn without it. `, pic.again ? button('Try again', () => this.retryPicture(url), { class: 'retry' }) : null));
-      } else if (pic.said) line(pic.said, 'note');
+      } else if (pic.said) note(pic.said, 'note');
     }
     if (s) {
       const o = outLine(s);
-      if (o) line(o, 'out');
+      if (o) note(o, 'out');
     }
-    for (const n of this.status.notes) line(n, 'note');
+    for (const n of this.status.notes) note(n, 'note');
     const c = this.status.count;
     if (c) {
       if (c.retry) box.append(h('p', { class: `${c.cls} unplaced`, role: 'alert' }, c.text + ' ', button('Try again', c.retry, { class: 'retry' })));
+      else if (c.cls === 'note') note(c.text, 'note unplaced');
       else line(c.text, `${c.cls} unplaced`);
     }
+    if (run?.firstChild) box.append(run);
     this.renderAbout();
     this.layoutChanged();
   }

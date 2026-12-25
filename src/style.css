@@ -181,6 +181,8 @@ label { font-weight: 600; font-size: 0.95rem; }
 .extra:empty, .status:empty, .extra:has(> .board-lines):not(:has(> .board-lines > :not([hidden]))) { display: none; }
 .extra, .status { flex: 0 1 auto; min-height: 0; border-top: 1px solid var(--border); padding: 0.25rem 0.6rem; font-size: 0.85rem; max-height: 30vh; overflow: auto; }
 .status p { margin: 0.15rem 0; }
+/* On a phone each note keeps a row of its own. */
+@media (max-width: 640px) { .status .run span { display: block; } .status .run span + span { margin-top: 0.3rem; } }
 .element-head p { margin: 0.1rem 0; }
 .chips { list-style: none; display: flex; flex-wrap: wrap; gap: 0.3rem; padding: 0; margin: 0.3rem 0; }
 .chip { min-height: 1.9rem; padding: 0.1rem 0.55rem; font-size: 0.85rem; }
@@ -598,8 +600,8 @@ a.back-to { color: var(--text); text-decoration: none; }
   .tools .lines-toggle { margin-left: 0.55rem; }
 }
 /* Undo and Redo are presses in a grey row of words: they look as every link does. */
-.quiet-row button.undo, .quiet-row button.redo { color: var(--hover); text-decoration: underline; text-underline-offset: 3px; }
-@media (hover: hover) { .quiet-row button.undo:hover, .quiet-row button.redo:hover { color: var(--link-hover); } }
+.quiet-row button.undo, .quiet-row button.redo, .quiet-row button.again3d { color: var(--hover); text-decoration: underline; text-underline-offset: 3px; }
+@media (hover: hover) { .quiet-row button.undo:hover, .quiet-row button.redo:hover, .quiet-row button.again3d:hover { color: var(--link-hover); } }
 
 /* A map from a picture. The empty page: one frame, standing where the picture will, one sentence in it. */
 .drop-page { position: relative; height: 100%; }

@@ -3125,7 +3125,7 @@ export class App {
     const mv = stands ?? new MapView(host, this.page, reading, null, { at: null, element: null, flat: this.writer.current().view === 'flat', unsaved: true });
     this.map = mv;
     // Which picture this is, said only when it is not a fresh one; the press to draw a fresh one stays.
-    mv.setExtra(h('p', { class: 'held3d' }, ...(holdLine ? [holdLine, ' '] : []), button(AGAIN_BUTTON, again, { class: 'again3d' })));
+    mv.setAgain(holdLine, button(AGAIN_BUTTON, again, { class: 'again3d' }));
     mv.setScene(scene);
     mv.setStatus({ progress: null, long: null, wait: null, failure: null, drawing: null, notes: [...notes], count: floorLine(answer), about: [...about] });
     return scene.ms;

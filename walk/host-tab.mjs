@@ -7,7 +7,8 @@
 // Parts: opens (the first page, what is counted, the lines in a world's place, addresses that are none of this
 // world's); pictures (a Map's address, its file, both, neither, and what is said of each); again (the world changed
 // under the person: the camera, flat and in 3D, the date, the names, the links, who is chosen, a layout's places);
-// looks (dark whatever the computer is set to; the bar's name with a card open; a name in 3D over a picture);
+// looks (dark whatever the computer is set to; the bar's name with a card open; a name in 3D over a picture; the bar
+// over a layout by links);
 // presses (every press on every page, and none leaves, writes or keeps); web (the page with no host).
 import { chromium, webkit } from '@playwright/test';
 import { createServer } from 'node:http';
@@ -238,7 +239,7 @@ const onPicture = (page, n) => mapper(page, (m, p) => {
   const [a, b, at] = [m.pointOf(x, y + h, 0), m.pointOf(x + w, y, 0), m.screenOf(p)];
   return [(at.x - a.x) / (b.x - a.x), (at.y - a.y) / (b.y - a.y)].map((v) => Math.round(v * 100) / 100);
 }, `pin:${id(n)}`);
-const lines = (page) => page.evaluate(() => [...document.querySelectorAll('.status p')].map((p) => p.textContent.trim()));
+const lines = (page) => page.evaluate(() => [...document.querySelectorAll('.status p:not(.run), .status .run span')].map((p) => p.textContent.trim()));
 
 // ---- the parts
 
@@ -719,6 +720,46 @@ async function looks() {
   check('with a card open the bar is about 480 wide', small.wide > 460 && small.wide < 500, String(small.wide));
   is('and the name stands under the presses, each word whole', [small.words, small.cut, small.under], [[1, 1, 1], false, true]);
   await close();
+
+  // The bar over a layout by links in a small window: how to turn it is said until it is turned, then the bar is short.
+  const wee = await hosted(world(files()), { viewport: { width: 850, height: 560 } });
+  const P = wee.page;
+  const over = () => P.evaluate(() => ({ line: !!document.querySelector('.status .line3d'), rows: document.querySelectorAll('.status p').length, high: Math.round(document.querySelector('.top').getBoundingClientRect().height), press: document.querySelector('.quiet-row .again3d')?.textContent ?? null, note: !!document.querySelector('.go-in-note') }));
+  const drawn = async () => { await P.waitForFunction(() => window.__mapper.links3d && window.__mapper.view3d?.state === 'on', null, { timeout: 15000 }); await quiet(P, 500); };
+  const turn = async () => { await P.mouse.move(420, 380); await P.mouse.down(); await P.mouse.move(500, 360, { steps: 5 }); await P.mouse.up(); await quiet(P); };
+  await P.goto(`${app.base}/?world=${W}&layout=by-links-3d`);
+  await drawn();
+  await P.setViewportSize({ width: 850, height: 570 });
+  await quiet(P);
+  await P.setViewportSize({ width: 850, height: 560 });
+  await quiet(P);
+  const first = await over();
+  is('a layout by links says how to turn it, and lays out anew from the row of its counts', [first.line, first.press], [true, 'Lay out again from nothing']);
+  await turn();
+  const after = await over();
+  check('turned, it says so no more, and its bar is at most a quarter of the view', !after.line && after.high <= 140, JSON.stringify(after));
+  is('its plain sentences are one paragraph', [after.rows, (await lines(P)).length > 1], [1, true]);
+  is('how a place is gone into is not said over it', [first.note, after.note], [false, false]);
+  await map(P, M.deep);
+  await whole(P);
+  await turn();
+  await P.locator('.bar .back').click();
+  await seen(P, 'Kin', '.layouts');
+  await P.locator(`[data-map="${M.deep}"]`).click();
+  await whole(P);
+  is('turned once, it is not said over the next 3D map', (await over()).line, false);
+  await P.reload();
+  await whole(P);
+  is('a reload says it again', (await over()).line, true);
+  await P.goto(`${app.base}/?world=${W}&layout=by-links-3d`);
+  await drawn();
+  const place = await mapper(P, (m, el) => m.screenOf(m.pins().find((p) => p.element === el).id), L.town);
+  await P.mouse.dblclick(place.x, place.y);
+  check('a double press on a Location with a Map goes in from a layout by links too', await P.waitForFunction((m) => new URL(location.href).searchParams.get('map') === m, M.town, { timeout: 4000 }).then(() => true, () => false), P.url());
+  await map(P, M.web);
+  await whole(P);
+  is('and how it is done is said on the next map that has such a place', (await over()).note, true);
+  await wee.close();
 
   // A name in 3D over the ground's picture has a solid edge, in the dark and, on the web, in the light.
   const deep3 = await hosted(world(files()));

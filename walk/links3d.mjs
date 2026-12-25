@@ -187,7 +187,9 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
   const where = () => page.evaluate(() => location.search);
   const info = () => page.evaluate(() => window.__mapper?.links3d ?? null);
   const drawn = () => waitUntil(page, () => !!window.__mapper?.links3d && window.__mapper.scene?.complete === true);
-  const heldLine = async () => ((await page.locator('.held3d').count()) ? (await page.locator('.held3d').first().innerText()).replace(/\s*Lay out again from nothing\s*$/, '').trim() : null);
+  // (At a desk the press stands in the quiet row, and what it was laid out from among the notes: no words, no element.)
+  const again3d = '.mapview .top button.again3d';
+  const heldLine = async () => (!phone && (await page.locator(again3d).count()) === 1 && !(await page.locator('.held3d').count()) ? '' : (await page.locator('.held3d').count()) ? (await page.locator('.held3d').first().innerText()).replace(/\s*Lay out again from nothing\s*$/, '').trim() : null);
   const statusText = async () => (await page.locator('.status').count() ? await page.locator('.status').first().innerText() : '');
   const aboutText = async () => {
     const list = page.locator('.bar button[aria-controls="panel"]');
@@ -278,7 +280,7 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
   const unplacedLine = async () => ((await page.locator('.status .unplaced').count()) ? (await page.locator('.status .unplaced').first().innerText()).trim() : null);
   check(`${vp} links3d one line says how many stand on the floor: "${onFloor(2)}"`, (await unplacedLine()) === onFloor(2) && (await page.locator('.status .unplaced').count()) === 1, String(await unplacedLine()));
   check(`${vp} links3d the world's map is the plate: its four pinned elements stand at their Pins`, first?.plate === 4, JSON.stringify({ plate: first?.plate }));
-  check(`${vp} links3d a first press says nothing beside its press to lay out again`, (await heldLine()) === FRESH && (await page.locator('.held3d button.again3d').count()) === 1, String(await heldLine()));
+  check(`${vp} links3d a first press says nothing beside its press to lay out again`, (await heldLine()) === FRESH && (await page.locator(phone ? '.held3d button.again3d' : '.quiet-row button.again3d').count()) === 1, String(await heldLine()));
   check(`${vp} links3d the bar names the map and its kind`, (await page.locator('.map-name').innerText()) === HEAD && (await page.locator('.kind').innerText()) === KIND, `${await page.locator('.kind').innerText()}`);
   if (phone) {
     // Every line over the picture is read whole at 390 by 844: no box cut at its edge.
@@ -452,7 +454,7 @@ export async function links3dWalk({ browser, which, vp, opts, check, base }) {
     // 6. Lay out again from nothing: drawn fresh, without the hold, and the hold replaced.
     const atBefore = (await holdOf(KEY))?.at ?? 0;
     await page.waitForTimeout(20);
-    await page.locator('.held3d button.again3d').click();
+    await page.locator(again3d).click();
     await waitUntil(page, () => window.__mapper?.links3d?.from === 'nothing' && window.__mapper.scene?.complete === true, null, 20_000);
     await drawn();
     check(`${vp} links3d Lay out again from nothing says nothing beside its press`, (await heldLine()) === FRESH && (await info())?.from === 'nothing', String(await heldLine()));
