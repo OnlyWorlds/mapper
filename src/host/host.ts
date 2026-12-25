@@ -2,12 +2,18 @@
 // there before this page's code runs. Found at the start, that world is the only one shown, and the page only
 // looks; not found, this is the mapper on the web. The answer's shape is checked before anything is made of it.
 import { PictureSaid, type HeldPicture } from '../view/picture';
-import type { Folder, FolderFile } from './folder';
+import type { Folder } from './folder';
 import { HOST_GONE, HOST_NONE, HOST_UNREADABLE, NOT_IN_FOLDER, NOT_SHOWN } from './words';
+
+/** A file of the world's folder: its path from there, with forward slashes. No bytes: another program holds it just now. */
+export interface HostFile {
+  path: string;
+  bytes: Uint8Array | null;
+}
 
 export type HostAnswer =
   /** `world` says which world it is, in the host's own word: another value is another world, whatever its name or id. */
-  | { state: 'open'; world: string; name: string; stamp: string; files: FolderFile[] }
+  | { state: 'open'; world: string; name: string; stamp: string; files: HostFile[] }
   | { state: 'none' | 'gone' | 'unreadable' };
 
 export type HostPictureAnswer = { state: 'ok'; type: string; w: number; h: number; bytes: Uint8Array } | { state: 'none' | 'refused' | 'gone' };
@@ -30,43 +36,67 @@ export function findHost(on: unknown): OwHost | null {
 
 const said = (line: string): HostRead => ({ state: 'said', line });
 
-/** The host's answer, read. It never throws: a host that fails to answer is a folder that cannot be reached. */
-export async function readHost(host: OwHost): Promise<HostRead> {
+/** The files of a world as they were last read, by path. */
+export interface HadFiles {
+  world: string;
+  bytes: ReadonlyMap<string, Uint8Array>;
+}
+
+/**
+ * The host's answer, read, and its files as the next answer may need them (null where it is no world's). It never
+ * throws: a host that fails to answer is a folder that cannot be reached. `had`: a file named with no bytes is
+ * held by another program and not gone, so it is read as it last was in this world.
+ */
+export async function readHost(host: OwHost, had: HadFiles | null = null): Promise<{ read: HostRead; files: HadFiles | null }> {
+  const none = (line: string) => ({ read: said(line), files: null });
   let a: { state?: unknown; world?: unknown; files?: unknown } | null;
   try {
     a = (await host.world()) as typeof a;
   } catch (err) {
     console.warn('the app did not answer', err);
-    return said(HOST_GONE);
+    return none(HOST_GONE);
   }
-  if (a?.state === 'none') return said(HOST_NONE);
-  if (a?.state === 'gone') return said(HOST_GONE);
-  if (a?.state !== 'open' || typeof a.world !== 'string' || !Array.isArray(a.files)) return said(HOST_UNREADABLE);
-  // A file whose bytes are none is read as an empty one, so it is counted with those that could not be read.
-  const files = (a.files as (Partial<FolderFile> | null)[]).flatMap((f) => (typeof f?.path === 'string' ? [{ path: f.path, bytes: f.bytes instanceof Uint8Array ? f.bytes : new Uint8Array() }] : []));
-  if (!files.some((f) => f.path === 'world.json')) return said(HOST_GONE);
+  if (a?.state === 'none') return none(HOST_NONE);
+  if (a?.state === 'gone') return none(HOST_GONE);
+  if (a?.state !== 'open' || typeof a.world !== 'string' || !Array.isArray(a.files)) return none(HOST_UNREADABLE);
+  const { world } = a;
+  const last = had?.world === world ? had.bytes : null;
+  const bytes = new Map<string, Uint8Array>();
+  // One held and never read before is read as an empty one, so it is counted with those that could not be read.
+  const files = (a.files as (Partial<HostFile> | null)[]).flatMap((f) => {
+    if (typeof f?.path !== 'string') return [];
+    const got = f.bytes instanceof Uint8Array ? f.bytes : last?.get(f.path);
+    if (got) bytes.set(f.path, got);
+    return [{ path: f.path, bytes: got ?? new Uint8Array() }];
+  });
+  const answer = (read: HostRead) => ({ read, files: { world, bytes } });
+  if (!files.some((f) => f.path === 'world.json')) return answer(said(HOST_GONE));
   try {
     // Read in an app alone: the mapper on the web never asks for this part of its code.
     const { Folder } = await import('./folder');
     const folder = await Folder.open(files);
-    return folder ? { state: 'open', world: a.world, folder } : said(HOST_UNREADABLE);
+    return answer(folder ? { state: 'open', world, folder } : said(HOST_UNREADABLE));
   } catch (err) {
     console.warn('the app handed over a world that did not open', err);
-    return said(HOST_UNREADABLE);
+    return answer(said(HOST_UNREADABLE));
   }
 }
 
 /**
  * Reads the host's world now and each time it says to look. `show` is told whether its reading is still the
- * newest one: it asks that before it changes the page, so a slower earlier answer never takes a later one's place.
+ * newest one: it asks that before it changes the page, so a slower earlier answer never takes a later one's place,
+ * nor do its files.
  */
 export function followHost(host: OwHost, show: (read: HostRead, newest: () => boolean) => Promise<void>): void {
   let last = 0;
+  let had: HadFiles | null = null;
   const look = async () => {
     const mine = ++last;
     const newest = () => mine === last;
-    const read = await readHost(host);
-    if (newest()) await show(read, newest);
+    const { read, files } = await readHost(host, had);
+    if (!newest()) return;
+    had = files;
+    await show(read, newest);
   };
   host.onLook(() => void look());
   void look();

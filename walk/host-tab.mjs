@@ -179,7 +179,7 @@ async function hosted(next, { cors = true, viewport = { width: 1200, height: 800
     window.owHost = {
       world: async () => {
         const a = await window.__ask();
-        return a && Array.isArray(a.files) ? { ...a, files: a.files.map(([path, body]) => ({ path, bytes: enc.encode(typeof body === 'string' ? body : JSON.stringify(body)) })) } : a;
+        return a && Array.isArray(a.files) ? { ...a, files: a.files.map(([path, body]) => ({ path, bytes: body === null ? null : enc.encode(typeof body === 'string' ? body : JSON.stringify(body)) })) } : a;
       },
       onLook: (cb) => (window.__look = cb),
       ...(noPicture ? {} : { picture: async (w, m) => {
@@ -499,6 +499,16 @@ async function again() {
   is('a reading under a drag waits', await pinAt(101), [333, 222]);
   await page.mouse.up();
   check('and lands once the hand is off', await page.waitForFunction((n) => window.__mapper.pins().some((p) => p.id === `pin:${n}` && p.x === 111), id(101), { timeout: 4000 }).then(() => true, () => false));
+
+  // The open Map's own file held by another program, while a Pin on it moved; then let go, with a new name in it.
+  const stood = await state();
+  const held = files('Salt Coast', { change: { [id(101)]: { x: 150, y: 250 } } }).map(([path, body]) => [path, path === 'elements/map/web.json' ? null : body]);
+  await look(world(held));
+  check('with the open Map’s file held, a Pin on it moves', await page.waitForFunction((n) => window.__mapper.pins().some((p) => p.id === `pin:${n}` && p.x === 150 && p.y === 250), id(101), { timeout: 4000 }).then(() => true, () => false), page.url());
+  await quiet(page);
+  is('and the Map stays open as it was, with nothing said', [await state(), at(page).includes(M.web), await text(page, '.map-name'), await page.locator('.said').count(), /no longer|could not/.test(await text(page))], [stood, true, 'Isle', 0, false]);
+  await look(world(files('Salt Coast', { change: { [id(101)]: { x: 150, y: 250 }, [M.web]: { name: 'Isle, let go' } } })));
+  check('let go, it is read as it is now', await seen(page, 'Isle, let go', '.map-name'), await text(page, '.map-name'));
 
   // The date on the line of time.
   await map(page, M.plan);
