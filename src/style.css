@@ -127,7 +127,7 @@ label { font-weight: 600; font-size: 0.95rem; }
 .top > * { pointer-events: auto; }
 /* One bar: the presses and the map's name, a quiet row under it, and below a rule only what asks or tells. */
 .top { background: var(--overlay); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-.quiet-row { grid-column: 2 / -1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.35rem; color: var(--muted); font-size: 0.85rem; }
+.quiet-row { grid-area: quiet; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.35rem; color: var(--muted); font-size: 0.85rem; }
 .quiet-row p { margin: 0; font-size: inherit; }
 .quiet-row .board-bar, .quiet-row .saves { display: contents; }
 /* A long Undo is cut short in the row (its whole in its title), so a change never makes the bar taller. */
@@ -143,8 +143,25 @@ label { font-weight: 600; font-size: 0.95rem; }
 .quiet-row .saved { display: none; }
 .go-in-note { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 0.6rem; padding: 0.1rem 0.6rem; border-top: 1px solid var(--border); font-size: 0.85rem; }
 .go-in-note p { flex: 1 1 14rem; margin: 0.25rem 0; }
-.bar { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 0 0.5rem; padding: 0.35rem 0.45rem; }
-.titles { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; align-self: center; }
+.bar { flex: none; display: grid; grid-template: var(--bar-rows, 'back name tools' '. quiet quiet') / var(--bar-columns, auto minmax(0, 1fr) auto); align-items: start; gap: 0 0.5rem; padding: 0.35rem 0.45rem; }
+.bar > .back { grid-area: back; }
+/* A bar with no room for the way back, the name and the presses side by side: the name has a line of its own
+   under them, over the whole width, so none of its words is broken. By the bar's own width, which an open card
+   takes from. (A phone's bar has its own two rows, below.) */
+@media (width > 640px) {
+  .top { container: bar / inline-size; }
+  /* A board has more presses: there a long name on the way back is cut short before the map's own is broken. */
+  @container bar (width <= 53rem) { .mapview.board .bar .back-to { max-width: 9rem; } }
+  @container bar (width <= 46rem) { .mapview.board .bar .back-to { max-width: 6.5rem; } }
+  @container bar (width <= 40rem) {
+    .bar { --bar-rows: 'back tools' 'name name' 'quiet quiet'; --bar-columns: auto minmax(0, 1fr); --bar-presses: wrap; }
+  }
+  @container bar (width <= 45rem) {
+    .mapview .bar .back-to, .mapview.board .bar .back-to { max-width: 9rem; }
+    .mapview.board .bar { --bar-rows: 'back tools' 'name name' 'quiet quiet'; --bar-columns: auto minmax(0, 1fr); --bar-presses: wrap; }
+  }
+}
+.titles { grid-area: name; flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; align-self: center; }
 .map-name { font-size: 1.05rem; margin: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .kind { color: var(--muted); font-size: 0.85rem; white-space: nowrap; }
 /* The maps this one stands in, over its name, one line: a longer path keeps its first and its last,
@@ -159,7 +176,7 @@ label { font-weight: 600; font-size: 0.95rem; }
 .path-step:focus-visible { outline-offset: -2px; }
 @media (hover: hover) { .path-step:hover { color: var(--link-hover); } }
 .path-mark { flex: none; padding: 0 0.15rem; color: var(--muted); font-size: 0.85rem; }
-.tools { display: flex; gap: 0.35rem; }
+.tools { grid-area: tools; justify-self: end; display: flex; flex-wrap: var(--bar-presses, nowrap); justify-content: flex-end; gap: 0.35rem; }
 .extra:empty, .status:empty, .extra:has(> .board-lines):not(:has(> .board-lines > :not([hidden]))) { display: none; }
 .extra, .status { flex: 0 1 auto; min-height: 0; border-top: 1px solid var(--border); padding: 0.25rem 0.6rem; font-size: 0.85rem; max-height: 30vh; overflow: auto; }
 .status p { margin: 0.15rem 0; }

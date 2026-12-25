@@ -7,7 +7,7 @@
 // Parts: opens (the first page, what is counted, the lines in a world's place, addresses that are none of this
 // world's); pictures (a Map's address, its file, both, neither, and what is said of each); again (the world changed
 // under the person: the camera, flat and in 3D, the date, the names, the links, who is chosen, a layout's places);
-// looks (dark whatever the computer is set to);
+// looks (dark whatever the computer is set to; the bar's name with a card open);
 // presses (every press on every page, and none leaves, writes or keeps); web (the page with no host).
 import { chromium, webkit } from '@playwright/test';
 import { createServer } from 'node:http';
@@ -682,6 +682,32 @@ async function looks() {
   const { ground, flat, deep, scheme } = seenIn[0];
   is('and that is the dark one', [ground, scheme, flat.around, flat.frame, deep], ['rgb(19, 20, 23)', 'dark', [15, 16, 18], [26, 28, 32], [15, 16, 18]]);
 
+  // The bar, with a card open beside it in a small window: every word of the name whole, on a line under the presses.
+  const { page, close } = await hosted(world(files('Salt Coast', { change: { [M.web]: { name: 'Moppetopia Space Map' } } })), { viewport: { width: 850, height: 640 } });
+  const bar = () => page.evaluate(() => {
+    const [name, back, bar] = ['.map-name', '.bar .back', '.bar'].map((s) => document.querySelector(s));
+    const text = name.firstChild;
+    const words = text.data.split(' ').map((w) => {
+      const r = document.createRange();
+      r.setStart(text, text.data.indexOf(w));
+      r.setEnd(text, text.data.indexOf(w) + w.length);
+      return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size;
+    });
+    const [n, b] = [name.getBoundingClientRect(), back.getBoundingClientRect()];
+    return { wide: Math.round(bar.getBoundingClientRect().width), words, cut: name.scrollHeight > name.clientHeight + 1, under: n.top >= b.bottom, beside: n.top < b.bottom && n.left > b.right };
+  });
+  await map(page, M.web);
+  await whole(page);
+  const wide = await bar();
+  is('a bar of the whole width has the name beside the way back', [wide.wide > 700, wide.beside, wide.words], [true, true, [1, 1, 1]]);
+  const ada = await mapper(page, (m, p) => m.screenOf(p), `pin:${id(101)}`);
+  await page.mouse.click(ada.x, ada.y);
+  await quiet(page);
+  const small = await bar();
+  check('with a card open the bar is about 480 wide', small.wide > 460 && small.wide < 500, String(small.wide));
+  is('and the name stands under the presses, each word whole', [small.words, small.cut, small.under], [[1, 1, 1], false, true]);
+  await close();
+
 }
 
 /** What may not be on a page that only looks: a field, a link out, or one of the presses that sign in, make, draw, save or open elsewhere. */
@@ -813,7 +839,7 @@ async function withNone(base) {
     // world are held in their order, the rest beside them, and an element's classes in one order.
     const read = (r) => r.includes('/api/v2/');
     requests = [...requests.filter(read), ...requests.filter((r) => !read(r)).sort()];
-    out.push({ name, html: plain(await page.innerHTML('#app')).replace(/class="([^"]*)"/g, (_, c) => `class="${c.split(' ').sort().join(' ')}"`), requests });
+    out.push({ name, html: plain(await page.innerHTML('#app')).replace(/class="([^"]*)"/g, (_, c) => `class="${c.split(' ').sort().join(' ')}"`), requests, bar: await page.evaluate(() => document.querySelector('.bar')?.getBoundingClientRect().height ?? null) });
     requests = [];
   }
   const found = await page.evaluate(() => 'owHost' in window);
@@ -837,8 +863,12 @@ async function web() {
   const then = await serve(process.env.BEFORE, false);
   const was = await withNone(then.base);
   then.close();
-  for (const [i, o] of got.out.entries()) for (const part of ['requests', 'html']) {
+  for (const [i, o] of got.out.entries()) for (const part of ['requests', 'html', 'bar']) {
     const [a, b] = [o[part], was.out[i][part]];
+    if (part === 'bar') {
+      is(`web, against the build before: ${o.name}, its bar's height`, a, b);
+      continue;
+    }
     const n = part === 'html' ? [...b].findIndex((c, k) => c !== a[k]) : b.findIndex((c, k) => c !== a[k]);
     check(`web, against the build before: ${o.name}, its ${part === 'html' ? 'page' : `${b.length} requests`}`, JSON.stringify(a) === JSON.stringify(b), `${JSON.stringify(a.slice(Math.max(0, n - 40), n + 160))} for ${JSON.stringify(b.slice(Math.max(0, n - 40), n + 160))}`);
   }
