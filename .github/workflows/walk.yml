@@ -1,20 +1,29 @@
-# The board's two walks in a browser, by hand or on a push to a branch named walk-...: they play the
-# server in memory and need no recorded answers. It reads the repository and nothing else: no secret.
+# Walks in a browser that need no recorded answers, by hand or on a push to a branch named walk-...: they play
+# the server, or the app that holds the page, in memory. It reads the repository and nothing else: no secret.
+# By hand, `walks` names others than the usual ones (a JSON list), and `before` a commit whose build the page
+# with no app around it is held against, request for request.
 name: walk
 on:
   workflow_dispatch:
+    inputs:
+      walks:
+        description: 'Which walks, as a JSON list of their names'
+        default: '["board", "board-link", "host-tab"]'
+      before:
+        description: 'A commit (its full sha) to hold the page on the web against, in host-tab'
+        default: ''
   push:
     branches: ['walk-**']
 permissions:
   contents: read
 jobs:
-  board:
+  walk:
     runs-on: ubuntu-24.04 # the newest that Playwright 1.60 has a Chromium for
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        walk: [board, board-link]
+        walk: ${{ fromJSON(inputs.walks || '["board", "board-link", "host-tab"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,6 +32,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - if: ${{ inputs.before && matrix.walk == 'host-tab' }}
+        run: |
+          git fetch --depth 1 origin "$COMMIT"
+          git worktree add .scratch/before "$COMMIT"
+          cd .scratch/before && npm ci && npm run build
+          echo "BEFORE=.scratch/before/dist" >> "$GITHUB_ENV"
+        env:
+          COMMIT: ${{ inputs.before }}
       - run: npx playwright install --with-deps chromium
       - run: node walk/${{ matrix.walk }}.mjs chromium
         env:
