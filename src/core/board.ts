@@ -278,6 +278,8 @@ export const NAME_MAP_LINE = 'Name the map.';
 export const TAKE_OFF = 'Take off this map';
 /** Beside Take off this map: what it leaves. */
 export const STAYS_LINE = 'The element stays in the world.';
+/** On a touch screen, where a swipe moves the map: how a finger moves a Pin (ui/modes.ts). */
+export const HOLD_LINE = 'To move it, hold its Pin until a ring shows, then drag.';
 /** Added for a Pin not served whole, which could not be put back as it was. */
 export const NO_UNDO_LINE = 'This cannot be undone.';
 /** Take off this map asks once, with this press in the danger colour and Cancel. */

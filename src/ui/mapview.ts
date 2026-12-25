@@ -42,7 +42,7 @@ import type { Overlay } from '../view/outline-overlay';
 import { MOMENT_MS, stillHollow } from '../core/moment';
 import { MAP_NAME_LABEL, MAP_OF_LOCATION, MADE_AT_A_COMPUTER } from '../core/draft-words';
 import { TimeBar } from './time-bar';
-import { clampDrop, clampMove, ELEMENTS_TOGGLE, endsSketchHold, namesSketch, offAskWords, SKETCH_NAME_LABEL, SKETCH_ROW_WORDS, NAME_MAX, NO_UNDO_LINE, STAYS_LINE, TAKE_OFF, TAKE_OFF_YES, TOUCH_GAP_PX, visibleMiddle, type Sketch } from '../core/board';
+import { clampDrop, clampMove, ELEMENTS_TOGGLE, endsSketchHold, namesSketch, offAskWords, SKETCH_NAME_LABEL, SKETCH_ROW_WORDS, NAME_MAX, NO_UNDO_LINE, HOLD_LINE, STAYS_LINE, TAKE_OFF, TAKE_OFF_YES, TOUCH_GAP_PX, visibleMiddle, type Sketch } from '../core/board';
 
 /**
  * A board on this Map (a plan, for a writer): the view's side of it. The writes are the board's
@@ -2859,6 +2859,7 @@ export class MapView implements ModeHost {
         const off = button(TAKE_OFF, () => this.askOff([p.pin]), { class: 'danger take-off', 'data-keep': `take-off-${p.pin}` });
         off.disabled = board.saving().has(p.pin);
         block.append(h('p', { class: 'take-off-row' }, off, ' ', h('span', { class: 'hint' }, board.canPutBack(p.pin) ? STAYS_LINE : `${STAYS_LINE} ${NO_UNDO_LINE}`)));
+        if (window.matchMedia('(pointer: coarse)').matches) block.append(h('p', { class: 'hint hold-line' }, HOLD_LINE));
       }
       // Link to… once per element, from its first Pin on this Map.
       const first = pins.find((p) => p.source === this.reading.id);

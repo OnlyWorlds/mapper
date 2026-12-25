@@ -434,6 +434,7 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       const sel = await page.evaluate(() => window.__mapper.selection);
       check(L('a press on a Pin selects it and writes nothing'), sel.length === 1 && sel[0] === `pin:${ben.id}` && keel.log.filter((r) => r.m === 'PATCH').length === 3, JSON.stringify(sel));
       check(L('its card offers Take off this map, beside "The element stays in the world."'), (await text(page, '.card .take-off')) === 'Take off this map' && (await text(page, '.card .take-off-row .hint')) === STAYS);
+      check(L('at a desk the card says nothing of holding'), (await page.locator('.card .hold-line').count()) === 0);
       // notes6: Take off reads as a button (the Standard shape: an edge and a wash, in the danger
       // colour), a finger's height on a phone; and the Waymark's mark sits level with the name.
       const off = await page.evaluate(() => {
@@ -1262,6 +1263,10 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
       await sleep(300);
       const cam1 = await page.evaluate(() => window.__mapper.camera);
       check(L('one finger on empty map pans, and writes nothing'), keel.writes.length === writes && (cam0.cx !== cam1.cx || cam0.cy !== cam1.cy), JSON.stringify({ cam0, cam1 }));
+      const g = keelPinOf(keel, PLAN, GUS);
+      await pressAt(page, g.x, g.y);
+      await page.waitForSelector('.card .take-off', { timeout: 5000 });
+      check(L('on a phone a Pin’s card says how a finger moves it'), (await text(page, '.card .hold-line')) === 'To move it, hold its Pin until a ring shows, then drag.', await text(page, '.card .hold-line'));
       await snap('phone-board');
       await ctx.close();
     });
