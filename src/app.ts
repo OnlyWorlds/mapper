@@ -37,7 +37,7 @@ import { Api, asFailure, ENDED_LINE, failureWords, ReadFailure, ReadQueue } from
 import { LostAnswer, WriteClient } from './net/write';
 import { Minter } from './work/mint';
 import { revokeAfter, revokeKeysWithoutToken, type Ending } from './work/ending';
-import { accountHeadWords, keyHeadWords, newMapWords, sketchesDroppedWords, BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, NO_PLACES_LINES, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, redoWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk, NO_MAPS_WRITER_LINE, noLayoutsWriterWords } from './core/board';
+import { accountHeadWords, keyHeadWords, newMapWords, sketchesDroppedWords, BOARD_SIZE, droppedWords, isSignedInWriter, PIN_REQUIRED_LINE, SIGN_IN_AGAIN_LINE, signedInPerson, withDrafts, isWriter, MAKE_MAP, NAME_MAP_LINE, needsOwnPin, NEW_MAP, NO_PLACES_LINES, PLACE_ON_A_MAP_LINE, PIN_OWNER_LABEL, PIN_PERSON_ASK_LINE, PIN_PERSON_LABEL, PIN_WRONG_LINE, pinWallWords, redoWords, undoWords, leaveWords, stayDelta, MAP_LOST_LINE, MAP_BEHIND_PIN_LINE, formAsk, NO_MAPS_WRITER_LINE, noLayoutsWriterWords } from './core/board';
 import { withZoneDrafts } from './core/outline-part';
 import { Board, type CreateAttempt, type MapResult, type OpenDrawing } from './work/board';
 import { openHolds } from './net/holds';
@@ -45,7 +45,7 @@ import { backButton, backWords, button, clear, h, isPhone, typeName } from './ui
 import { initial, worldCard, type WorldCardParts } from './ui/home';
 import { LayoutFailure, layOutOffPage } from './ui/layout-worker';
 import { MapView, type MapStatus } from './ui/mapview';
-import { BoardPanel } from './ui/board';
+import { BoardPanel, PLACEABLE } from './ui/board';
 import { forgetKept, keptLine, keptOn } from './ui/zones';
 import { draftCards } from './ui/draft-cards';
 import { dropFrame, refuseDrops } from './ui/drop';
@@ -2207,6 +2207,8 @@ export class App {
 
   /** The worlds are asked for with a token of the sign-in: another sign-in has a maker of its own. */
   private maker: { token: string; maker: WorldMaker } | null = null;
+  /** An element with no Pin, on its way from its own page to the map somebody pressed to place it on. */
+  private bringing: { world: string; map: string; row: Row; type: string; byKeys: boolean } | null = null;
 
   /** What this computer does not keep of a private world is read again where it can be: its name, and the names of what is placed. */
   private async learnDraft(board: DraftBoard, world: () => Promise<WorldState>, signal: AbortSignal): Promise<void> {
@@ -3137,6 +3139,7 @@ export class App {
   private async elementPage(ws: WorldState, a: Address, gen: number, stands: { view: MapView; map: string } | null = null): Promise<void> {
     const signal = this.leave.signal;
     const id = a.element!;
+    this.bringing = null;
     const s = stands ? { line: () => undefined, fail: () => undefined } : this.statusPage('Reading the element');
     ws.onWait = (l) => l && s.line(l, 'wait');
     if (!isId(id)) return s.line('This is not an element id.', 'error');
@@ -3192,16 +3195,24 @@ export class App {
     const type = got.type;
     document.title = `${name} · ${ws.meta.name} · OnlyWorlds mapper`;
     if (!readings.length) {
-      // The element keeps its line, and the world's maps are listed under it, one press into any.
+      // The element keeps its line, and the world's maps are listed under it, one press into any. For somebody
+      // who may place it, a map that takes Pins opens with this element chosen, so the next press puts it down.
+      const places = !!ws.board && !ws.board.off && !!got.body && !!type && PLACEABLE.includes(type);
       clear(this.page);
       const all = homeOrder(maps).map((m) => readMap(m, maps));
       const list = h('ul', { class: 'rows maps element-maps' });
-      for (const r of all) list.append(this.mapRow(ws, r, { ...HOME, world: ws.id, map: r.id }));
+      for (const r of all) list.append(this.mapRow(ws, r, { ...HOME, world: ws.id, map: r.id }, false, false, places && takesPins(r.kind) ? () => {
+        this.bringing = { world: ws.id, map: r.id, row: got.body!, type: type!, byKeys: !!document.activeElement?.matches(':focus-visible') };
+        // This page's read of its Pins is older than the one about to be placed.
+        ws.elements.delete(key);
+        return undefined;
+      } : undefined));
       this.page.append(h('section', { class: 'intro wide' },
         h('p', { class: 'crumb' }, this.linkTo({ ...HOME, world: ws.id }, 'back-to', ...backWords(ALL_MAPS))),
         h('h1', {}, name), h('p', { class: 'type' }, typeName(type)),
         h('p', {}, 'No pin places this element on any map this reader can see.'),
-        h('p', { class: 'note' }, all.length ? `The world’s ${plural(all.length, 'map')}, one press into any:` : 'This world has no maps this reader can see.'),
+        places && all.some((r) => takesPins(r.kind)) ? h('p', { class: 'note place-on-a-map' }, PLACE_ON_A_MAP_LINE)
+          : h('p', { class: 'note' }, all.length ? `The world’s ${plural(all.length, 'map')}, one press into any:` : 'This world has no maps this reader can see.'),
         all.length ? list : null));
       return;
     }
@@ -3378,6 +3389,9 @@ export class App {
       }
       if (why) return;
       board.open();
+      const come = this.bringing?.world === ws.id && this.bringing.map === mapId ? this.bringing : null;
+      this.bringing = null;
+      if (come) board.lastType = come.type;
       const p = new BoardPanel({
         board,
         mapId,
@@ -3412,6 +3426,7 @@ export class App {
       panel = p;
       this.panel = p;
       p.attach(mv);
+      if (come) p.bring(come.row, come.type, come.byKeys);
       const off = board.on(() => {
         if (gen !== this.gen) return;
         derive();

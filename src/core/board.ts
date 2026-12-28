@@ -299,6 +299,8 @@ export const SKETCH_ROW_WORDS = 'Sketch element, not saved';
 export function placeWords(name: string, byKeyboard: boolean): string {
   return `Press the map to place ${name}${byKeyboard ? ', or Enter for the middle of the view' : ''}.`;
 }
+/** Over the world's maps on the page of an element with no Pin, for somebody who may place it. */
+export const PLACE_ON_A_MAP_LINE = 'Press one of the world’s maps to place it there: your next press, on the map, puts it down.';
 /** Under the list while the Map's own Pins are still being read: an element already on it would be placed twice. */
 export const PINS_WAIT_LINE = 'Placing starts once this map’s pins have been read.';
 /** Why a writer has no tools on a Map whose places cannot be known (core/kinds.ts, `placesUnknown`). */

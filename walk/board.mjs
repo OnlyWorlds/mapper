@@ -38,6 +38,7 @@ const WRITE_NOTE = 'This is a write key. On a picture or a plan, your changes sa
 const NOT_WRITER_NOTE = 'This write key cannot place pins in this world: only its owner and its co-builders can. The maps here are read only.';
 const KEY_ERROR = 'This does not look like a world key. A world key starts with ow_r_ or ow_w_.';
 const PLAN_LINE = 'This map has no written size; it is drawn at least 2,000 wide and 2,000 high, larger where its pins, regions and lines reach.';
+const PLACE_LINE = 'Press one of the world’s maps to place it there: your next press, on the map, puts it down.';
 const TOUCH_EMPTY = 'Press Elements, choose an element and press the map.';
 const LEAVE_HELD = 'A change waiting for the PIN is not saved if you leave.';
 const MAP_BEHIND = 'A change on a map is waiting for the PIN.';
@@ -55,6 +56,7 @@ const PLAN_N = bid(13); // Open plan, in BN
 const C = (n) => bid(100 + n);
 const NAMES = ['Ada', 'Ben', 'Cy', 'Dee', 'Eve', 'Fay', 'Gus', 'Hal', 'Ivo', 'Jo'];
 const GUS = C(6);
+const HAL = C(7);
 const IVO = C(8);
 const JO = C(9);
 export const KEYS = {
@@ -220,6 +222,44 @@ export async function boardWalk({ browser, which, vp, opts, check, base, only = 
   };
   const keelPins = (keel, map) => keel.rows(BW, 'pin').filter((r) => r.map === map);
   const keelPinOf = (keel, map, el) => keelPins(keel, map).find((r) => r.element_id === el) ?? null;
+
+  // bring. An element with no Pin, from its own page: a writer's press on a map opens the board with it chosen, and
+  // the next press puts it down, however far down its list its name stands; a layout only opens; Back, its page has it on that map.
+  await part('bring', async () => {
+    const { ctx, page, keel, snap, errors } = await session();
+    await openKey(page, KEYS.OWN, WORLD_PIN);
+    await page.evaluate(([w, el]) => { window.history.pushState(null, '', `/?world=${w}&type=character&element=${el}`); window.dispatchEvent(new PopStateEvent('popstate')); }, [BW, HAL]);
+    await page.waitForSelector('.element-maps .map-row', { timeout: 10_000 });
+    check(L('bring: the page of an element with no Pin says how a writer places it'), (await text(page, '.place-on-a-map')) === PLACE_LINE, String(await text(page, '.place-on-a-map')));
+    await snap('bring-page');
+    await openMap(page, PLAN);
+    await until(page, () => document.querySelectorAll('.board-row').length > 0);
+    const at = await page.evaluate(() => ({ first: document.querySelector('.board-row .row-name')?.textContent, on: [...document.querySelectorAll('.board-row[aria-pressed="true"] .row-name')].map((n) => n.textContent), hint: document.querySelector('.place-hint')?.textContent, list: window.__mapper.board.listOpen }));
+    check(L('bring: the board opens with it chosen, its row first and the list open'), at.first === 'Hal' && at.on.join() === 'Hal' && at.list === true && at.hint === 'Press the map to place Hal.', JSON.stringify(at));
+    await snap('bring-board');
+    const wrote = keel.writes.length;
+    const spot = { x: 600, y: 700 };
+    await pressAt(page, spot.x, spot.y);
+    await idle(page);
+    const hal = keelPinOf(keel, PLAN, HAL);
+    check(L('bring: one press puts it down there, one Pin and no second'), !!hal && Math.abs(hal.x - spot.x) <= 8 && Math.abs(hal.y - spot.y) <= 8 && keel.writes.length === wrote + 1 && keelPins(keel, PLAN).filter((r) => r.element_id === HAL).length === 1, JSON.stringify({ spot, hal: hal && [hal.x, hal.y], n: keel.writes.length - wrote }));
+    await page.goBack();
+    check(L('bring: Back, its own page opens on that map'), await until(page, () => document.querySelector('.element-head') && window.__mapper?.scene?.complete === true, null, 15_000), page.url());
+    // Another map opened from the world's page after that: nothing is chosen there.
+    await page.goBack();
+    await page.waitForSelector('.world-page .map-row');
+    await openMap(page, PLAN);
+    check(L('bring: a map opened from the world’s page has nothing chosen'), (await page.locator('.board-row[aria-pressed="true"]').count()) === 0);
+    // A reader's key: the maps are listed as they were, and a press only opens one.
+    await openKey(page, KEYS.READ);
+    await page.evaluate(([w, el]) => { window.history.pushState(null, '', `/?world=${w}&type=character&element=${el}`); window.dispatchEvent(new PopStateEvent('popstate')); }, [BW, C(3)]);
+    await page.waitForSelector('.element-maps .map-row', { timeout: 10_000 });
+    check(L('bring: a reader’s page says nothing of placing'), !(await shown(page, '.place-on-a-map')) && /one press into any/.test(await text(page, '.intro')));
+    await openMap(page, PLAN);
+    check(L('bring: and the map opens with no board'), !(await shown(page, '.board-row')));
+    check(L('bring: no errors'), errors.length === 0, errors.join(' | ').slice(0, 300));
+    await ctx.close();
+  });
 
   if (!phone) {
     // key. The key form's words; a read key reads, with no PIN asked and no board.
