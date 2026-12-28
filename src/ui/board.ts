@@ -79,6 +79,8 @@ export class BoardPanel implements BoardHooks {
   private savingLine: HTMLElement;
   private type: string;
   private chosen: Row | null = null;
+  /** The element somebody came here to place: chosen from the start, and its row stands first whatever the list holds. */
+  private brought: Row | null = null;
   /** The choice was made by keyboard: the line says its way to place too. */
   private chosenByKeys = false;
   private filter = '';
@@ -576,6 +578,17 @@ export class BoardPanel implements BoardHooks {
 
   // ---- the list
 
+  /** Somebody came from an element's page to place it on this map: chosen, with the list open, so the next press puts it down. */
+  bring(r: Row, type: string, byKeys: boolean): void { // the list stands on its type already (the board's last)
+    if (type !== this.type) return;
+    this.brought = this.chosen = r;
+    this.chosenByKeys = byKeys;
+    this.view?.toggleBoardList(true);
+    this.view?.choiceMade();
+    this.view?.allDates();
+    this.renderRows();
+  }
+
   private async load(): Promise<void> {
     const type = this.type;
     this.readFail = null;
@@ -621,7 +634,8 @@ export class BoardPanel implements BoardHooks {
       if (!rows.length) this.listLine.textContent = `No ${many} in this world yet.`;
       else if (!shown.length) this.listLine.textContent = `No ${one} has a name with “${this.filterInput.value.trim()}” in it. Clear the filter to see them all.`;
       else if (shown.length > ROWS_SHOWN) this.listLine.textContent = `The first ${ROWS_SHOWN} of ${shown.length.toLocaleString('en-US')}; the filter finds the rest.`;
-      const drawn = shown.slice(0, ROWS_SHOWN);
+      const first = this.brought && shown.find((r) => r.id === this.brought!.id);
+      const drawn = (first ? [first, ...shown.filter((r) => r !== first)] : shown).slice(0, ROWS_SHOWN);
       // A choice whose row is not drawn, or that is on the map by now, is no choice.
       if (this.chosen && (!drawn.some((r) => r.id === this.chosen!.id) || this.onThisMap(this.chosen.id))) this.chosen = null;
       for (const r of drawn) this.rowsBox.append(this.row(r));
