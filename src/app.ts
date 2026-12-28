@@ -3391,7 +3391,12 @@ export class App {
       board.open();
       const come = this.bringing?.world === ws.id && this.bringing.map === mapId ? this.bringing : null;
       this.bringing = null;
-      if (come) board.lastType = come.type;
+      if (come) {
+        board.lastType = come.type;
+        // A list read before the element was made (in another tool, say) lacks it: it is added as its page read it.
+        const held = ws.lists.get(come.type);
+        if (held && !held.some((r) => r.id === come.row.id)) held.push(come.row);
+      }
       const p = new BoardPanel({
         board,
         mapId,
