@@ -7,7 +7,8 @@
 //   2. Sign in on the mapper through keel's sign-in page (the login typed, never printed) and its
 //      consent page when asked; the world opened from its card.
 //   3. New map (the world's PIN typed where it is asked); three elements placed, one moved, its move
-//      undone. The key the sign-in made is recorded by its id as the page receives it.
+//      undone. The key the sign-in made is recorded by its id as the page receives it. Then a fourth Character
+//      with no Pin, from its own page: a press on the map opens it chosen, and the next press puts it down.
 //   4. Reload: signed out (the first sign-in's token, revoked as the page left, and the key bound to it,
 //      read back and said: best effort, never counted). Sign in again (no consent page now), the map opened: the board
 //      as it was left. One change (a move, then its undo), so this sign-in makes its own key.
@@ -461,6 +462,32 @@ try {
   check('its move undone: the Pin back where it was dropped', undoWords.startsWith('Undo moving ') && undone.status === 200 && Math.abs(undone.json.x - spots[1][0]) <= 6 && Math.abs(undone.json.y - spots[1][1]) <= 6, `${undoWords} -> ${JSON.stringify([undone.json?.x, undone.json?.y])}`);
   check('nothing refused', !(await board())?.status, (await board())?.status ?? '');
   await shot('three');
+
+  // ---- 3b. from an element's own page: it has no Pin, a press on the map opens it chosen, the next puts it down
+  const late = crypto.randomUUID();
+  made.characters.push(late);
+  keep();
+  const lateMade = await direct('POST', '/character/', { key: secret.walkKey, body: { id: late, name: 'Dov' } });
+  if (lateMade.status !== 201) throw new Error(`the Character Dov was not made (${lateMade.status})`);
+  await page.evaluate((q) => { window.history.pushState(null, '', q); window.dispatchEvent(new PopStateEvent('popstate')); }, `/?world=${made.world}&type=character&element=${late}`);
+  await page.waitForSelector(`.element-maps .map-row[data-map="${made.map}"]`, { timeout: 30_000 });
+  check('an element with no Pin: its page says a press on a map places it', (await page.locator('.place-on-a-map').count()) === 1);
+  await shot('no-pin');
+  await page.click(`.element-maps .map-row[data-map="${made.map}"]`);
+  await until(() => window.__mapper?.scene?.complete === true && window.__mapper?.board?.on === true);
+  const chosen = await until((id) => document.querySelector('.board-row')?.dataset.el === id && document.querySelector('.board-row').getAttribute('aria-pressed') === 'true', late, 20_000);
+  check('the map opens with it chosen, first in the list', chosen);
+  await shot('chosen');
+  const at = await screenOf(1000, 500);
+  await page.mouse.click(at.x, at.y);
+  await settle();
+  for (const p of await pinsDrawn()) {
+    const id = p.id.replace(/^pin:/, '');
+    if (!made.pins.includes(id)) made.pins.push(id);
+  }
+  keep();
+  const put = made.pins.length === 4 ? await direct('GET', `/pin/${made.pins[3]}/`, { key: secret.walkKey }) : { status: `${made.pins.length} Pins` };
+  check('one press puts it down: one Pin more in the world, where it was pressed', put.status === 200 && Math.abs(put.json.x - 1000) <= 6 && Math.abs(put.json.y - 500) <= 6, JSON.stringify([put.status, put.json?.x, put.json?.y]));
 
   // ---- 4. reload: signed out; sign in again; the board as it was left
   const asLeft = Object.fromEntries((await pinsDrawn()).map((p) => [p.id.replace(/^pin:/, ''), [Math.round(p.x), Math.round(p.y)]]));
