@@ -4,6 +4,7 @@
 // only across the redirect, and it is removed at the return whatever the outcome. The token lives in
 // the page's memory and nowhere else.
 import { OwSignInError, OwV2Client } from '@onlyworlds/sdk';
+import { EMPTY, formatAddress, parseAddress } from '../core/address';
 import { BASE_URL } from '../net/api';
 
 /**
@@ -76,20 +77,20 @@ export function sweepStaleRecord(store: RecordStore | null = recordStore(), now:
 }
 
 const ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const RESUME = new RegExp(`^/(\\?world=${ID}(&map=${ID})?|\\?draft=${ID}(&save=1)?)?$`, 'i');
+const RESUME = new RegExp(`^/(\\?world=${ID}(&map=${ID}|&new=picture(&location=${ID})?(&in=${ID})?)?|\\?draft=${ID}(&save=1)?)?$`, 'i');
 
-/** Only the mapper's own addresses come back from a round trip: the home, a world, a map in a world, a map on this computer. */
+/** Only the mapper's own addresses come back from a round trip: the home, a world, a map in a world, the page a map from a picture starts on in a world, a map on this computer. */
 export function resumeOf(raw: unknown): string | null {
   return typeof raw === 'string' && RESUME.test(raw) ? raw : null;
 }
 
 /** The address a sign-in started here should come back to, from the page's own path and query. */
 export function resumeFrom(pathname: string, search: string): string {
-  const q = new URLSearchParams(search);
-  const world = q.get('world');
-  const map = q.get('map');
-  const want = pathname === '/' && world ? `/?world=${world}${map ? `&map=${map}` : ''}` : '/';
-  return resumeOf(want) ?? '/';
+  const a = parseAddress(search);
+  if (pathname !== '/' || !a.world) return '/';
+  // What the page was for is kept: a map, or the picture somebody came to bring (with the Location it is of).
+  const kept = a.map ? { map: a.map } : a.fresh ? { fresh: a.fresh, location: a.location, parent: a.parent } : {};
+  return resumeOf(`/${formatAddress({ ...EMPTY, world: a.world, ...kept })}`) ?? resumeOf(`/?world=${a.world}`) ?? '/';
 }
 
 export const NEEDS_CONNECTION_LINE = 'Signing in needs a connection. Check yours and try again.';

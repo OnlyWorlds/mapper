@@ -121,6 +121,11 @@ describe('the round trip', () => {
     expect(resumeFrom('/', `?world=${W}&map=${M}&at=1,2,3`)).toBe(`/?world=${W}&map=${M}`);
     expect(resumeFrom('/', `?world=${W}&type=location&element=${M}`)).toBe(`/?world=${W}`);
     expect(resumeFrom('/', '?world=nope')).toBe('/');
+    // Somebody sent here to bring a picture comes back to where one is dropped, in that world.
+    for (const page of [`?world=${W}&new=picture`, `?world=${W}&new=picture&location=${M}`, `?world=${W}&new=picture&location=${M}&in=${M}`]) expect(resumeFrom('/', page)).toBe(`/${page}`);
+    expect(resumeFrom('/', `?world=${W}&new=picture&to=//evil.example`)).toBe(`/?world=${W}&new=picture`);
+    for (const other of ['&new=other', '&new=picture&location=x']) expect(resumeFrom('/', `?world=${W}${other}`)).toMatch(new RegExp(`^/\\?world=${W}(&new=picture)?$`));
+    for (const bad of [`/?world=${W}&new=other`, `/?world=${W}&map=${M}&new=picture`, `/?new=picture&location=${M}`]) expect(resumeOf(bad)).toBeNull();
     expect(resumeFrom('/signin/callback', `?world=${W}`)).toBe('/');
   });
 

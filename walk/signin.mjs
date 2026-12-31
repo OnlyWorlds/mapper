@@ -947,6 +947,16 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     check(`${L}: no page error`, errors.length === 0, errors.slice(0, 2).join(' | '));
     await ctx.close().catch(() => {});
 
+    // Sent here to bring a picture (onlyworlds.com's page for a new world does it): signing in comes back to where one is dropped.
+    const np = await session();
+    await np.page.goto(`${PROD}/?world=${SALT}&new=picture`);
+    await np.page.waitForSelector('.key-form');
+    await signIn(np.page);
+    await np.page.waitForSelector('.drop-page.with-list', { timeout: 15_000 }).catch(() => {});
+    check(`${L}: somebody sent to bring a picture comes back to where one is dropped, in that world`, (await np.page.locator('.drop-page.with-list').count()) === 1 && (await np.page.evaluate(() => location.pathname + location.search)) === `/?world=${SALT}&new=picture`, np.page.url());
+    check(`${L}: and no page error there`, np.errors.length === 0, np.errors.slice(0, 2).join(' | '));
+    await np.ctx.close().catch(() => {});
+
     const ns = await session(WORLDS, { noStorage: true });
     await ns.page.goto(`${PROD}/`);
     await ns.page.waitForSelector(HOME_CARDS);
