@@ -952,8 +952,10 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
     await np.page.goto(`${PROD}/?world=${SALT}&new=picture`);
     await np.page.waitForSelector('.key-form');
     await signIn(np.page);
-    await np.page.waitForSelector('.drop-page.with-list', { timeout: 15_000 }).catch(() => {});
-    check(`${L}: somebody sent to bring a picture comes back to where one is dropped, in that world`, (await np.page.locator('.drop-page.with-list').count()) === 1 && (await np.page.evaluate(() => location.pathname + location.search)) === `/?world=${SALT}&new=picture`, np.page.url());
+    // On a phone that page says a map from a picture is made at a computer.
+    const dropped = vp === 'phone' ? '.intro .made-at-computer' : '.drop-page.with-list';
+    await np.page.waitForSelector(dropped, { timeout: 15_000 }).catch(() => {});
+    check(`${L}: somebody sent to bring a picture comes back to where one is dropped, in that world`, (await np.page.locator(dropped).count()) === 1 && (await np.page.evaluate(() => location.pathname + location.search)) === `/?world=${SALT}&new=picture`, np.page.url());
     check(`${L}: and no page error there`, np.errors.length === 0, np.errors.slice(0, 2).join(' | '));
     await np.ctx.close().catch(() => {});
 
