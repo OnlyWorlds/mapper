@@ -924,7 +924,7 @@ const settled = (page) => page.waitForFunction(() => !window.__old && !!window._
 
     await page.goto(`${PROD}/?world=${SALT}&map=${S1}`);
     await page.waitForSelector('.key-form');
-    check(`${L}: a world that is not public offers Sign in back to it`, (await page.textContent('main')).includes('If this world is yours or you joined it, sign in to open it as yourself.') && (await page.getByRole('button', { name: 'Sign in with OnlyWorlds' }).count()) === 1);
+    check(`${L}: a world that is not public offers Sign in back to it`, (await page.textContent('main')).includes('If it is yours, or you joined it, it opens when you sign in.') && (await page.getByRole('button', { name: 'Sign in with OnlyWorlds' }).count()) === 1);
     await shot('not-public');
     await signIn(page);
     await page.waitForFunction(() => window.__mapper.scene?.complete, null, { timeout: 15_000 });

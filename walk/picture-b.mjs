@@ -1350,7 +1350,7 @@ export async function ownPictureWalk({ browser, which, check: count, dist = 'dis
     check('the last changed first', order[0] === third && order.length === 3, order);
     // Its own press there, signed out: the map's address, where the page asks for a way in.
     await page.click(`[data-draft="${second}"] .draft-there`);
-    await until(page, () => /could not be opened/.test(document.querySelector('h1')?.textContent ?? ''));
+    await until(page, () => /Sign in to open this world/.test(document.querySelector('h1')?.textContent ?? ''));
     check('Open it there goes to the map’s address, which asks for the sign-in or the key', (await page.evaluate(() => location.search)) === `?world=${SIK}&map=${second}` && (await shown(page, '.signin')) && (await shown(page, '#world-key')), await page.evaluate(() => location.search));
     await page.goto(`${PROD}/`);
     await signIn(page, '.signin');

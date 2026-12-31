@@ -1883,6 +1883,19 @@ export class App {
     const said = h('p', { class: 'said', role: 'status' });
     said.hidden = true;
     const signIn = this.signInButton(said);
+    // Signed out, a world that is not public is most often one's own: a link to a private world leads here, and signing in opens it.
+    if (signIn && !this.session) {
+      document.title = 'Sign in · OnlyWorlds mapper';
+      this.page.append(h('section', { class: 'intro' },
+        h('h1', {}, 'Sign in to open this world'),
+        h('p', { role: 'status' }, 'It is not open to everybody. If it is yours, or you joined it, it opens when you sign in.'),
+        signIn, said,
+        h('p', {}, 'Not yours? Then paste a key to open it, or look at the address again: no public world has this id.'),
+        h('p', { class: 'mono' }, id),
+        this.keyForm(id),
+        h('p', {}, this.link('Back to the start', HOME))));
+      return;
+    }
     this.page.append(h('section', { class: 'intro' },
       h('h1', {}, 'This world could not be opened'),
       h('p', { class: 'error', role: 'alert' }, this.session
